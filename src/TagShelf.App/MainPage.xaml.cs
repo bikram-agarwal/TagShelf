@@ -3150,13 +3150,14 @@ public sealed partial class MainPage : Page
         tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         Button CreateTabButton(string label, string glyph)
         {
             return new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(12, 7, 12, 7),
+                Padding = new Thickness(10, 7, 10, 7),
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(0),
                 UseSystemFocusVisuals = false,
@@ -3176,13 +3177,16 @@ public sealed partial class MainPage : Page
 
         var libraryTabBtn = CreateTabButton("Library", "\uE8B7");
         var settingsTabBtn = CreateTabButton("Settings", "\uE713");
+        var helpTabBtn = CreateTabButton("Help", "\uE897");
         var aboutTabBtn = CreateTabButton("About", "\uE946");
 
         Grid.SetColumn(libraryTabBtn, 0);
         Grid.SetColumn(settingsTabBtn, 1);
-        Grid.SetColumn(aboutTabBtn, 2);
+        Grid.SetColumn(helpTabBtn, 2);
+        Grid.SetColumn(aboutTabBtn, 3);
         tabGrid.Children.Add(libraryTabBtn);
         tabGrid.Children.Add(settingsTabBtn);
+        tabGrid.Children.Add(helpTabBtn);
         tabGrid.Children.Add(aboutTabBtn);
 
         var tabStripBorder = new Border
@@ -3197,12 +3201,14 @@ public sealed partial class MainPage : Page
 
         double modalContentHeight = Math.Min(760, Math.Max(420, RootGrid.ActualHeight - 150));
         var libraryTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var helpTabHost = new Grid();
         var aboutTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var settingsTabHost = new Grid();
 
         var contentHost = new Grid { MinWidth = 540, Height = modalContentHeight, Margin = new Thickness(0, 14, 0, 0) };
         contentHost.Children.Add(libraryTabView);
         contentHost.Children.Add(settingsTabHost);
+        contentHost.Children.Add(helpTabHost);
         contentHost.Children.Add(aboutTabView);
 
         var inactiveBg = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -3212,7 +3218,8 @@ public sealed partial class MainPage : Page
             currentTabIndex = tabIndex;
             libraryTabView.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
             settingsTabHost.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            aboutTabView.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+            helpTabHost.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+            aboutTabView.Visibility = tabIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
 
             var activeBg = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
             var activeFg = Converters.ThemeBrushHelper.ResolveBrush("TextOnAccentFillColorPrimaryBrush");
@@ -3226,7 +3233,8 @@ public sealed partial class MainPage : Page
 
             StyleTab(libraryTabBtn, tabIndex == 0);
             StyleTab(settingsTabBtn, tabIndex == 1);
-            StyleTab(aboutTabBtn, tabIndex == 2);
+            StyleTab(helpTabBtn, tabIndex == 2);
+            StyleTab(aboutTabBtn, tabIndex == 3);
         }
 
         void RebuildDialogTabs()
@@ -3234,6 +3242,8 @@ public sealed partial class MainPage : Page
             tabStripBorder.Background = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
             tabStripBorder.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
             libraryTabView.Content = BuildLibraryTabContent();
+            helpTabHost.Children.Clear();
+            helpTabHost.Children.Add(BuildHelpTabContent());
             aboutTabView.Content = BuildAboutTabContent();
             settingsTabHost.Children.Clear();
             settingsTabHost.Children.Add(BuildSettingsTabContent(theme =>
@@ -3247,7 +3257,8 @@ public sealed partial class MainPage : Page
 
         libraryTabBtn.Click += (_, _) => SelectTab(0);
         settingsTabBtn.Click += (_, _) => SelectTab(1);
-        aboutTabBtn.Click += (_, _) => SelectTab(2);
+        helpTabBtn.Click += (_, _) => SelectTab(2);
+        aboutTabBtn.Click += (_, _) => SelectTab(3);
 
         // Always open on Settings tab
         RebuildDialogTabs();
@@ -3266,9 +3277,13 @@ public sealed partial class MainPage : Page
             Content = rootGrid,
             CloseButtonText = "Close",
             DefaultButton = ContentDialogButton.Close,
+            BorderThickness = new Thickness(0),
+            BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             RequestedTheme = RequestedTheme,
             XamlRoot = XamlRoot
         };
+        settingsDialog.Resources["ContentDialogBorderBrush"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        settingsDialog.Resources["ContentDialogBorderWidth"] = new Thickness(0);
         settingsDialog.Resources["ContentDialogMaxWidth"] = 660.0;
         settingsDialog.Resources["ContentDialogMaxHeight"] = 960.0;
 
@@ -3629,6 +3644,317 @@ public sealed partial class MainPage : Page
         };
     }
 
+    private static UIElement BuildHelpTabContent()
+    {
+        var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        var bodyStyle = (Style)Application.Current.Resources["BodyTextBlockStyle"];
+        var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        var secondaryTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
+        var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
+        var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+        var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
+
+        var sections = HelpMarkdownParser.LoadFromBundledFile();
+        var searchBox = new TextBox
+        {
+            PlaceholderText = "Search help & FAQ…",
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var resultsStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 4, 6) };
+
+        static TextBlock CreateFormattedTextBlock(string text, Style baseStyle)
+        {
+            var tb = new TextBlock { Style = baseStyle, TextWrapping = TextWrapping.Wrap };
+            int idx = 0;
+            while (idx < text.Length)
+            {
+                int nextBold = text.IndexOf("**", idx, StringComparison.Ordinal);
+                int nextCode = text.IndexOf('`', idx);
+                int nextItalic = text.IndexOf('*', idx);
+                if (nextItalic == nextBold) nextItalic = -1;
+
+                int earliest = int.MaxValue;
+                int kind = 0; // 1=bold, 2=code, 3=italic
+                if (nextBold >= 0 && nextBold < earliest) { earliest = nextBold; kind = 1; }
+                if (nextCode >= 0 && nextCode < earliest) { earliest = nextCode; kind = 2; }
+                if (nextItalic >= 0 && nextItalic < earliest) { earliest = nextItalic; kind = 3; }
+
+                if (kind == 0)
+                {
+                    tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[idx..] });
+                    break;
+                }
+
+                if (earliest > idx)
+                {
+                    tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[idx..earliest] });
+                }
+
+                if (kind == 1)
+                {
+                    int close = text.IndexOf("**", earliest + 2, StringComparison.Ordinal);
+                    if (close > earliest + 2)
+                    {
+                        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                        {
+                            Text = text[(earliest + 2)..close],
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                        });
+                        idx = close + 2;
+                        continue;
+                    }
+                }
+                else if (kind == 2)
+                {
+                    int close = text.IndexOf('`', earliest + 1);
+                    if (close > earliest + 1)
+                    {
+                        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                        {
+                            Text = text[(earliest + 1)..close],
+                            FontFamily = new FontFamily("Consolas"),
+                            FontSize = 12
+                        });
+                        idx = close + 1;
+                        continue;
+                    }
+                }
+                else if (kind == 3)
+                {
+                    int close = text.IndexOf('*', earliest + 1);
+                    if (close > earliest + 1)
+                    {
+                        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                        {
+                            Text = text[(earliest + 1)..close],
+                            FontStyle = Windows.UI.Text.FontStyle.Italic
+                        });
+                        idx = close + 1;
+                        continue;
+                    }
+                }
+
+                tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[earliest..(earliest + 1)] });
+                idx = earliest + 1;
+            }
+            return tb;
+        }
+
+        UIElement BuildBodyLinesPanel(IReadOnlyList<HelpBodyLine> lines)
+        {
+            var stack = new StackPanel { Spacing = 6 };
+            foreach (var line in lines)
+            {
+                if (line.IsBullet)
+                {
+                    var row = new Grid
+                    {
+                        ColumnSpacing = 8,
+                        Margin = new Thickness(line.IndentLevel * 14, 0, 0, 0)
+                    };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    var bullet = new TextBlock
+                    {
+                        Text = line.IndentLevel > 0 ? "◦" : "•",
+                        Foreground = secondaryTextBrush,
+                        Style = bodyStyle
+                    };
+                    var contentTb = CreateFormattedTextBlock(line.Text, bodyStyle);
+                    Grid.SetColumn(bullet, 0);
+                    Grid.SetColumn(contentTb, 1);
+                    row.Children.Add(bullet);
+                    row.Children.Add(contentTb);
+                    stack.Children.Add(row);
+                }
+                else
+                {
+                    stack.Children.Add(CreateFormattedTextBlock(line.Text, bodyStyle));
+                }
+            }
+            return stack;
+        }
+
+        void RenderHelp(string rawQuery)
+        {
+            resultsStack.Children.Clear();
+            var query = rawQuery.Trim().ToLowerInvariant();
+            bool isSearching = query.Length > 0;
+
+            if (sections.Count == 0)
+            {
+                resultsStack.Children.Add(new TextBlock
+                {
+                    Text = "Help documentation could not be loaded.",
+                    Style = captionStyle,
+                    Foreground = secondaryTextBrush
+                });
+                return;
+            }
+
+            int renderedSections = 0;
+            foreach (var section in sections)
+            {
+                var matchingItems = isSearching
+                    ? section.Items.Where(item => item.SearchHaystack.Contains(query, StringComparison.Ordinal)).ToList()
+                    : section.Items.ToList();
+
+                bool introMatches = section.IntroLines.Count > 0 && (
+                    !isSearching ||
+                    section.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    section.IntroLines.Any(line => line.Text.Contains(query, StringComparison.OrdinalIgnoreCase)));
+
+                if (matchingItems.Count == 0 && !introMatches) continue;
+                renderedSections++;
+
+                var sectionStack = new StackPanel { Spacing = 6 };
+                sectionStack.Children.Add(new TextBlock
+                {
+                    Text = section.Title,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = secondaryTextBrush,
+                    Margin = new Thickness(2, 0, 0, 0)
+                });
+
+                var cardStack = new StackPanel();
+                bool hasRow = false;
+
+                if (introMatches)
+                {
+                    cardStack.Children.Add(new Border
+                    {
+                        Padding = new Thickness(14, 10, 14, 10),
+                        Child = BuildBodyLinesPanel(section.IntroLines)
+                    });
+                    hasRow = true;
+                }
+
+                for (int itemIndex = 0; itemIndex < matchingItems.Count; itemIndex++)
+                {
+                    var item = matchingItems[itemIndex];
+                    if (hasRow)
+                    {
+                        cardStack.Children.Add(new Border
+                        {
+                            Height = 1,
+                            Background = dividerBrush,
+                            HorizontalAlignment = HorizontalAlignment.Stretch
+                        });
+                    }
+
+                    bool isFirstRow = !introMatches && itemIndex == 0;
+                    bool isLastRow = itemIndex == matchingItems.Count - 1;
+                    bool expanded = isSearching;
+
+                    CornerRadius ComputeHeaderCornerRadius(bool isExpanded)
+                    {
+                        double topRadius = isFirstRow ? 9 : 0;
+                        double bottomRadius = isLastRow && !isExpanded ? 9 : 0;
+                        return new CornerRadius(topRadius, topRadius, bottomRadius, bottomRadius);
+                    }
+
+                    var chevron = new FontIcon
+                    {
+                        Glyph = expanded ? "\uE70D" : "\uE76C",
+                        FontSize = 11,
+                        Foreground = secondaryTextBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+
+                    var headerGrid = new Grid { ColumnSpacing = 10 };
+                    headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var questionBlock = new TextBlock
+                    {
+                        Text = item.Question,
+                        Style = bodyStrongStyle,
+                        TextWrapping = TextWrapping.Wrap,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(questionBlock, 0);
+                    Grid.SetColumn(chevron, 1);
+                    headerGrid.Children.Add(questionBlock);
+                    headerGrid.Children.Add(chevron);
+
+                    var headerButton = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(14, 10, 14, 10),
+                        CornerRadius = ComputeHeaderCornerRadius(expanded),
+                        UseSystemFocusVisuals = false,
+                        Content = headerGrid
+                    };
+
+                    var bodyContainer = new Border
+                    {
+                        Padding = new Thickness(14, 0, 14, 12),
+                        Visibility = expanded ? Visibility.Visible : Visibility.Collapsed,
+                        Child = BuildBodyLinesPanel(item.Body)
+                    };
+
+                    headerButton.Click += (_, _) =>
+                    {
+                        expanded = !expanded;
+                        bodyContainer.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                        chevron.Glyph = expanded ? "\uE70D" : "\uE76C";
+                        headerButton.CornerRadius = ComputeHeaderCornerRadius(expanded);
+                    };
+
+                    var itemStack = new StackPanel();
+                    itemStack.Children.Add(headerButton);
+                    itemStack.Children.Add(bodyContainer);
+                    cardStack.Children.Add(itemStack);
+                    hasRow = true;
+                }
+
+                sectionStack.Children.Add(new Border
+                {
+                    Background = cardBackgroundBrush,
+                    BorderBrush = cardStrokeBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Child = cardStack
+                });
+                resultsStack.Children.Add(sectionStack);
+            }
+
+            if (renderedSections == 0)
+            {
+                resultsStack.Children.Add(new TextBlock
+                {
+                    Text = $"No help topics matched \"{rawQuery.Trim()}\".",
+                    Style = captionStyle,
+                    Foreground = secondaryTextBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 24, 0, 0)
+                });
+            }
+        }
+
+        searchBox.TextChanged += (_, _) => RenderHelp(searchBox.Text);
+        RenderHelp(string.Empty);
+
+        var rootGrid = new Grid();
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var scrollViewer = new ScrollViewer
+        {
+            Content = resultsStack,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+
+        Grid.SetRow(searchBox, 0);
+        Grid.SetRow(scrollViewer, 1);
+        rootGrid.Children.Add(searchBox);
+        rootGrid.Children.Add(scrollViewer);
+        return rootGrid;
+    }
+
     private static UIElement BuildAboutTabContent()
     {
         var assemblyVersion = typeof(MainPage).Assembly.GetName().Version;
@@ -3639,6 +3965,7 @@ public sealed partial class MainPage : Page
         var rootStack = new StackPanel
         {
             Spacing = 14,
+            Padding = new Thickness(0, 14, 0, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
 
@@ -3688,12 +4015,20 @@ public sealed partial class MainPage : Page
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
             Padding = new Thickness(4),
             CornerRadius = new CornerRadius(24),
-            Content = new Image
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new Border
             {
-                Width = 102,
-                Height = 102,
-                Source = new BitmapImage(new Uri("ms-appx:///Assets/AppIcon.png")),
-                Stretch = Stretch.Uniform
+                Width = 88,
+                Height = 88,
+                CornerRadius = new CornerRadius(20),
+                Child = new Image
+                {
+                    Width = 108,
+                    Height = 108,
+                    Margin = new Thickness(-10),
+                    Source = new BitmapImage(new Uri("ms-appx:///Assets/AppIcon.png")),
+                    Stretch = Stretch.UniformToFill
+                }
             }
         };
         ToolTipService.SetToolTip(appIconBtn, "TagShelf on GitHub");

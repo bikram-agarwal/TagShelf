@@ -4,8 +4,9 @@
 # - Main branch build: creates draft stable release v{version}.
 # - Non-main branch build: creates draft prerelease v{version}-Preview-{run_number}.
 # - Build toggles (built in parallel via matrix jobs):
-#     - build_minimal:        TagShelf-v{version}-win-x64-minimal.zip (framework-dependent; requires .NET 11 + Windows App Runtime 2.7)
-#     - build_self_contained: TagShelf-v{version}-win-x64-setup.exe   (Inno Setup self-contained installer)
+#     - build_setup:    TagShelf-v{version}-win-x64-setup.exe    (Inno Setup self-contained installer; data in %LocalAppData%\TagShelf)
+#     - build_portable: TagShelf-v{version}-win-x64-portable.zip (self-contained portable zip; .portable marker -> data in .\Data\)
+#     - build_lite:     TagShelf-v{version}-win-x64-lite.zip     (framework-dependent lite zip; .portable marker -> data in .\Data\)
 # - GitHub Release: always draft; publish from the Releases UI when ready.
 
 name: Build and release
@@ -13,13 +14,18 @@ name: Build and release
 on:
   workflow_dispatch:
     inputs:
-      build_minimal:
-        description: "Build minimal portable zip"
+      build_setup:
+        description: "Build self-contained installer (.exe)"
         required: true
         default: true
         type: boolean
-      build_self_contained:
-        description: "Build self-contained installer"
+      build_portable:
+        description: "Build self-contained portable zip"
+        required: true
+        default: true
+        type: boolean
+      build_lite:
+        description: "Build framework-dependent lite zip"
         required: true
         default: true
         type: boolean
@@ -49,9 +55,10 @@ jobs:
         id: resolve
         shell: pwsh
         run: |
-          $buildMinimal = "${{ inputs.build_minimal }}" -eq "true"
-          $buildSelfContained = "${{ inputs.build_self_contained }}" -eq "true"
-          if (-not $buildMinimal -and -not $buildSelfContained) {
+          $buildSetup = "${{ inputs.build_setup }}" -eq "true"
+          $buildPortable = "${{ inputs.build_portable }}" -eq "true"
+          $buildLite = "${{ inputs.build_lite }}" -eq "true"
+          if (-not $buildSetup -and -not $buildPortable -and -not $buildLite) {
             Write-Error "Enable at least one build toggle."
             exit 1
           }
@@ -67,18 +74,25 @@ jobs:
           $tagName = if ($isPreview) { "v$ver-Preview-$($env:GITHUB_RUN_NUMBER)" } else { "v$ver" }
 
           $entries = @()
-          if ($buildMinimal) {
-            $entries += [ordered]@{
-              target     = "minimal"
-              run_tests  = $true
-              asset_name = "TagShelf-v$ver-win-x64-minimal.zip"
-            }
-          }
-          if ($buildSelfContained) {
+          if ($buildSetup) {
             $entries += [ordered]@{
               target     = "setup"
-              run_tests  = (-not $buildMinimal)
+              run_tests  = ($entries.Count -eq 0)
               asset_name = "TagShelf-v$ver-win-x64-setup.exe"
+            }
+          }
+          if ($buildPortable) {
+            $entries += [ordered]@{
+              target     = "portable"
+              run_tests  = ($entries.Count -eq 0)
+              asset_name = "TagShelf-v$ver-win-x64-portable.zip"
+            }
+          }
+          if ($buildLite) {
+            $entries += [ordered]@{
+              target     = "lite"
+              run_tests  = ($entries.Count -eq 0)
+              asset_name = "TagShelf-v$ver-win-x64-lite.zip"
             }
           }
 

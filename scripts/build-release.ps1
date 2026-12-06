@@ -1,13 +1,18 @@
 <#
 .SYNOPSIS
-    Builds TagShelf release packages locally (minimal portable .zip and/or self-contained Inno Setup .exe).
+    Builds TagShelf release packages:
+      - setup:    Self-contained Inno Setup installer (stores data in %LocalAppData%\TagShelf)
+      - portable: Self-contained portable .zip (includes .portable marker -> stores data in .\Data\)
+      - lite:     Framework-dependent lite .zip (includes .portable marker -> stores data in .\Data\)
+      - all:      Builds all three release artifacts
 .EXAMPLE
-    .\scripts\build-release.ps1                 # Build both minimal .zip and setup .exe
-    .\scripts\build-release.ps1 -Target minimal # Build only minimal portable .zip (~12 MB)
-    .\scripts\build-release.ps1 -Target setup   # Build only self-contained Inno Setup .exe
+    .\scripts\build-release.ps1                  # Build all three release packages
+    .\scripts\build-release.ps1 -Target setup    # Build only self-contained Inno Setup .exe
+    .\scripts\build-release.ps1 -Target portable # Build only self-contained portable .zip
+    .\scripts\build-release.ps1 -Target lite     # Build only framework-dependent lite .zip (~12 MB)
 #>
 param(
-    [ValidateSet("all", "minimal", "setup")]
+    [ValidateSet("all", "setup", "portable", "lite")]
     [string]$Target = "all",
     [switch]$SkipTests
 )
@@ -15,6 +20,14 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
+
+function Remove-UnusedSatelliteLocales {
+    param([string]$AppPublishDir)
+
+    Get-ChildItem -Path $AppPublishDir -Directory |
+        Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -notmatch '^en(-us)?$' } |
+        Remove-Item -Recurse -Force
+}
 
 try {
     [xml]$props = Get-Content -Path "Directory.Build.props"
@@ -39,24 +52,49 @@ try {
         src\TagShelf.Launcher\Launcher.cs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    if ($Target -in @("all", "minimal")) {
-        Write-Host "`nBuilding minimal portable zip (framework-dependent)..." -ForegroundColor Yellow
-        Remove-Item -Recurse -Force "publish\minimal" -ErrorAction SilentlyContinue
+    if ($Target -in @("all", "lite")) {
+        Write-Host "`nBuilding framework-dependent lite zip..." -ForegroundColor Yellow
+        Remove-Item -Recurse -Force "publish\lite" -ErrorAction SilentlyContinue
         dotnet publish src\TagShelf.App\TagShelf.App.csproj `
             -c Release -r win-x64 --self-contained false `
             -p:Platform=x64 -p:WindowsAppSDKSelfContained=false `
-            -o publish\minimal\app
+            -o publish\lite\app
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        Get-ChildItem -Path "publish\minimal\app" -Directory |
-            Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -notmatch '^en(-|$)' } |
-            Remove-Item -Recurse -Force
+        Remove-UnusedSatelliteLocales -AppPublishDir "publish\lite\app"
+        Copy-Item "publish\TagShelf-Launcher.exe" "publish\lite\TagShelf.exe"
+        [System.IO.File]::WriteAllBytes((Join-Path $repoRoot "publish\lite\.portable"), [byte[]]@())
 
-        Copy-Item "publish\TagShelf-Launcher.exe" "publish\minimal\TagShelf.exe"
+        $liteZipPath = "publish\release\TagShelf-v$version-win-x64-lite.zip"
+        $liteItems = Get-ChildItem -Path "publish\lite" -Force | Select-Object -ExpandProperty FullName
+        Compress-Archive -Path $liteItems -DestinationPath $liteZipPath -CompressionLevel Optimal -Force
+        Write-Host ("Created $liteZipPath ({0:N1} MB)" -f ((Get-Item $liteZipPath).Length / 1MB)) -ForegroundColor Green
+    }
 
-        $zipPath = "publish\release\TagShelf-v$version-win-x64-minimal.zip"
-        Compress-Archive -Path "publish\minimal\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
-        Write-Host ("Created $zipPath ({0:N1} MB)" -f ((Get-Item $zipPath).Length / 1MB)) -ForegroundColor Green
+    $needsSelfContained = $Target -in @("all", "portable", "setup")
+    if ($needsSelfContained) {
+        Write-Host "`nPublishing self-contained win-x64 runtime..." -ForegroundColor Yellow
+        Remove-Item -Recurse -Force "publish\self-contained" -ErrorAction SilentlyContinue
+        dotnet publish src\TagShelf.App\TagShelf.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Platform=x64 -p:WindowsAppSDKSelfContained=true `
+            -o publish\self-contained\app
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Remove-UnusedSatelliteLocales -AppPublishDir "publish\self-contained\app"
+        Copy-Item "publish\TagShelf-Launcher.exe" "publish\self-contained\TagShelf.exe"
+    }
+
+    if ($Target -in @("all", "portable")) {
+        Write-Host "`nPackaging self-contained portable zip..." -ForegroundColor Yellow
+        Remove-Item -Recurse -Force "publish\portable" -ErrorAction SilentlyContinue
+        Copy-Item -Recurse -Force "publish\self-contained" "publish\portable"
+        [System.IO.File]::WriteAllBytes((Join-Path $repoRoot "publish\portable\.portable"), [byte[]]@())
+
+        $portableZipPath = "publish\release\TagShelf-v$version-win-x64-portable.zip"
+        $portableItems = Get-ChildItem -Path "publish\portable" -Force | Select-Object -ExpandProperty FullName
+        Compress-Archive -Path $portableItems -DestinationPath $portableZipPath -CompressionLevel Optimal -Force
+        Write-Host ("Created $portableZipPath ({0:N1} MB)" -f ((Get-Item $portableZipPath).Length / 1MB)) -ForegroundColor Green
     }
 
     if ($Target -in @("all", "setup")) {
@@ -77,7 +115,7 @@ try {
             } else {
                 $answer = Read-Host "Inno Setup 6 (ISCC.exe) is required to build the installer. Install it now via winget? [Y/n]"
                 if ($answer -match '^(n|no)$') {
-                    throw "Inno Setup 6 is required for -Target $Target. Re-run with -Target minimal to build only the portable zip."
+                    throw "Inno Setup 6 is required for -Target $Target. Re-run with -Target portable or -Target lite to build zips only."
                 }
 
                 Write-Host "Installing Inno Setup 6 via winget..." -ForegroundColor Yellow
@@ -93,20 +131,8 @@ try {
             }
         }
 
-        Write-Host "`nBuilding self-contained Inno Setup installer..." -ForegroundColor Yellow
-        Remove-Item -Recurse -Force "publish\self-contained" -ErrorAction SilentlyContinue
-        dotnet publish src\TagShelf.App\TagShelf.App.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -p:Platform=x64 -p:WindowsAppSDKSelfContained=true `
-            -o publish\self-contained\app
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-        Get-ChildItem -Path "publish\self-contained\app" -Directory |
-            Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -notmatch '^en(-|$)' } |
-            Remove-Item -Recurse -Force
-
-        Copy-Item "publish\TagShelf-Launcher.exe" "publish\self-contained\TagShelf.exe"
-
+        Write-Host "`nBuilding self-contained Inno Setup installer (no .portable marker)..." -ForegroundColor Yellow
+        Remove-Item -Force "publish\self-contained\.portable" -ErrorAction SilentlyContinue
         & $iscc /Qp "/DAppVersion=$version" "/DPublishDir=..\publish\self-contained" "/DOutputDir=..\publish\release" installer\TagShelf.iss
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $setupPath = "publish\release\TagShelf-v$version-win-x64-setup.exe"

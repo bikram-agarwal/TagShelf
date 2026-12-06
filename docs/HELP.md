@@ -2,6 +2,11 @@
 
 ## Getting started
 
+### What's the difference between the Installer, Portable zip, and Lite zip?
+- **Windows Installer (`setup.exe`):** Recommended for most users. Self-contained (no extra runtimes needed), adds Start Menu shortcuts and an uninstaller, and stores its local cache and settings in `%LocalAppData%\TagShelf`.
+- **Portable Zip (`portable.zip`):** Self-contained zero-install zip (no extra runtimes needed). Stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
+- **Lite Zip (`lite.zip`):** Much smaller download (~12 MB) for PCs that already have the .NET Desktop Runtime and Windows App Runtime installed. Like the Portable zip, it stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`.
+
 ### How do I add my photo and video folders?
 - On first launch, click **Add Media Folder…** in the center pane, or click the **+** button in the **Folders** panel on the left sidebar.
 - You can also manage all library folders anytime from **Settings (gear icon) → Library**.
@@ -73,6 +78,7 @@
 
 ## Appearance & layouts
 
+### Quickly change theme & layout
 Click the **palette icon** in the top-right title bar (next to Settings) to open the floating **Appearance & Layout** panel. The background stays undimmed and the panel stays open while you adjust options so you can preview every change live. Click anywhere outside (or press `Esc`) to close it.
 
 ### Themes & window backdrops

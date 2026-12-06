@@ -329,7 +329,7 @@
                     <FontIcon Glyph="&#xE790;" FontSize="14" />
                 </Button>
                 <Button Click="SettingsButton_Click" IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Settings, Library &amp; About"
+                        ToolTipService.ToolTip="Settings, Library, Help &amp; About"
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>

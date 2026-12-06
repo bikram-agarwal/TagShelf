@@ -1,12 +1,14 @@
 namespace TagShelf.App.Shell;
 
 /// <summary>
-/// Resolves the app's data directory (library.db + crash.log).
-/// Prefers <InstallDir>\Data so both portable zips and per-user installs keep all data self-contained;
-/// automatically falls back to %LOCALAPPDATA%\TagShelf if the install directory is read-only (e.g. Program Files).
+/// Resolves the app's data directory (library.db + crash.log) deterministically:
+/// - If a `.portable` marker file exists next to TagShelf.exe (either in AppContext.BaseDirectory
+///   or its parent install root when launched via <Root>\app\TagShelf.exe), stores data in <Root>\Data\.
+/// - Otherwise (installed builds), stores data in %LocalAppData%\TagShelf.
 /// </summary>
 public static class AppPaths
 {
+    private const string PortableMarkerFileName = ".portable";
     private static string? _resolvedDataDir;
 
     public static string GetDataDirectory()
@@ -17,39 +19,22 @@ public static class AppPaths
         }
 
         string baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        // When installed under <InstallDir>\app\TagShelf.exe, store user data cleanly at <InstallDir>\Data\
         string dataRoot = string.Equals(Path.GetFileName(baseDir), "app", StringComparison.OrdinalIgnoreCase)
             ? (Directory.GetParent(baseDir)?.FullName ?? baseDir)
             : baseDir;
 
-        string localDataDir = Path.Combine(dataRoot, "Data");
-        if (TryEnsureWritableDirectory(localDataDir))
-        {
-            _resolvedDataDir = localDataDir;
-            return _resolvedDataDir;
-        }
+        bool isPortable =
+            File.Exists(Path.Combine(dataRoot, PortableMarkerFileName)) ||
+            File.Exists(Path.Combine(baseDir, PortableMarkerFileName));
 
-        string fallbackDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TagShelf");
-        Directory.CreateDirectory(fallbackDir);
-        _resolvedDataDir = fallbackDir;
+        string targetDir = isPortable
+            ? Path.Combine(dataRoot, "Data")
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "TagShelf");
+
+        Directory.CreateDirectory(targetDir);
+        _resolvedDataDir = targetDir;
         return _resolvedDataDir;
-    }
-
-    private static bool TryEnsureWritableDirectory(string directoryPath)
-    {
-        try
-        {
-            Directory.CreateDirectory(directoryPath);
-            string probeFile = Path.Combine(directoryPath, $".write_test_{Environment.ProcessId}.tmp");
-            File.WriteAllBytes(probeFile, [0]);
-            File.Delete(probeFile);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
     }
 }

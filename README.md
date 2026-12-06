@@ -26,8 +26,9 @@ Most media organizers lock your tags and ratings inside a proprietary app databa
 
 Download the latest release from [GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest):
 
-- **Windows Installer (`TagShelf-v*-win-x64-setup.exe`)** — Self-contained installer (no extra runtime needed).
-- **Minimal Portable Zip (`TagShelf-v*-win-x64-minimal.zip`)** — Lightweight portable package for systems with .NET / Windows App Runtime installed.
+- **Windows Installer (`TagShelf-v*-win-x64-setup.exe`)** — Recommended self-contained installer with Start Menu shortcuts and uninstaller (no extra runtime needed; stores app data in `%LocalAppData%\TagShelf`).
+- **Portable Zip (`TagShelf-v*-win-x64-portable.zip`)** — Self-contained zero-install zip (no extra runtime needed; stores settings and cache in a local `Data\` folder next to `TagShelf.exe`).
+- **Lite Zip (`TagShelf-v*-win-x64-lite.zip`)** — Lightweight  framework-dependent zip for systems that already have the .NET Desktop Runtime and Windows App Runtime installed (also stores settings and cache locally in `Data\`).
 
 > **Requirements:** Windows 11 (22H2 / build 22621+), 64-bit (`x64`).
 
@@ -119,9 +120,11 @@ dotnet test .\tests\TagShelf.Core.Tests\TagShelf.Core.Tests.csproj -p:Platform=x
 # Build the app
 dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
 
-# Build release packages (portable .zip and/or Inno Setup .exe)
-.\scripts\build-release.ps1 -Target minimal
+# Build release packages (setup .exe, portable .zip, lite .zip, or all)
+.\scripts\build-release.ps1 -Target all
 .\scripts\build-release.ps1 -Target setup
+.\scripts\build-release.ps1 -Target portable
+.\scripts\build-release.ps1 -Target lite
 ```
 
 ---
