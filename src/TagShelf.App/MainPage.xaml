@@ -141,7 +141,7 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Image Source="ms-appx:///Assets/AppIcon.png" Width="20" Height="20" />
+                <Image Source="ms-appx:///Assets/AppIcon.png" Width="24" Height="24" />
                 <TextBlock Text="TagShelf" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
 

@@ -2914,16 +2914,12 @@ public sealed partial class MainPage : Page
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
             Padding = new Thickness(4),
             CornerRadius = new CornerRadius(16),
-            Content = new Border
+            Content = new Image
             {
-                Width = 64,
-                Height = 64,
-                CornerRadius = new CornerRadius(14),
-                Child = new Image
-                {
-                    Source = new BitmapImage(new Uri("ms-appx:///Assets/AppIcon.png")),
-                    Stretch = Stretch.UniformToFill
-                }
+                Width = 68,
+                Height = 68,
+                Source = new BitmapImage(new Uri("ms-appx:///Assets/AppIcon.png")),
+                Stretch = Stretch.Uniform
             }
         };
         ToolTipService.SetToolTip(appIconBtn, "TagShelf on GitHub");
