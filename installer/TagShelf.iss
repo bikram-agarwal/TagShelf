@@ -44,8 +44,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\TagShelf"; Filename: "{app}\TagShelf.exe"
-Name: "{autodesktop}\TagShelf"; Filename: "{app}\TagShelf.exe"; Tasks: desktopicon
+Name: "{autoprograms}\TagShelf"; Filename: "{app}\TagShelf.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\TagShelf"; Filename: "{app}\TagShelf.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\TagShelf.exe"; Description: "{cm:LaunchProgram,TagShelf}"; Flags: nowait postinstall skipifsilent

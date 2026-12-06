@@ -104,8 +104,9 @@ public static class Program
                     dwFlags = 0x0008, // TDF_ALLOW_DIALOG_CANCELLATION
                     pszWindowTitle = "TagShelf — Missing Runtime",
                     pszMainInstruction = "Windows App Runtime 2.7 is required",
+                    // Minimal build = framework-dependent (requires .NET 11 + Windows App Runtime 2.7 installed on the machine)
                     pszContent =
-                        "This framework-dependent build of TagShelf requires the Microsoft Windows App Runtime 2.7 to run.\n\n" +
+                        "This minimal build of TagShelf requires the Microsoft Windows App Runtime 2.7 to run.\n\n" +
                         "Click below to open Microsoft's official download page, install the x64 Windows App Runtime, then launch TagShelf again.\n\n" +
                         $"(Error code: 0x{hresult:X8})",
                     cButtons = (uint)buttons.Length,

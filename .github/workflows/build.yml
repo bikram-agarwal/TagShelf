@@ -1,98 +1,250 @@
-name: Build, Test & Release TagShelf
+# Manual-only release build (workflow_dispatch). No push/tag triggers.
+#
+# - Version is read directly from Directory.Build.props (<Version>...</Version>).
+# - Main branch build: creates draft stable release v{version}.
+# - Non-main branch build: creates draft prerelease v{version}-Preview-{run_number}.
+# - Build toggles (built in parallel via matrix jobs):
+#     - build_minimal:        TagShelf-v{version}-win-x64-minimal.zip (framework-dependent; requires .NET 11 + Windows App Runtime 2.7)
+#     - build_self_contained: TagShelf-v{version}-win-x64-setup.exe   (Inno Setup self-contained installer)
+# - GitHub Release: always draft; publish from the Releases UI when ready.
+
+name: Build and release
 
 on:
-  push:
-    branches: [ main ]
-    tags: [ 'v*' ]
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      build_minimal:
+        description: "Build minimal portable zip"
+        required: true
+        default: true
+        type: boolean
+      build_self_contained:
+        description: "Build self-contained installer"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  GIT_DEFAULT_HASH: sha256
 
 jobs:
-  build:
-    runs-on: windows-latest
-    env:
-      GIT_DEFAULT_HASH: sha256
+  # Validate inputs, resolve version from Directory.Build.props, and construct the dynamic parallel matrix.
+  meta:
+    name: Prepare release matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+      is_preview: ${{ steps.resolve.outputs.is_preview }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
 
+      - name: Validate inputs and resolve release matrix
+        id: resolve
+        shell: pwsh
+        run: |
+          $buildMinimal = "${{ inputs.build_minimal }}" -eq "true"
+          $buildSelfContained = "${{ inputs.build_self_contained }}" -eq "true"
+          if (-not $buildMinimal -and -not $buildSelfContained) {
+            Write-Error "Enable at least one build toggle."
+            exit 1
+          }
+
+          [xml]$props = Get-Content -Path "Directory.Build.props"
+          $ver = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            Write-Error "Could not parse <Version> from Directory.Build.props"
+            exit 1
+          }
+
+          $isPreview = $env:GITHUB_REF.StartsWith("refs/heads/") -and $env:GITHUB_REF -ne "refs/heads/main"
+          $tagName = if ($isPreview) { "v$ver-Preview-$($env:GITHUB_RUN_NUMBER)" } else { "v$ver" }
+
+          $entries = @()
+          if ($buildMinimal) {
+            $entries += [ordered]@{
+              target     = "minimal"
+              run_tests  = $true
+              asset_name = "TagShelf-v$ver-win-x64-minimal.zip"
+            }
+          }
+          if ($buildSelfContained) {
+            $entries += [ordered]@{
+              target     = "setup"
+              run_tests  = (-not $buildMinimal)
+              asset_name = "TagShelf-v$ver-win-x64-setup.exe"
+            }
+          }
+
+          $matrixJson = ConvertTo-Json -InputObject @($entries) -Compress
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag_name=$tagName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "is_preview=$($isPreview.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "matrix=$matrixJson" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building TagShelf version=$ver (tag: $tagName)"
+          Write-Host "Matrix: $matrixJson"
+
+  # Build each enabled target in parallel on its own Windows runner.
+  build:
+    needs: meta
+    name: Build ${{ matrix.target }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.meta.outputs.matrix) }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
-      - name: Resolve release version
-        id: version
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
-            $ver = $Matches[1]
-          } else {
-            $ver = "0.1.0-ci.$($env:GITHUB_RUN_NUMBER)"
-          }
-          $assemblyVer = ($ver -replace '-.*$', '')
-          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "assembly_version=$assemblyVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
       - name: Run Core unit & integration tests
+        if: matrix.run_tests
         run: dotnet test tests/TagShelf.Core.Tests/TagShelf.Core.Tests.csproj -c Release -p:Platform=x64
 
-      - name: Publish TagShelf (x64 framework-dependent)
-        run: >
-          dotnet publish src/TagShelf.App/TagShelf.App.csproj
-          -c Release
-          -r win-x64
-          --self-contained false
-          -p:Platform=x64
-          -p:WindowsAppSDKSelfContained=false
-          -p:Version=${{ steps.version.outputs.assembly_version }}
-          -o publish/framework-dependent
-
-      - name: Package framework-dependent portable zip
+      - name: Build root launcher (TagShelf.exe)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path publish/release | Out-Null
-          Compress-Archive -Path publish/framework-dependent/* `
-            -DestinationPath "publish/release/TagShelf-v${{ steps.version.outputs.version }}-win-x64-framework-dependent.zip" `
-            -CompressionLevel Optimal -Force
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ `
+            /win32icon:src\TagShelf.App\Assets\AppIcon.ico `
+            /out:publish\TagShelf-Launcher.exe `
+            src\TagShelf.Launcher\Launcher.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish TagShelf (x64 self-contained)
-        run: >
-          dotnet publish src/TagShelf.App/TagShelf.App.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:Platform=x64
-          -p:WindowsAppSDKSelfContained=true
-          -p:Version=${{ steps.version.outputs.assembly_version }}
-          -o publish/self-contained
-
-      - name: Build Inno Setup installer (self-contained)
+      # "minimal" = framework-dependent build (requires .NET 11 + Windows App Runtime 2.7)
+      - name: Publish minimal portable zip
+        if: matrix.target == 'minimal'
         shell: pwsh
         run: |
+          dotnet publish src/TagShelf.App/TagShelf.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:Platform=x64 `
+            -p:WindowsAppSDKSelfContained=false `
+            -o publish/minimal/app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Strip unused non-English Windows App SDK locale folders (af-ZA, zh-TW, etc.)
+          Get-ChildItem -Path publish/minimal/app -Directory |
+            Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -notmatch '^en(-|$)' } |
+            Remove-Item -Recurse -Force
+
+          Copy-Item publish\TagShelf-Launcher.exe publish\minimal\TagShelf.exe
+
+          $zipPath = "publish/release/${{ matrix.asset_name }}"
+          Compress-Archive -Path publish/minimal/* -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          $zipSizeMb = (Get-Item $zipPath).Length / 1MB
+          Write-Host ("Created $zipPath ({0:N1} MB)" -f $zipSizeMb)
+
+      - name: Publish self-contained installer
+        if: matrix.target == 'setup'
+        shell: pwsh
+        run: |
+          dotnet publish src/TagShelf.App/TagShelf.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Platform=x64 `
+            -p:WindowsAppSDKSelfContained=true `
+            -o publish/self-contained/app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Strip unused non-English Windows App SDK locale folders (af-ZA, zh-TW, etc.)
+          Get-ChildItem -Path publish/self-contained/app -Directory |
+            Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -notmatch '^en(-|$)' } |
+            Remove-Item -Recurse -Force
+
+          Copy-Item publish\TagShelf-Launcher.exe publish\self-contained\TagShelf.exe
+
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" `
-                  "/DPublishDir=..\publish\self-contained" `
-                  "/DOutputDir=..\publish\release" `
-                  installer\TagShelf.iss
 
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: TagShelf-v${{ steps.version.outputs.version }}-win-x64
-          path: publish/release/*
+          # /Qp = quiet with progress (mutes per-file "Compressing: ..." spam)
+          & $iscc /Qp `
+            "/DAppVersion=${{ needs.meta.outputs.version }}" `
+            "/DPublishDir=..\publish\self-contained" `
+            "/DOutputDir=..\publish\release" `
+            installer\TagShelf.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Create GitHub Release (on v* tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          $setupPath = "publish/release/${{ matrix.asset_name }}"
+          $setupSizeMb = (Get-Item $setupPath).Length / 1MB
+          Write-Host ("Created $setupPath ({0:N1} MB)" -f $setupSizeMb)
+
+      - name: Upload ${{ matrix.target }} release artifact
+        uses: actions/upload-artifact@v7
         with:
+          name: tagshelf-release-v${{ needs.meta.outputs.version }}-${{ matrix.target }}
+          path: publish/release/${{ matrix.asset_name }}
+          if-no-files-found: error
+
+  # Gather all built assets and create the draft GitHub Release.
+  publish:
+    needs:
+      - meta
+      - build
+    name: Publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: tagshelf-release-v${{ needs.meta.outputs.version }}-*
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create stable draft GitHub Release (${{ needs.meta.outputs.tag_name }})
+        if: needs.meta.outputs.is_preview == 'false'
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ github.token }}
+          draft: true
+          tag_name: ${{ needs.meta.outputs.tag_name }}
+          name: ${{ needs.meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            **Release assets**
+          files: release-assets/*
           generate_release_notes: true
-          files: publish/release/*
+
+      - name: Create preview draft GitHub Release (${{ needs.meta.outputs.tag_name }})
+        if: needs.meta.outputs.is_preview == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ github.token }}
+          draft: true
+          prerelease: true
+          make_latest: false
+          tag_name: ${{ needs.meta.outputs.tag_name }}
+          name: ${{ needs.meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            ### In preview
+            - Testing build from `${{ github.ref_name }}`
+            > [!WARNING]
+            > This is a preview build intended for testing. It may contain bugs, unfinished changes, or regressions.
+            > <sub>Built from `${{ github.ref_name }}` at commit `${{ github.sha }}`</sub>
+          files: release-assets/*

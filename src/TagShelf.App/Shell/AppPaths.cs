@@ -16,7 +16,13 @@ public static class AppPaths
             return _resolvedDataDir;
         }
 
-        string localDataDir = Path.Combine(AppContext.BaseDirectory, "Data");
+        string baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // When installed under <InstallDir>\app\TagShelf.exe, store user data cleanly at <InstallDir>\Data\
+        string dataRoot = string.Equals(Path.GetFileName(baseDir), "app", StringComparison.OrdinalIgnoreCase)
+            ? (Directory.GetParent(baseDir)?.FullName ?? baseDir)
+            : baseDir;
+
+        string localDataDir = Path.Combine(dataRoot, "Data");
         if (TryEnsureWritableDirectory(localDataDir))
         {
             _resolvedDataDir = localDataDir;
