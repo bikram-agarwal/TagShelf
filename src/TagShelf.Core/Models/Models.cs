@@ -49,6 +49,9 @@ public sealed class AppSettings
     public bool WatchFoldersForChanges { get; set; } = true;
     public bool IncludeSubfoldersInFolderView { get; set; } = false;
     public bool OpenInAppViewerOnDoubleClick { get; set; } = true;
+    public bool RememberLastSession { get; set; } = true;
+    public int AppTheme { get; set; } = 0; // 0=System, 1=Light, 2=Dark
+    public int BackdropMode { get; set; } = 0; // 0=Mica, 1=MicaAlt, 2=Acrylic
     public bool GroupByPath { get; set; } = false;
     public int GroupByMode { get; set; } = 0; // 0=None, 1=Dimension, 2=Format, 3=Orientation, 4=Path, 5=Stars, 6=Tag
     public double ThumbnailSize { get; set; } = 172; // 112..320 px

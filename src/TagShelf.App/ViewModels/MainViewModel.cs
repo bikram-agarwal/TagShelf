@@ -330,11 +330,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         InspectorRatingValue = -1;
         LightboxCounterText = string.Empty;
         TileSizing.Width = Settings.ThumbnailSize;
-        GroupByMode = Settings.GroupByMode;
-        KindFilterIndex = Settings.KindFilterIndex;
-        SortDescending = Settings.SortDescending;
-        SortOrderIndex = Settings.SortOrderIndex;
         TagSortOrderIndex = Settings.TagSortOrderIndex;
+        if (Settings.RememberLastSession)
+        {
+            GroupByMode = Settings.GroupByMode;
+            KindFilterIndex = Settings.KindFilterIndex;
+            SortDescending = Settings.SortDescending;
+            SortOrderIndex = Settings.SortOrderIndex;
+        }
+        else
+        {
+            GroupByMode = 0;
+            KindFilterIndex = 0;
+            SortDescending = false;
+            SortOrderIndex = 0;
+        }
 
         _watcher.FilesChanged += OnExternalFilesChanged;
     }
@@ -357,6 +367,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
 
+        if (!Settings.RememberLastSession)
+        {
+            ViewMode = LibraryViewMode.AllMedia;
+            return;
+        }
+
         var savedMode = (LibraryViewMode)Math.Clamp(Settings.LastViewMode, 0, 4);
         switch (savedMode)
         {
@@ -367,9 +383,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             case LibraryViewMode.Tags:
                 var savedTags = (Settings.LastSelectedTags ?? string.Empty)
                     .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
-                if (savedTags.Length > 0)
+                var existingTagNames = _database.GetAllTagSummaries()
+                    .Select(summary => summary.Name)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var validSavedTags = savedTags
+                    .Where(tag => existingTagNames.Contains(tag))
+                    .ToList();
+                if (validSavedTags.Count > 0)
                 {
-                    foreach (var tag in savedTags) ActiveTags.Add(tag);
+                    foreach (var tag in validSavedTags) ActiveTags.Add(tag);
                     ViewMode = LibraryViewMode.Tags;
                 }
                 else
@@ -1102,6 +1124,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RatingSummaries.Add(new RatingSummaryViewModel(rating.Rating, rating.Label, rating.FileCount));
         }
         UpdateSidebarSelectionHighlights();
+    }
+
+    public void RefreshSelectionThemeBindings()
+    {
+        OnPropertyChanged(nameof(IsAllMediaSelected));
+        OnPropertyChanged(nameof(IsUntaggedSelected));
+
+        foreach (var tagVm in FilteredTags)
+        {
+            bool wasSelected = tagVm.IsSelected;
+            tagVm.IsSelected = !wasSelected;
+            tagVm.IsSelected = wasSelected;
+        }
+
+        foreach (var ratingVm in RatingSummaries)
+        {
+            bool wasSelected = ratingVm.IsSelected;
+            ratingVm.IsSelected = !wasSelected;
+            ratingVm.IsSelected = wasSelected;
+        }
     }
 
     private void UpdateSidebarSelectionHighlights()

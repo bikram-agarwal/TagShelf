@@ -9,10 +9,20 @@
     Background="Transparent">
 
     <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#EDEDED" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#0FFFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
         <!-- Shared Media Tile Template (used by both Flat and Grouped views, dynamically zoomable via Ctrl+Scroll) -->
         <DataTemplate x:Key="MediaTileTemplate" x:DataType="vm:MediaItemViewModel">
             <Border Width="{x:Bind Sizing.Width, Mode=OneWay}" Height="{x:Bind Sizing.Height, Mode=OneWay}" Margin="4"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    Background="{ThemeResource MediaTileBackgroundBrush}"
                     CornerRadius="8"
                     Tapped="MediaTile_Tapped"
                     DoubleTapped="MediaTile_DoubleTapped"
@@ -123,6 +133,7 @@
                 </Grid>
             </Border>
         </DataTemplate>
+        </ResourceDictionary>
     </Page.Resources>
 
     <Grid x:Name="RootGrid" Background="Transparent">
@@ -311,7 +322,7 @@
                                                               Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                                Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
-                                                    <Border Grid.Column="2" Background="#28000000"
+                                                    <Border Grid.Column="2" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                             CornerRadius="10" Padding="7,1" VerticalAlignment="Center">
                                                         <TextBlock Text="{x:Bind FileCount, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
                                                                    Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
@@ -455,7 +466,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="{x:Bind Label}" VerticalAlignment="Center"
                                                                Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
-                                                    <Border Grid.Column="1" Background="#28000000"
+                                                    <Border Grid.Column="1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                             CornerRadius="10" Padding="7,1" VerticalAlignment="Center">
                                                         <TextBlock Text="{x:Bind FileCount, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
                                                                    Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
@@ -756,9 +767,20 @@
                                                    Value="{x:Bind ViewModel.InspectorRatingValue, Mode=OneWay}"
                                                    ValueChanged="InspectorRatingControl_ValueChanged">
                                         <RatingControl.Resources>
-                                            <SolidColorBrush x:Key="RatingControlSelectedForeground" Color="#F0F0F0" />
-                                            <SolidColorBrush x:Key="RatingControlPointerOverForeground" Color="#FFFFFF" />
-                                            <SolidColorBrush x:Key="RatingControlPointerOverPlaceholderForeground" Color="#C8C8C8" />
+                                            <ResourceDictionary>
+                                                <ResourceDictionary.ThemeDictionaries>
+                                                    <ResourceDictionary x:Key="Light">
+                                                        <SolidColorBrush x:Key="RatingControlSelectedForeground" Color="#1A1A1A" />
+                                                        <SolidColorBrush x:Key="RatingControlPointerOverForeground" Color="#000000" />
+                                                        <SolidColorBrush x:Key="RatingControlPointerOverPlaceholderForeground" Color="#5C5C5C" />
+                                                    </ResourceDictionary>
+                                                    <ResourceDictionary x:Key="Default">
+                                                        <SolidColorBrush x:Key="RatingControlSelectedForeground" Color="#F0F0F0" />
+                                                        <SolidColorBrush x:Key="RatingControlPointerOverForeground" Color="#FFFFFF" />
+                                                        <SolidColorBrush x:Key="RatingControlPointerOverPlaceholderForeground" Color="#C8C8C8" />
+                                                    </ResourceDictionary>
+                                                </ResourceDictionary.ThemeDictionaries>
+                                            </ResourceDictionary>
                                         </RatingControl.Resources>
                                     </RatingControl>
                                     <Button Content="Clear" Click="ClearRatingButton_Click"

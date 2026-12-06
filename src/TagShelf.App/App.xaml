@@ -16,6 +16,8 @@
                     <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#CC000000" />
+                    <SolidColorBrush x:Key="WindowCaptionBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="FocusVisualPrimaryBrush" Color="Transparent" />
@@ -23,6 +25,8 @@
                     <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#CC000000" />
+                    <SolidColorBrush x:Key="WindowCaptionBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="FocusVisualPrimaryBrush" Color="Transparent" />
@@ -30,6 +34,8 @@
                     <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#AA000000" />
+                    <SolidColorBrush x:Key="WindowCaptionBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
@@ -41,6 +47,8 @@
             <SolidColorBrush x:Key="FocusVisualSecondaryBrush" Color="Transparent" />
             <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
             <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="WindowCaptionBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
             <Thickness x:Key="FocusVisualPrimaryThickness">0</Thickness>
             <Thickness x:Key="FocusVisualSecondaryThickness">0</Thickness>
             <Style x:Key="SubtleButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">

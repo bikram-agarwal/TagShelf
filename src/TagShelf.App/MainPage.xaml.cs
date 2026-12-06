@@ -88,8 +88,14 @@ public sealed partial class MainPage : Page
         LightboxZoomViewer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(LightboxZoomViewer_PointerWheelChanged), handledEventsToo: true);
         Loaded += async (_, _) =>
         {
+            Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
             AutoHideScrollBarHelper.AttachRecursive(RootGrid, DispatcherQueue);
             await ViewModel.InitializeAsync();
+        };
+        ActualThemeChanged += (_, _) =>
+        {
+            Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+            ViewModel.RefreshSelectionThemeBindings();
         };
     }
 
@@ -2555,9 +2561,9 @@ public sealed partial class MainPage : Page
 
     private async void SettingsButton_Click(object sender, RoutedEventArgs args)
     {
-        var libraryContent = BuildLibraryTabContent();
-        var settingsContent = BuildSettingsTabContent();
-        var aboutContent = BuildAboutTabContent();
+        Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+        ContentDialog? settingsDialog = null;
+        int currentTabIndex = 1;
 
         // Instant-rendering Fluent 2 segmented tab strip (avoids SelectorBar's deferred ItemsView pop-in delay)
         var tabGrid = new Grid { ColumnSpacing = 4 };
@@ -2601,36 +2607,62 @@ public sealed partial class MainPage : Page
 
         var tabStripBorder = new Border
         {
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(4),
             Child = tabGrid
         };
 
-        var contentHost = new Grid { MinWidth = 500, MinHeight = 460, Margin = new Thickness(0, 14, 0, 0) };
-        contentHost.Children.Add(libraryContent);
-        contentHost.Children.Add(settingsContent);
-        contentHost.Children.Add(aboutContent);
+        double modalContentHeight = Math.Min(760, Math.Max(420, RootGrid.ActualHeight - 150));
+        var libraryTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var aboutTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var settingsTabHost = new Grid();
 
-        var activeBg = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-        var activeFg = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
+        var contentHost = new Grid { MinWidth = 540, Height = modalContentHeight, Margin = new Thickness(0, 14, 0, 0) };
+        contentHost.Children.Add(libraryTabView);
+        contentHost.Children.Add(settingsTabHost);
+        contentHost.Children.Add(aboutTabView);
+
         var inactiveBg = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        var inactiveFg = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
 
         void SelectTab(int tabIndex)
         {
-            libraryContent.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            settingsContent.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            aboutContent.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+            currentTabIndex = tabIndex;
+            libraryTabView.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            settingsTabHost.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            aboutTabView.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
 
-            libraryTabBtn.Background = tabIndex == 0 ? activeBg : inactiveBg;
-            libraryTabBtn.Foreground = tabIndex == 0 ? activeFg : inactiveFg;
-            settingsTabBtn.Background = tabIndex == 1 ? activeBg : inactiveBg;
-            settingsTabBtn.Foreground = tabIndex == 1 ? activeFg : inactiveFg;
-            aboutTabBtn.Background = tabIndex == 2 ? activeBg : inactiveBg;
-            aboutTabBtn.Foreground = tabIndex == 2 ? activeFg : inactiveFg;
+            var activeBg = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+            var activeFg = Converters.ThemeBrushHelper.ResolveBrush("TextOnAccentFillColorPrimaryBrush");
+
+            void StyleTab(Button tabBtn, bool active)
+            {
+                tabBtn.Background = active ? activeBg : inactiveBg;
+                if (active) tabBtn.Foreground = activeFg;
+                else tabBtn.ClearValue(Control.ForegroundProperty);
+            }
+
+            StyleTab(libraryTabBtn, tabIndex == 0);
+            StyleTab(settingsTabBtn, tabIndex == 1);
+            StyleTab(aboutTabBtn, tabIndex == 2);
+        }
+
+        void RebuildDialogTabs()
+        {
+            tabStripBorder.Background = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
+            tabStripBorder.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+            libraryTabView.Content = BuildLibraryTabContent();
+            aboutTabView.Content = BuildAboutTabContent();
+            settingsTabHost.Children.Clear();
+            settingsTabHost.Children.Add(BuildSettingsTabContent(theme =>
+            {
+                if (settingsDialog is not null) settingsDialog.RequestedTheme = theme;
+                Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+                RebuildDialogTabs();
+            }));
+            SelectTab(currentTabIndex);
         }
 
         libraryTabBtn.Click += (_, _) => SelectTab(0);
@@ -2638,35 +2670,29 @@ public sealed partial class MainPage : Page
         aboutTabBtn.Click += (_, _) => SelectTab(2);
 
         // Always open on Settings tab
-        SelectTab(1);
+        RebuildDialogTabs();
 
         var rootGrid = new Grid();
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var scrollHost = new ScrollViewer
-        {
-            Content = contentHost,
-            MaxHeight = Math.Max(640, RootGrid.ActualHeight - 200),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
-
         Grid.SetRow(tabStripBorder, 0);
-        Grid.SetRow(scrollHost, 1);
+        Grid.SetRow(contentHost, 1);
         rootGrid.Children.Add(tabStripBorder);
-        rootGrid.Children.Add(scrollHost);
+        rootGrid.Children.Add(contentHost);
 
-        var dialog = new ContentDialog
+        settingsDialog = new ContentDialog
         {
             Content = rootGrid,
             CloseButtonText = "Close",
             DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = RequestedTheme,
             XamlRoot = XamlRoot
         };
-        dialog.Resources["ContentDialogMaxWidth"] = 620.0;
-        dialog.Resources["ContentDialogMaxHeight"] = 860.0;
+        settingsDialog.Resources["ContentDialogMaxWidth"] = 660.0;
+        settingsDialog.Resources["ContentDialogMaxHeight"] = 960.0;
 
-        await ShowDialogWithScrimAsync(dialog);
+        await ShowDialogWithScrimAsync(settingsDialog);
     }
 
     private UIElement BuildLibraryTabContent()
@@ -2690,7 +2716,7 @@ public sealed partial class MainPage : Page
                 {
                     Text = "No library folders added yet. Click \"Add Folder…\" to index your photos and videos.",
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 6, 0, 0)
                 });
@@ -2713,7 +2739,7 @@ public sealed partial class MainPage : Page
                 {
                     Text = $"{root.FolderPath} ({root.FileCount:N0} items)",
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
@@ -2731,8 +2757,8 @@ public sealed partial class MainPage : Page
 
                 panel.Children.Add(new Border
                 {
-                    Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                    BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                    Background = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush"),
+                    BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush"),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(6),
                     Child = row
@@ -2756,19 +2782,238 @@ public sealed partial class MainPage : Page
         return panel;
     }
 
-    private UIElement BuildSettingsTabContent()
+    private UIElement BuildSettingsTabContent(Action<ElementTheme>? onThemeChanged = null)
     {
-        var doubleClickToggle = new ToggleSwitch
+        var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        var secondaryTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
+        var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
+        var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+        var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
+        var accentFillBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+        var onAccentTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextOnAccentFillColorPrimaryBrush");
+        var transparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        Border CreateDivider() => new()
         {
-            Header = "Open in-app viewer on double-click",
-            OnContent = "In-app lightbox viewer",
-            OffContent = "Default Windows app",
-            IsOn = ViewModel.Settings.OpenInAppViewerOnDoubleClick
+            Height = 1,
+            Background = dividerBrush,
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
+
+        FrameworkElement CreateSectionCard(string sectionTitle, params UIElement[] rows)
+        {
+            var cardStack = new StackPanel();
+            for (int index = 0; index < rows.Length; index++)
+            {
+                if (index > 0)
+                {
+                    cardStack.Children.Add(CreateDivider());
+                }
+                cardStack.Children.Add(rows[index]);
+            }
+
+            var cardBorder = new Border
+            {
+                Background = cardBackgroundBrush,
+                BorderBrush = cardStrokeBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 2, 16, 2),
+                Child = cardStack
+            };
+
+            var sectionStack = new StackPanel { Spacing = 6 };
+            sectionStack.Children.Add(new TextBlock
+            {
+                Text = sectionTitle,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = secondaryTextBrush,
+                Margin = new Thickness(2, 0, 0, 0)
+            });
+            sectionStack.Children.Add(cardBorder);
+            return sectionStack;
+        }
+
+        (Grid Row, ToggleSwitch Toggle, TextBlock Subtitle) CreateToggleRow(string title, string initialSubtitle, bool initialValue)
+        {
+            var subtitleBlock = new TextBlock
+            {
+                Text = initialSubtitle,
+                Style = captionStyle,
+                Foreground = secondaryTextBrush,
+                TextWrapping = TextWrapping.Wrap
+            };
+
+            var labelStack = new StackPanel
+            {
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            labelStack.Children.Add(new TextBlock
+            {
+                Text = title,
+                Style = bodyStrongStyle,
+                TextWrapping = TextWrapping.Wrap
+            });
+            labelStack.Children.Add(subtitleBlock);
+
+            var toggle = new ToggleSwitch
+            {
+                IsOn = initialValue,
+                OnContent = string.Empty,
+                OffContent = string.Empty,
+                MinWidth = 0,
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var row = new Grid
+            {
+                ColumnSpacing = 16,
+                Padding = new Thickness(0, 10, 0, 10)
+            };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Grid.SetColumn(labelStack, 0);
+            Grid.SetColumn(toggle, 1);
+            row.Children.Add(labelStack);
+            row.Children.Add(toggle);
+
+            return (row, toggle, subtitleBlock);
+        }
+
+        // 0. Appearance (Theme: System | Light | Dark, Backdrop: Mica | Mica Alt | Acrylic)
+        int selectedAppTheme = Math.Clamp(ViewModel.Settings.AppTheme, 0, 2);
+
+        Button CreateThemeSegmentButton(string label) => new()
+        {
+            Content = label,
+            Padding = new Thickness(12, 5, 12, 5),
+            CornerRadius = new CornerRadius(5),
+            BorderThickness = new Thickness(0),
+            UseSystemFocusVisuals = false
+        };
+
+        var systemThemeBtn = CreateThemeSegmentButton("System");
+        var lightThemeBtn = CreateThemeSegmentButton("Light");
+        var darkThemeBtn = CreateThemeSegmentButton("Dark");
+
+        var themeSegmentStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        themeSegmentStack.Children.Add(systemThemeBtn);
+        themeSegmentStack.Children.Add(lightThemeBtn);
+        themeSegmentStack.Children.Add(darkThemeBtn);
+
+        var themeSegmentBorder = new Border
+        {
+            Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush"),
+            BorderBrush = cardStrokeBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = themeSegmentStack
+        };
+
+        void RefreshThemeSegmentVisuals()
+        {
+            void StyleSegment(Button btn, bool active)
+            {
+                btn.Background = active ? accentFillBrush : transparentBrush;
+                if (active) btn.Foreground = onAccentTextBrush;
+                else btn.ClearValue(Control.ForegroundProperty);
+            }
+
+            StyleSegment(systemThemeBtn, selectedAppTheme == 0);
+            StyleSegment(lightThemeBtn, selectedAppTheme == 1);
+            StyleSegment(darkThemeBtn, selectedAppTheme == 2);
+        }
+        RefreshThemeSegmentVisuals();
+
+        var themeRow = new Grid
+        {
+            ColumnSpacing = 16,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var themeLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        themeLabelStack.Children.Add(new TextBlock { Text = "App theme", Style = bodyStrongStyle });
+        themeLabelStack.Children.Add(new TextBlock
+        {
+            Text = "Match Windows or pick Light / Dark",
+            Style = captionStyle,
+            Foreground = secondaryTextBrush
+        });
+        Grid.SetColumn(themeLabelStack, 0);
+        Grid.SetColumn(themeSegmentBorder, 1);
+        themeRow.Children.Add(themeLabelStack);
+        themeRow.Children.Add(themeSegmentBorder);
+
+        var backdropCombo = new ComboBox
+        {
+            MinWidth = 160,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            SelectedIndex = Math.Clamp(ViewModel.Settings.BackdropMode, 0, 2)
+        };
+        backdropCombo.Items.Add("Mica");
+        backdropCombo.Items.Add("Mica Alt");
+        backdropCombo.Items.Add("Acrylic");
+
+        var backdropRow = new Grid
+        {
+            ColumnSpacing = 16,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        backdropRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        backdropRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var backdropLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        backdropLabelStack.Children.Add(new TextBlock { Text = "Window backdrop", Style = bodyStrongStyle });
+        backdropLabelStack.Children.Add(new TextBlock
+        {
+            Text = "Windows 11 translucent surface material",
+            Style = captionStyle,
+            Foreground = secondaryTextBrush
+        });
+        Grid.SetColumn(backdropLabelStack, 0);
+        Grid.SetColumn(backdropCombo, 1);
+        backdropRow.Children.Add(backdropLabelStack);
+        backdropRow.Children.Add(backdropCombo);
+
+        // 1. Startup & Browsing
+        string RememberSubtitle(bool isOn) => isOn
+            ? "Restore previous folder, tags, grouping, and sort order"
+            : "Start fresh with the default view";
+
+        string SubfoldersSubtitle(bool isOn) => isOn
+            ? "Include media from nested subfolders"
+            : "Direct files only (like Explorer)";
+
+        var (rememberRow, rememberToggle, rememberSubtitle) = CreateToggleRow(
+            "Remember last session on startup",
+            RememberSubtitle(ViewModel.Settings.RememberLastSession),
+            ViewModel.Settings.RememberLastSession);
+
+        var (subfoldersRow, subfoldersToggle, subfoldersSubtitle) = CreateToggleRow(
+            "Include subfolders when browsing folders",
+            SubfoldersSubtitle(ViewModel.Settings.IncludeSubfoldersInFolderView),
+            ViewModel.Settings.IncludeSubfoldersInFolderView);
+
+        // 2. Media Viewer
+        var (doubleClickRow, doubleClickToggle, _) = CreateToggleRow(
+            "Open in-app viewer on double-click",
+            "Use built-in lightbox viewer",
+            ViewModel.Settings.OpenInAppViewerOnDoubleClick);
+
         var hudPositionCombo = new ComboBox
         {
-            Header = "Viewer controls position",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 160,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = ViewModel.Settings.LightboxControlsPosition
         };
         hudPositionCombo.Items.Add("Top Center");
@@ -2777,39 +3022,67 @@ public sealed partial class MainPage : Page
         hudPositionCombo.Items.Add("Bottom Center");
         hudPositionCombo.Items.Add("Bottom Right");
 
+        var hudPositionRow = new Grid
+        {
+            ColumnSpacing = 16,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        hudPositionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        hudPositionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var hudPositionLabel = new TextBlock
+        {
+            Text = "Viewer controls position",
+            Style = bodyStrongStyle,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        };
+        Grid.SetColumn(hudPositionLabel, 0);
+        Grid.SetColumn(hudPositionCombo, 1);
+        hudPositionRow.Children.Add(hudPositionLabel);
+        hudPositionRow.Children.Add(hudPositionCombo);
+
         var fitBehaviorCombo = new ComboBox
         {
-            Header = "Viewer Fit mode behavior",
             HorizontalAlignment = HorizontalAlignment.Stretch,
             SelectedIndex = ViewModel.Settings.LightboxFitSmallImages ? 0 : 1
         };
         fitBehaviorCombo.Items.Add("Fit all images to window (upscale small images)");
         fitBehaviorCombo.Items.Add("Fit only large images to window (keep small images at 100%)");
 
-        var subfoldersToggle = new ToggleSwitch
+        var fitBehaviorRow = new StackPanel
         {
-            Header = "Include subfolders when browsing folders",
-            OnContent = "Include subfolders",
-            OffContent = "Direct files only (like Explorer)",
-            IsOn = ViewModel.Settings.IncludeSubfoldersInFolderView
+            Spacing = 6,
+            Padding = new Thickness(0, 10, 0, 10)
         };
-        var preserveToggle = new ToggleSwitch
+        fitBehaviorRow.Children.Add(new TextBlock
         {
-            Header = "Preserve original Date Modified",
-            IsOn = ViewModel.Settings.PreserveDateModified
-        };
-        var watchToggle = new ToggleSwitch
-        {
-            Header = "Watch folders for external file changes",
-            IsOn = ViewModel.Settings.WatchFoldersForChanges
-        };
+            Text = "Viewer Fit mode behavior",
+            Style = bodyStrongStyle,
+            TextWrapping = TextWrapping.Wrap
+        });
+        fitBehaviorRow.Children.Add(fitBehaviorCombo);
+
+        // 3. Files & Metadata
+        var (preserveRow, preserveToggle, _) = CreateToggleRow(
+            "Preserve original Date Modified",
+            "Keep original file timestamps when editing tags/stars",
+            ViewModel.Settings.PreserveDateModified);
+
+        var (watchRow, watchToggle, _) = CreateToggleRow(
+            "Watch folders for external file changes",
+            "Automatically refresh library when files change on disk",
+            ViewModel.Settings.WatchFoldersForChanges);
 
         void SaveInstant()
         {
             int newHudPos = Math.Clamp(hudPositionCombo.SelectedIndex, 0, 4);
+            int newBackdropMode = Math.Clamp(backdropCombo.SelectedIndex, 0, 2);
             ViewModel.SaveSettings(new AppSettings
             {
                 OpenInAppViewerOnDoubleClick = doubleClickToggle.IsOn,
+                RememberLastSession = rememberToggle.IsOn,
+                AppTheme = selectedAppTheme,
+                BackdropMode = newBackdropMode,
                 IncludeSubfoldersInFolderView = subfoldersToggle.IsOn,
                 PreserveDateModified = preserveToggle.IsOn,
                 WatchFoldersForChanges = watchToggle.IsOn,
@@ -2821,38 +3094,77 @@ public sealed partial class MainPage : Page
                 TagSortOrderIndex = ViewModel.TagSortOrderIndex,
                 TagsPanelHeight = ViewModel.Settings.TagsPanelHeight,
                 TagsPanelAutoFit = ViewModel.Settings.TagsPanelAutoFit,
+                TagsSectionExpanded = ViewModel.Settings.TagsSectionExpanded,
                 FoldersPanelHeight = ViewModel.Settings.FoldersPanelHeight,
                 FoldersPanelAutoFit = ViewModel.Settings.FoldersPanelAutoFit,
+                FoldersSectionExpanded = ViewModel.Settings.FoldersSectionExpanded,
+                RatingsSectionExpanded = ViewModel.Settings.RatingsSectionExpanded,
                 LeftSidebarWidth = ViewModel.Settings.LeftSidebarWidth,
                 RightInspectorWidth = ViewModel.Settings.RightInspectorWidth,
                 LightboxControlsPosition = newHudPos,
                 LightboxFitToWindow = ViewModel.Settings.LightboxFitToWindow,
                 LightboxFitSmallImages = fitBehaviorCombo.SelectedIndex == 0,
-                LastViewMode = ViewModel.Settings.LastViewMode,
-                LastSelectedTags = ViewModel.Settings.LastSelectedTags,
-                LastSelectedFolderPath = ViewModel.Settings.LastSelectedFolderPath,
-                LastSelectedRating = ViewModel.Settings.LastSelectedRating,
+                LastViewMode = (int)ViewModel.ViewMode,
+                LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
+                LastSelectedFolderPath = ViewModel.ActiveFolderPath,
+                LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
                 CustomExifToolPath = ViewModel.Settings.CustomExifToolPath
             });
             ApplyLightboxControlsPosition(newHudPos);
+            (_hostWindow as MainWindow)?.ApplyAppearance(selectedAppTheme, newBackdropMode);
+            onThemeChanged?.Invoke(selectedAppTheme switch
+            {
+                1 => ElementTheme.Light,
+                2 => ElementTheme.Dark,
+                _ => ElementTheme.Default
+            });
         }
 
+        void SelectAppTheme(int themeIndex)
+        {
+            if (selectedAppTheme == themeIndex) return;
+            selectedAppTheme = themeIndex;
+            RefreshThemeSegmentVisuals();
+            SaveInstant();
+        }
+
+        systemThemeBtn.Click += (_, _) => SelectAppTheme(0);
+        lightThemeBtn.Click += (_, _) => SelectAppTheme(1);
+        darkThemeBtn.Click += (_, _) => SelectAppTheme(2);
+        backdropCombo.SelectionChanged += (_, _) => SaveInstant();
+
+        rememberToggle.Toggled += (_, _) =>
+        {
+            rememberSubtitle.Text = RememberSubtitle(rememberToggle.IsOn);
+            SaveInstant();
+        };
+        subfoldersToggle.Toggled += (_, _) =>
+        {
+            subfoldersSubtitle.Text = SubfoldersSubtitle(subfoldersToggle.IsOn);
+            SaveInstant();
+        };
         doubleClickToggle.Toggled += (_, _) => SaveInstant();
         hudPositionCombo.SelectionChanged += (_, _) => SaveInstant();
         fitBehaviorCombo.SelectionChanged += (_, _) => SaveInstant();
-        subfoldersToggle.Toggled += (_, _) => SaveInstant();
         preserveToggle.Toggled += (_, _) => SaveInstant();
         watchToggle.Toggled += (_, _) => SaveInstant();
 
-        var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(doubleClickToggle);
-        stack.Children.Add(hudPositionCombo);
-        stack.Children.Add(fitBehaviorCombo);
-        stack.Children.Add(subfoldersToggle);
-        stack.Children.Add(preserveToggle);
-        stack.Children.Add(watchToggle);
-        return stack;
+        var sectionsStack = new StackPanel
+        {
+            Spacing = 12,
+            Padding = new Thickness(0, 0, 4, 4)
+        };
+        sectionsStack.Children.Add(CreateSectionCard("Appearance", themeRow, backdropRow));
+        sectionsStack.Children.Add(CreateSectionCard("Startup & Browsing", rememberRow, subfoldersRow));
+        sectionsStack.Children.Add(CreateSectionCard("Media Viewer", doubleClickRow, hudPositionRow, fitBehaviorRow));
+        sectionsStack.Children.Add(CreateSectionCard("Files & Metadata", preserveRow, watchRow));
+
+        return new ScrollViewer
+        {
+            Content = sectionsStack,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
     }
 
     private static UIElement BuildAboutTabContent()
@@ -2880,7 +3192,7 @@ public sealed partial class MainPage : Page
         });
         titleRow.Children.Add(new Border
         {
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush"),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8, 2, 8, 2),
             VerticalAlignment = VerticalAlignment.Center,
@@ -2888,7 +3200,7 @@ public sealed partial class MainPage : Page
             {
                 Text = versionLabel,
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush")
             }
         });
         headerStack.Children.Add(titleRow);
@@ -2896,7 +3208,7 @@ public sealed partial class MainPage : Page
         {
             Text = "Fast, native media tagging — right in your files",
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center
         });
         rootStack.Children.Add(headerStack);
@@ -2905,7 +3217,7 @@ public sealed partial class MainPage : Page
         var facesRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 16,
+            Spacing = 20,
             HorizontalAlignment = HorizontalAlignment.Center
         };
 
@@ -2913,11 +3225,11 @@ public sealed partial class MainPage : Page
         {
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
             Padding = new Thickness(4),
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(24),
             Content = new Image
             {
-                Width = 68,
-                Height = 68,
+                Width = 102,
+                Height = 102,
                 Source = new BitmapImage(new Uri("ms-appx:///Assets/AppIcon.png")),
                 Stretch = Stretch.Uniform
             }
@@ -2929,12 +3241,12 @@ public sealed partial class MainPage : Page
         {
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
             Padding = new Thickness(4),
-            CornerRadius = new CornerRadius(36),
+            CornerRadius = new CornerRadius(52),
             Content = new Border
             {
-                Width = 64,
-                Height = 64,
-                CornerRadius = new CornerRadius(32),
+                Width = 96,
+                Height = 96,
+                CornerRadius = new CornerRadius(48),
                 Child = new Image
                 {
                     Source = new BitmapImage(new Uri("ms-appx:///Assets/About/author.webp")),
@@ -2983,7 +3295,7 @@ public sealed partial class MainPage : Page
         {
             Text = "More from Bikram",
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush")
         });
 
         moreStack.Children.Add(BuildAboutAppCard(
@@ -3036,7 +3348,7 @@ public sealed partial class MainPage : Page
         {
             Text = tagline,
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
         Grid.SetColumn(textStack, 1);
@@ -3045,7 +3357,7 @@ public sealed partial class MainPage : Page
         {
             Glyph = "\uE76C",
             FontSize = 12,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(chevron, 2);
@@ -3060,8 +3372,8 @@ public sealed partial class MainPage : Page
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(12, 10, 12, 10),
             CornerRadius = new CornerRadius(8),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             UseSystemFocusVisuals = false,
             Content = grid

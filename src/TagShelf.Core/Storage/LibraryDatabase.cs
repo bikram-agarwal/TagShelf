@@ -158,6 +158,15 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.OpenInAppViewerOnDoubleClick):
                     if (bool.TryParse(value, out var inAppViewer)) settings.OpenInAppViewerOnDoubleClick = inAppViewer;
                     break;
+                case nameof(AppSettings.RememberLastSession):
+                    if (bool.TryParse(value, out var rememberSession)) settings.RememberLastSession = rememberSession;
+                    break;
+                case nameof(AppSettings.AppTheme):
+                    if (int.TryParse(value, out var appTheme)) settings.AppTheme = Math.Clamp(appTheme, 0, 2);
+                    break;
+                case nameof(AppSettings.BackdropMode):
+                    if (int.TryParse(value, out var backdropMode)) settings.BackdropMode = Math.Clamp(backdropMode, 0, 2);
+                    break;
                 case nameof(AppSettings.GroupByPath):
                     if (bool.TryParse(value, out var groupByPath))
                     {
@@ -249,6 +258,9 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.WatchFoldersForChanges), settings.WatchFoldersForChanges.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.IncludeSubfoldersInFolderView), settings.IncludeSubfoldersInFolderView.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.OpenInAppViewerOnDoubleClick), settings.OpenInAppViewerOnDoubleClick.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.RememberLastSession), settings.RememberLastSession.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.AppTheme), settings.AppTheme.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.BackdropMode), settings.BackdropMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.GroupByPath), (settings.GroupByMode == 4).ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.GroupByMode), settings.GroupByMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.ThumbnailSize), settings.ThumbnailSize.ToString(System.Globalization.CultureInfo.InvariantCulture));

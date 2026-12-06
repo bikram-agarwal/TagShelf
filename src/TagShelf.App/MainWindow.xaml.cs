@@ -1,17 +1,16 @@
-using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using WinRT.Interop;
+using TagShelf.App.Shell;
 
 namespace TagShelf.App;
 
 public sealed partial class MainWindow : Window
 {
-    private const int DwmwaUseImmersiveDarkMode = 20;
-    private const int DwmwaBorderColor = 34;
-    private const uint DwmwaColorDefault = 0xFFFFFFFF;
+    private readonly MainPage _rootPage;
+    private readonly TopFrameRowCover _topFrameRowCover;
 
     public MainWindow()
     {
@@ -23,46 +22,57 @@ public sealed partial class MainWindow : Window
             AppWindow.SetIcon(iconPath);
         }
 
-        var rootPage = new MainPage();
-        Content = rootPage;
+        _rootPage = new MainPage();
+        Content = _rootPage;
 
-        SystemBackdrop = new MicaBackdrop();
+        ApplyAppearance(_rootPage.ViewModel.Settings.AppTheme, _rootPage.ViewModel.Settings.BackdropMode);
+
         ExtendsContentIntoTitleBar = true;
-        SetTitleBar(rootPage.TitleBarElement);
+        SetTitleBar(_rootPage.TitleBarElement);
 
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
-            var titleBar = AppWindow.TitleBar;
-            titleBar.ExtendsContentIntoTitleBar = true;
-            titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-            titleBar.ButtonBackgroundColor = Colors.Transparent;
-            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
+            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         }
 
-        ApplyWindowFrameTheme(rootPage.ActualTheme);
-        rootPage.ActualThemeChanged += (sender, _) => ApplyWindowFrameTheme(sender.ActualTheme);
+        // Cover the 1px frame row above the XAML host (the stray hairline along the window's top edge).
+        _topFrameRowCover = new TopFrameRowCover(this);
 
-        rootPage.AttachWindow(this);
-        Closed += (_, _) => rootPage.Cleanup();
+        _rootPage.AttachWindow(this);
+        Closed += (_, _) =>
+        {
+            _topFrameRowCover.Dispose();
+            _rootPage.Cleanup();
+        };
     }
 
-    private void ApplyWindowFrameTheme(ElementTheme theme)
+    public void ApplyAppearance(int appTheme, int backdropMode)
     {
-        var hwnd = WindowNative.GetWindowHandle(this);
-        if (hwnd == IntPtr.Zero) return;
+        SystemBackdrop = backdropMode switch
+        {
+            1 => new MicaBackdrop { Kind = MicaKind.BaseAlt },
+            2 => new DesktopAcrylicBackdrop(),
+            _ => new MicaBackdrop { Kind = MicaKind.Base }
+        };
 
-        bool isDark = theme == ElementTheme.Dark;
-        int darkMode = isDark ? 1 : 0;
-        _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref darkMode, sizeof(int));
+        _rootPage.RequestedTheme = appTheme switch
+        {
+            1 => ElementTheme.Light,
+            2 => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
 
-        // Use a subtle dark border in dark mode so DWM never bleeds white pixels along the top edge/corners
-        uint borderColor = isDark ? 0x002B2B2Bu : DwmwaColorDefault;
-        _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderColor, sizeof(uint));
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindow.TitleBar.PreferredTheme = appTheme switch
+            {
+                1 => TitleBarTheme.Light,
+                2 => TitleBarTheme.Dark,
+                _ => TitleBarTheme.UseDefaultAppMode
+            };
+        }
+
+        Converters.ThemeBrushHelper.CurrentTheme = _rootPage.ActualTheme;
     }
-
-    [DllImport("dwmapi.dll", PreserveSig = true)]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-    [DllImport("dwmapi.dll", PreserveSig = true)]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
 }

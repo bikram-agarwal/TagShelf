@@ -169,6 +169,9 @@ public sealed class TagShelfCoreTests : IDisposable
 
         var saved = new TagShelf.Core.Models.AppSettings
         {
+            RememberLastSession = false,
+            AppTheme = 2,
+            BackdropMode = 2,
             LastViewMode = 2,
             LastSelectedTags = "Vacation\u001FSunset",
             LastSelectedFolderPath = @"C:\Photos\2025",
@@ -186,6 +189,9 @@ public sealed class TagShelfCoreTests : IDisposable
         db.SaveSettings(saved);
         var loaded = db.LoadSettings();
 
+        Assert.False(loaded.RememberLastSession);
+        Assert.Equal(2, loaded.AppTheme);
+        Assert.Equal(2, loaded.BackdropMode);
         Assert.Equal(2, loaded.LastViewMode);
         Assert.Equal("Vacation\u001FSunset", loaded.LastSelectedTags);
         Assert.Equal(@"C:\Photos\2025", loaded.LastSelectedFolderPath);
