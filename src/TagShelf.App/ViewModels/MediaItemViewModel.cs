@@ -254,9 +254,11 @@ public sealed class MediaGroup : ObservableObject
     public void ToggleExpanded() => IsExpanded = !IsExpanded;
 }
 
-public sealed class FolderTreeNode
+public sealed class FolderTreeNode : ObservableObject
 {
     public required string Name { get; init; }
     public required string FullPath { get; init; }
+    public int FileCount { get; set; }
+    public bool IsExpanded { get => field; set => SetProperty(ref field, value); }
     public ObservableCollection<FolderTreeNode> Children { get; } = [];
 }

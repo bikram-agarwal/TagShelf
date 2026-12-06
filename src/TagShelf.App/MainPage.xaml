@@ -11,15 +11,14 @@
     <Page.Resources>
         <!-- Shared Media Tile Template (used by both Flat and Grouped views, dynamically zoomable via Ctrl+Scroll) -->
         <DataTemplate x:Key="MediaTileTemplate" x:DataType="vm:MediaItemViewModel">
-            <Grid Width="{x:Bind Sizing.Width, Mode=OneWay}" Height="{x:Bind Sizing.Height, Mode=OneWay}" Margin="4"
-                  Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                  BorderThickness="1" CornerRadius="8"
-                  Tapped="MediaTile_Tapped"
-                  DoubleTapped="MediaTile_DoubleTapped"
-                  RightTapped="MediaTile_RightTapped"
-                  Tag="{x:Bind}">
-                <Grid.ContextFlyout>
+            <Border Width="{x:Bind Sizing.Width, Mode=OneWay}" Height="{x:Bind Sizing.Height, Mode=OneWay}" Margin="4"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="8"
+                    Tapped="MediaTile_Tapped"
+                    DoubleTapped="MediaTile_DoubleTapped"
+                    RightTapped="MediaTile_RightTapped"
+                    Tag="{x:Bind}">
+                <Border.ContextFlyout>
                     <MenuFlyout Opening="FileContextMenu_Opening">
                         <MenuFlyoutItem Text="View" Click="ContextOpenInApp_Click">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
@@ -59,65 +58,70 @@
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                     </MenuFlyout>
-                </Grid.ContextFlyout>
+                </Border.ContextFlyout>
 
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="54" />
-                </Grid.RowDefinitions>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="54" />
+                    </Grid.RowDefinitions>
 
-                <Border CornerRadius="8" BorderThickness="2" IsHitTestVisible="False"
-                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                        Visibility="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                        Grid.RowSpan="2" Canvas.ZIndex="10" />
+                    <!-- Vector selection outline (card itself is borderless for crisp, clean corners) -->
+                    <Rectangle RadiusX="8" RadiusY="8" StrokeThickness="2" IsHitTestVisible="False"
+                               Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                               Visibility="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                               Grid.RowSpan="2" Canvas.ZIndex="10" />
 
-                <!-- Thumbnail surface -->
-                <Grid Grid.Row="0" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8,8,0,0">
-                    <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.25" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                    <!-- Thumbnail surface (clipped cleanly once by the outer Border) -->
+                    <Grid Grid.Row="0" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                        <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.25" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
 
-                    <!-- Video badge -->
-                    <Border Visibility="{x:Bind IsVideo, Converter={StaticResource BoolToVisibility}}"
-                            Background="#AA000000" CornerRadius="4" Padding="5,2"
-                            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <FontIcon Glyph="&#xE768;" FontSize="9" Foreground="White" />
-                            <TextBlock Text="{x:Bind DurationText}" FontSize="10" Foreground="White" />
-                        </StackPanel>
-                    </Border>
+                        <!-- Video badge -->
+                        <Border Visibility="{x:Bind IsVideo, Converter={StaticResource BoolToVisibility}}"
+                                Background="#AA000000" CornerRadius="4" Padding="5,2"
+                                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE768;" FontSize="9" Foreground="White" />
+                                <TextBlock Text="{x:Bind DurationText}" FontSize="10" Foreground="White" />
+                            </StackPanel>
+                        </Border>
 
-                    <!-- Star rating badge (modern crisp off-white) -->
-                    <Border Visibility="{x:Bind HasRating, Converter={StaticResource BoolToVisibility}}"
-                            Background="#AA000000" CornerRadius="4" Padding="5,1"
-                            HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6">
-                        <TextBlock Text="{x:Bind RatingStarsText}" FontSize="10" Foreground="#F0F0F0" />
-                    </Border>
+                        <!-- Star rating badge (modern crisp off-white) -->
+                        <Border Visibility="{x:Bind HasRating, Converter={StaticResource BoolToVisibility}}"
+                                Background="#AA000000" CornerRadius="4" Padding="5,2"
+                                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6">
+                            <TextBlock Text="{x:Bind RatingStarsText}" FontSize="10" Foreground="#F0F0F0"
+                                       LineHeight="11" LineStackingStrategy="BlockLineHeight"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                        </Border>
 
-                    <!-- OneDrive cloud-only badge -->
-                    <Border Visibility="{x:Bind IsCloudOnly, Converter={StaticResource BoolToVisibility}}"
-                            Background="#AA000000" CornerRadius="4" Padding="4,2"
-                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
-                            ToolTipService.ToolTip="OneDrive online-only file">
-                        <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
-                    </Border>
+                        <!-- OneDrive cloud-only badge -->
+                        <Border Visibility="{x:Bind IsCloudOnly, Converter={StaticResource BoolToVisibility}}"
+                                Background="#AA000000" CornerRadius="4" Padding="4,2"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
+                                ToolTipService.ToolTip="OneDrive online-only file">
+                            <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
+                        </Border>
 
-                    <!-- Active sort-field value badge (Date, Size, Dimension, Duration) -->
-                    <Border Visibility="{x:Bind HasSortValue, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                            Background="#B8000000" CornerRadius="4" Padding="5,2"
-                            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6">
-                        <TextBlock Text="{x:Bind SortValueText, Mode=OneWay}" FontSize="10" Foreground="White" />
-                    </Border>
+                        <!-- Active sort-field value badge (Date, Size, Dimension, Duration) -->
+                        <Border Visibility="{x:Bind HasSortValue, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                Background="#B8000000" CornerRadius="4" Padding="5,2"
+                                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6">
+                            <TextBlock Text="{x:Bind SortValueText, Mode=OneWay}" FontSize="10" Foreground="White" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Caption + tags -->
+                    <StackPanel Grid.Row="1" Padding="8,5" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind FileName}" Style="{StaticResource CaptionTextBlockStyle}"
+                                   MaxLines="1" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind TagSummaryText, Mode=OneWay}" FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   MaxLines="1" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
                 </Grid>
-
-                <!-- Caption + tags -->
-                <StackPanel Grid.Row="1" Padding="8,5" Spacing="2">
-                    <TextBlock Text="{x:Bind FileName}" Style="{StaticResource CaptionTextBlockStyle}"
-                               TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{x:Bind TagSummaryText, Mode=OneWay}" FontSize="11"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-            </Grid>
+            </Border>
         </DataTemplate>
     </Page.Resources>
 
@@ -163,16 +167,8 @@
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE7A6;" FontSize="14" />
                 </Button>
-                <Button Click="FoldersButton_Click" IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Manage library folders"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="10,6">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="14" />
-                        <TextBlock Text="Folders" Style="{StaticResource CaptionTextBlockStyle}" />
-                    </StackPanel>
-                </Button>
                 <Button Click="SettingsButton_Click" IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Settings"
+                        ToolTipService.ToolTip="Settings, Library &amp; About"
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
@@ -186,7 +182,7 @@
                 <ColumnDefinition Width="6" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="6" />
-                <ColumnDefinition x:Name="RightInspectorColumn" Width="340" MinWidth="260" MaxWidth="520" />
+                <ColumnDefinition x:Name="RightInspectorColumn" Width="400" MinWidth="260" MaxWidth="560" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT PANE: Rounded Fluent 2 card -->
@@ -363,11 +359,18 @@
                                             <TextBlock Text="Folders" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="FoldersFitButton" Click="FoldersFitButton_Click"
-                                            HorizontalAlignment="Right" Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
-                                            ToolTipService.ToolTip="Switch panel sizing (Fit / Fixed)">
-                                        <TextBlock x:Name="FoldersFitLabel" Text="Fixed" Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </Button>
+                                    <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                                        <Button x:Name="FoldersFitButton" Click="FoldersFitButton_Click"
+                                                Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
+                                                ToolTipService.ToolTip="Switch panel sizing (Fit / Fixed)">
+                                            <TextBlock x:Name="FoldersFitLabel" Text="Fit" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Button>
+                                        <Button Click="AddFolderQuick_Click"
+                                                Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
+                                                ToolTipService.ToolTip="Add folder to library">
+                                            <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                        </Button>
+                                    </StackPanel>
                                 </Grid>
 
                                 <TreeView x:Name="FolderTreeView" Grid.Row="1"
@@ -376,11 +379,21 @@
                                           ItemInvoked="FolderTreeView_ItemInvoked">
                                     <TreeView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:FolderTreeNode">
-                                            <TreeViewItem ItemsSource="{x:Bind Children}" HasUnrealizedChildren="False">
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <FontIcon Glyph="&#xE8B7;" FontSize="13" />
-                                                    <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
+                                            <TreeViewItem ItemsSource="{x:Bind Children}" HasUnrealizedChildren="False"
+                                                          IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
+                                                <Grid ColumnSpacing="8" Padding="0,0,6,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                                                        <FontIcon Glyph="&#xE8B7;" FontSize="13" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind FileCount}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Opacity="0.65" VerticalAlignment="Center" />
+                                                </Grid>
                                             </TreeViewItem>
                                         </DataTemplate>
                                     </TreeView.ItemTemplate>
@@ -574,13 +587,43 @@
 
                 <!-- Flat Virtualized Media Grid (ItemWidth/ItemHeight dynamically reflow columns on Ctrl+Scroll) -->
                 <GridView x:Name="MediaGridView" Grid.Row="2" Padding="10,4,10,12"
+                          Background="Transparent"
                           ItemsSource="{x:Bind ViewModel.MediaItems, Mode=OneWay}"
                           ItemTemplate="{StaticResource MediaTileTemplate}"
                           SelectionMode="Extended"
                           Loaded="MediaGridView_Loaded"
+                          Tapped="CenterGridEmptySpace_Tapped"
                           SelectionChanged="MediaGridView_SelectionChanged"
                           ContainerContentChanging="MediaGridView_ContainerContentChanging"
                           Visibility="{x:Bind ViewModel.IsFlatGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <GridView.ItemContainerStyle>
+                        <Style TargetType="GridViewItem">
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="GridViewItem">
+                                        <ListViewItemPresenter
+                                            ContentTransitions="{TemplateBinding ContentTransitions}"
+                                            CornerRadius="12"
+                                            SelectionCheckMarkVisualEnabled="False"
+                                            SelectedBorderThickness="0"
+                                            SelectedBackground="Transparent"
+                                            SelectedPointerOverBackground="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            SelectedPressedBackground="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                            PointerOverBackground="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            PressedBackground="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                            FocusBorderBrush="{ThemeResource FocusStrokeColorOuterBrush}"
+                                            FocusSecondaryBorderBrush="{ThemeResource FocusStrokeColorInnerBrush}"
+                                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </GridView.ItemContainerStyle>
                     <GridView.ItemsPanel>
                         <ItemsPanelTemplate>
                             <ItemsWrapGrid Orientation="Horizontal" />
@@ -590,6 +633,8 @@
 
                 <!-- Path-Grouped Media View (fully virtualized ItemsRepeater + instant Visibility collapse) -->
                 <ScrollViewer x:Name="GroupedMediaScrollViewer" Grid.Row="2" Padding="10,4,10,12"
+                              Background="Transparent"
+                              Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsGroupedGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater x:Name="GroupedSectionsRepeater" ItemsSource="{x:Bind ViewModel.GroupedMediaItems, Mode=OneWay}">
                         <ItemsRepeater.Layout>
@@ -685,19 +730,17 @@
                             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="12"
                                     Visibility="{x:Bind ViewModel.IsSingleSelection, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
                                 <StackPanel Spacing="2">
-                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}">
-                                        <Run Text="{x:Bind ViewModel.SelectedCount, Mode=OneWay}" />
-                                        <Run Text=" items selected" />
-                                    </TextBlock>
+                                    <TextBlock Text="{x:Bind ViewModel.SelectedSummaryHeaderText, Mode=OneWay}"
+                                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                                               TextWrapping="Wrap" />
                                     <TextBlock Text="Tags and ratings edited below apply to all selected files."
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- Quick file actions (single selection) -->
-                            <shell:WrapPanel HorizontalSpacing="6" VerticalSpacing="6"
-                                             Visibility="{x:Bind ViewModel.IsSingleSelection, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <!-- Quick file actions (works on both single and multi-select, matching context menu rules) -->
+                            <shell:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
                                 <Button Click="OpenInAppFromInspector_Click" Content="View" />
                                 <Button Click="OpenExternal_Click" Content="Default App" />
                                 <Button Click="ShowInExplorer_Click" Content="Show in Explorer" />
@@ -763,7 +806,8 @@
                                 </ItemsControl>
                             </StackPanel>
 
-                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,4" />
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,4"
+                                    Visibility="{x:Bind ViewModel.IsSingleSelection, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
 
                             <!-- File Details (single selection: click Filename or Path to copy) -->
                             <StackPanel Spacing="6"

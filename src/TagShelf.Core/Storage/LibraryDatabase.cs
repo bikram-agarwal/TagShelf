@@ -162,11 +162,11 @@ public sealed class LibraryDatabase : IDisposable
                     if (bool.TryParse(value, out var groupByPath))
                     {
                         settings.GroupByPath = groupByPath;
-                        if (groupByPath && settings.GroupByMode == 0) settings.GroupByMode = 3;
+                        if (groupByPath && settings.GroupByMode == 0) settings.GroupByMode = 4;
                     }
                     break;
                 case nameof(AppSettings.GroupByMode):
-                    if (int.TryParse(value, out var groupMode)) settings.GroupByMode = Math.Clamp(groupMode, 0, 5);
+                    if (int.TryParse(value, out var groupMode)) settings.GroupByMode = Math.Clamp(groupMode, 0, 6);
                     break;
                 case nameof(AppSettings.ThumbnailSize):
                     if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var thumbSz)) settings.ThumbnailSize = Math.Clamp(thumbSz, 112, 320);
@@ -186,20 +186,50 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.TagsPanelAutoFit):
                     if (bool.TryParse(value, out var tagsFit)) settings.TagsPanelAutoFit = tagsFit;
                     break;
+                case nameof(AppSettings.TagsSectionExpanded):
+                    if (bool.TryParse(value, out var tagsExp)) settings.TagsSectionExpanded = tagsExp;
+                    break;
                 case nameof(AppSettings.FoldersPanelHeight):
                     if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var foldersH)) settings.FoldersPanelHeight = Math.Clamp(foldersH, 96, 1600);
                     break;
                 case nameof(AppSettings.FoldersPanelAutoFit):
                     if (bool.TryParse(value, out var foldersFit)) settings.FoldersPanelAutoFit = foldersFit;
                     break;
+                case nameof(AppSettings.FoldersSectionExpanded):
+                    if (bool.TryParse(value, out var foldersExp)) settings.FoldersSectionExpanded = foldersExp;
+                    break;
+                case nameof(AppSettings.RatingsSectionExpanded):
+                    if (bool.TryParse(value, out var ratingsExp)) settings.RatingsSectionExpanded = ratingsExp;
+                    break;
                 case nameof(AppSettings.LeftSidebarWidth):
                     if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var leftW)) settings.LeftSidebarWidth = Math.Clamp(leftW, 210, 420);
                     break;
                 case nameof(AppSettings.RightInspectorWidth):
-                    if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var rightW)) settings.RightInspectorWidth = Math.Clamp(rightW, 260, 520);
+                    if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var rightW)) settings.RightInspectorWidth = Math.Clamp(rightW, 260, 560);
                     break;
                 case nameof(AppSettings.LightboxControlsPosition):
                     if (int.TryParse(value, out var hudPos)) settings.LightboxControlsPosition = Math.Clamp(hudPos, 0, 4);
+                    break;
+                case nameof(AppSettings.LightboxFitToWindow):
+                    if (bool.TryParse(value, out var fitToWindow)) settings.LightboxFitToWindow = fitToWindow;
+                    break;
+                case nameof(AppSettings.LightboxFitSmallImages):
+                    if (bool.TryParse(value, out var fitSmall)) settings.LightboxFitSmallImages = fitSmall;
+                    break;
+                case nameof(AppSettings.LastViewMode):
+                    if (int.TryParse(value, out var lastViewMode)) settings.LastViewMode = Math.Clamp(lastViewMode, 0, 4);
+                    break;
+                case nameof(AppSettings.LastSelectedTags):
+                    settings.LastSelectedTags = value;
+                    break;
+                case nameof(AppSettings.LastSelectedFolderPath):
+                    settings.LastSelectedFolderPath = string.IsNullOrWhiteSpace(value) ? null : value;
+                    break;
+                case nameof(AppSettings.LastSelectedRating):
+                    settings.LastSelectedRating = int.TryParse(value, out var lastRating) && lastRating >= 0 ? Math.Clamp(lastRating, 0, 5) : null;
+                    break;
+                case nameof(AppSettings.KindFilterIndex):
+                    if (int.TryParse(value, out var kindIdx)) settings.KindFilterIndex = Math.Clamp(kindIdx, 0, 2);
                     break;
                 case nameof(AppSettings.CustomExifToolPath):
                     settings.CustomExifToolPath = string.IsNullOrWhiteSpace(value) ? null : value;
@@ -219,7 +249,7 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.WatchFoldersForChanges), settings.WatchFoldersForChanges.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.IncludeSubfoldersInFolderView), settings.IncludeSubfoldersInFolderView.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.OpenInAppViewerOnDoubleClick), settings.OpenInAppViewerOnDoubleClick.ToString());
-            UpsertSetting(connection, transaction, nameof(AppSettings.GroupByPath), (settings.GroupByMode == 3).ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.GroupByPath), (settings.GroupByMode == 4).ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.GroupByMode), settings.GroupByMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.ThumbnailSize), settings.ThumbnailSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.SortOrderIndex), settings.SortOrderIndex.ToString());
@@ -227,11 +257,21 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.TagSortOrderIndex), settings.TagSortOrderIndex.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.TagsPanelHeight), settings.TagsPanelHeight.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.TagsPanelAutoFit), settings.TagsPanelAutoFit.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.TagsSectionExpanded), settings.TagsSectionExpanded.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.FoldersPanelHeight), settings.FoldersPanelHeight.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.FoldersPanelAutoFit), settings.FoldersPanelAutoFit.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.FoldersSectionExpanded), settings.FoldersSectionExpanded.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.RatingsSectionExpanded), settings.RatingsSectionExpanded.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LeftSidebarWidth), settings.LeftSidebarWidth.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.RightInspectorWidth), settings.RightInspectorWidth.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.LightboxControlsPosition), settings.LightboxControlsPosition.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LightboxFitToWindow), settings.LightboxFitToWindow.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LightboxFitSmallImages), settings.LightboxFitSmallImages.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastViewMode), settings.LastViewMode.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedTags), settings.LastSelectedTags ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedFolderPath), settings.LastSelectedFolderPath ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedRating), settings.LastSelectedRating.HasValue ? settings.LastSelectedRating.Value.ToString() : "-1");
+            UpsertSetting(connection, transaction, nameof(AppSettings.KindFilterIndex), settings.KindFilterIndex.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.CustomExifToolPath), settings.CustomExifToolPath ?? string.Empty);
             transaction.Commit();
         }

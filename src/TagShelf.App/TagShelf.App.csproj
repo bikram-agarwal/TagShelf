@@ -39,5 +39,6 @@
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\TagShelf.Cursors.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\About\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

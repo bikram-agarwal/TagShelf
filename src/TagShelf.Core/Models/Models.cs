@@ -50,20 +50,28 @@ public sealed class AppSettings
     public bool IncludeSubfoldersInFolderView { get; set; } = false;
     public bool OpenInAppViewerOnDoubleClick { get; set; } = true;
     public bool GroupByPath { get; set; } = false;
-    public int GroupByMode { get; set; } = 0; // 0=None, 1=Path, 2=Orientation, 3=Dimension
+    public int GroupByMode { get; set; } = 0; // 0=None, 1=Dimension, 2=Format, 3=Orientation, 4=Path, 5=Stars, 6=Tag
     public double ThumbnailSize { get; set; } = 172; // 112..320 px
     public int SortOrderIndex { get; set; } = 0; // 0=Name, 1=DateTaken, 2=Created, 3=Modified, 4=Size, 5=Dimension, 6=Duration
     public bool SortDescending { get; set; } = false;
     public int TagSortOrderIndex { get; set; } = 0; // 0 = Count desc, 1 = Name A–Z
     public double TagsPanelHeight { get; set; } = 260;
-    public bool TagsPanelAutoFit { get; set; } = false;
+    public bool TagsPanelAutoFit { get; set; } = true;
+    public bool TagsSectionExpanded { get; set; } = true;
     public double FoldersPanelHeight { get; set; } = 220;
-    public bool FoldersPanelAutoFit { get; set; } = false;
+    public bool FoldersPanelAutoFit { get; set; } = true;
+    public bool FoldersSectionExpanded { get; set; } = true;
+    public bool RatingsSectionExpanded { get; set; } = true;
     public double LeftSidebarWidth { get; set; } = 270;
-    public double RightInspectorWidth { get; set; } = 340;
-    public int LightboxControlsPosition { get; set; } = 3; // 0=TopCenter, 1=TopRight, 2=BottomLeft, 3=BottomCenter, 4=BottomRight
+    public double RightInspectorWidth { get; set; } = 400;
+    public int LightboxControlsPosition { get; set; } = 4; // 0=TopCenter, 1=TopRight, 2=BottomLeft, 3=BottomCenter, 4=BottomRight
     public bool LightboxFitToWindow { get; set; } = true;
-    public bool LightboxFitSmallImages { get; set; } = true;
+    public bool LightboxFitSmallImages { get; set; } = false;
+    public int LastViewMode { get; set; } = 0; // 0=AllMedia, 1=Untagged, 2=Tags, 3=Folder, 4=Rating
+    public string LastSelectedTags { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
+    public string? LastSelectedFolderPath { get; set; }
+    public int? LastSelectedRating { get; set; }
+    public int KindFilterIndex { get; set; } = 0; // 0=All types, 1=Photos, 2=Videos
     public string? CustomExifToolPath { get; set; }
 }
 

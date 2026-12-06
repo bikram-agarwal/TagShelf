@@ -33,6 +33,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private List<TagSummary> _allTags = [];
     private CancellationTokenSource? _scanCts;
     private int _lightboxIndex = -1;
+    private IReadOnlyList<MediaItemViewModel>? _lightboxScopedItems;
+    public bool IsLightboxScoped => _lightboxScopedItems is not null;
+
+    public event Action? FolderTreeRebuilt;
 
     public ObservableCollection<RootFolder> RootFolders { get; } = [];
     public ObservableCollection<TagSummaryViewModel> FilteredTags { get; } = [];
@@ -106,10 +110,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => field;
         set
         {
-            if (SetProperty(ref field, value))
+            int clamped = Math.Clamp(value, 0, 2);
+            if (SetProperty(ref field, clamped))
             {
+                if (Settings is not null && Settings.KindFilterIndex != clamped)
+                {
+                    Settings.KindFilterIndex = clamped;
+                    _database?.SaveSettings(Settings);
+                }
                 OnPropertyChanged(nameof(IsVideosFilterActive));
-                if (value != 2 && SortOrderIndex == 6)
+                if (clamped != 2 && SortOrderIndex == 6)
                 {
                     SortOrderIndex = 0; // Reset Duration sort when leaving Videos filter
                     return;
@@ -274,6 +284,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public MediaItemViewModel? PrimarySelectedItem { get => field; set => SetProperty(ref field, value); }
     public int SelectedCount { get => field; set => SetProperty(ref field, value); }
+    public string SelectedTotalSizeText { get => field; set => SetProperty(ref field, value); } = string.Empty;
+    public string SelectedSummaryHeaderText { get => field; set => SetProperty(ref field, value); } = string.Empty;
     public bool HasSelection { get => field; set => SetProperty(ref field, value); }
     public bool IsSingleSelection { get => field; set => SetProperty(ref field, value); }
     public double InspectorRatingValue { get => field; set => SetProperty(ref field, value); }
@@ -319,6 +331,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         LightboxCounterText = string.Empty;
         TileSizing.Width = Settings.ThumbnailSize;
         GroupByMode = Settings.GroupByMode;
+        KindFilterIndex = Settings.KindFilterIndex;
         SortDescending = Settings.SortDescending;
         SortOrderIndex = Settings.SortOrderIndex;
         TagSortOrderIndex = Settings.TagSortOrderIndex;
@@ -329,6 +342,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task InitializeAsync()
     {
         ReloadRootsFromDatabase();
+        RestoreLastNavigationState();
         RefreshAllViews();
 
         if (RootFolders.Count > 0)
@@ -337,12 +351,83 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void RestoreLastNavigationState()
+    {
+        ActiveTags.Clear();
+        ActiveFolderPath = null;
+        ActiveRatingFilter = null;
+
+        var savedMode = (LibraryViewMode)Math.Clamp(Settings.LastViewMode, 0, 4);
+        switch (savedMode)
+        {
+            case LibraryViewMode.Untagged:
+                ViewMode = LibraryViewMode.Untagged;
+                break;
+
+            case LibraryViewMode.Tags:
+                var savedTags = (Settings.LastSelectedTags ?? string.Empty)
+                    .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+                if (savedTags.Length > 0)
+                {
+                    foreach (var tag in savedTags) ActiveTags.Add(tag);
+                    ViewMode = LibraryViewMode.Tags;
+                }
+                else
+                {
+                    ViewMode = LibraryViewMode.AllMedia;
+                }
+                break;
+
+            case LibraryViewMode.Folder:
+                if (!string.IsNullOrWhiteSpace(Settings.LastSelectedFolderPath) &&
+                    Directory.Exists(Settings.LastSelectedFolderPath) &&
+                    IsPathWithinAnyRoot(Settings.LastSelectedFolderPath))
+                {
+                    ActiveFolderPath = Settings.LastSelectedFolderPath;
+                    ViewMode = LibraryViewMode.Folder;
+                }
+                else
+                {
+                    ViewMode = LibraryViewMode.AllMedia;
+                }
+                break;
+
+            case LibraryViewMode.Rating:
+                if (Settings.LastSelectedRating.HasValue)
+                {
+                    ActiveRatingFilter = Settings.LastSelectedRating.Value;
+                    ViewMode = LibraryViewMode.Rating;
+                }
+                else
+                {
+                    ViewMode = LibraryViewMode.AllMedia;
+                }
+                break;
+
+            default:
+                ViewMode = LibraryViewMode.AllMedia;
+                break;
+        }
+    }
+
+    private void PersistNavigationState()
+    {
+        if (Settings is null || _database is null) return;
+        Settings.LastViewMode = (int)ViewMode;
+        Settings.LastSelectedTags = string.Join('\u001F', ActiveTags);
+        Settings.LastSelectedFolderPath = ActiveFolderPath;
+        Settings.LastSelectedRating = ActiveRatingFilter;
+        Settings.KindFilterIndex = KindFilterIndex;
+        _database.SaveSettings(Settings);
+    }
+
     public void SelectAllMedia()
     {
         ActiveTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         ViewMode = LibraryViewMode.AllMedia;
+        PersistNavigationState();
         RefreshMediaGrid();
     }
 
@@ -352,6 +437,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         ViewMode = LibraryViewMode.Untagged;
+        PersistNavigationState();
         RefreshMediaGrid();
     }
 
@@ -362,6 +448,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveTags.Clear();
         ActiveTags.Add(tagName);
         ViewMode = LibraryViewMode.Tags;
+        PersistNavigationState();
         UpdateSidebarSelectionHighlights();
         RefreshMediaGrid();
     }
@@ -384,6 +471,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ActiveTags.Add(tagName);
             ViewMode = LibraryViewMode.Tags;
         }
+        PersistNavigationState();
         UpdateSidebarSelectionHighlights();
         RefreshMediaGrid();
     }
@@ -398,6 +486,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 ViewMode = LibraryViewMode.AllMedia;
             }
+            PersistNavigationState();
             UpdateSidebarSelectionHighlights();
             RefreshMediaGrid();
         }
@@ -409,6 +498,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveRatingFilter = null;
         ActiveFolderPath = folderPath;
         ViewMode = LibraryViewMode.Folder;
+        PersistNavigationState();
         UpdateSidebarSelectionHighlights();
         RefreshMediaGrid();
     }
@@ -419,6 +509,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveFolderPath = null;
         ActiveRatingFilter = rating;
         ViewMode = LibraryViewMode.Rating;
+        PersistNavigationState();
         UpdateSidebarSelectionHighlights();
         RefreshMediaGrid();
     }
@@ -514,6 +605,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void UpdateSelection(IReadOnlyList<MediaItemViewModel> selected)
     {
+        var nextSet = selected.ToHashSet();
+        foreach (var previousItem in SelectedMediaItems)
+        {
+            if (!nextSet.Contains(previousItem)) previousItem.IsSelected = false;
+        }
+        foreach (var nextItem in selected)
+        {
+            nextItem.IsSelected = true;
+        }
+
         SelectedMediaItems.Clear();
         SelectedMediaItems.AddRange(selected);
 
@@ -521,6 +622,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         HasSelection = SelectedCount > 0;
         IsSingleSelection = SelectedCount == 1;
         PrimarySelectedItem = SelectedCount > 0 ? SelectedMediaItems[0] : null;
+        long totalBytes = 0;
+        foreach (var selectedItem in SelectedMediaItems)
+        {
+            totalBytes += selectedItem.Model.FileSizeBytes;
+        }
+        SelectedTotalSizeText = FormatCombinedFileSize(totalBytes);
+        SelectedSummaryHeaderText = $"{SelectedCount:N0} items selected  •  {SelectedTotalSizeText}";
 
         if (SelectedCount == 0)
         {
@@ -660,12 +768,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var result = await _editService.RenameTagGloballyAsync(oldTag, newTag);
+            bool activeTagRenamed = false;
             for (int index = 0; index < ActiveTags.Count; index++)
             {
                 if (ActiveTags[index].Equals(oldTag, StringComparison.OrdinalIgnoreCase))
                 {
                     ActiveTags[index] = newTag.Trim();
+                    activeTagRenamed = true;
                 }
+            }
+            if (activeTagRenamed)
+            {
+                PersistNavigationState();
             }
             ApplyPostEditRefresh(result, $"Renamed '{oldTag}' → '{newTag.Trim()}' across {result.SucceededCount} files");
         }
@@ -761,7 +875,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private IReadOnlyList<MediaItemViewModel> GetActiveDisplayOrder()
+    public IReadOnlyList<MediaItemViewModel> GetActiveDisplayOrder()
     {
         if (!IsGrouped) return MediaItems;
         var expandedItems = GroupedMediaItems
@@ -771,9 +885,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return expandedItems.Count > 0 ? expandedItems : MediaItems;
     }
 
-    public void OpenLightbox(MediaItemViewModel item)
+    public IReadOnlyList<MediaItemViewModel> OrderInActiveDisplayOrder(IReadOnlyList<MediaItemViewModel> items)
     {
-        var list = GetActiveDisplayOrder();
+        if (items.Count <= 1) return items;
+        var targetSet = new HashSet<MediaItemViewModel>(items);
+        var ordered = new List<MediaItemViewModel>(items.Count);
+        foreach (var visible in GetActiveDisplayOrder())
+        {
+            if (targetSet.Remove(visible))
+            {
+                ordered.Add(visible);
+                if (targetSet.Count == 0) break;
+            }
+        }
+        foreach (var remaining in targetSet)
+        {
+            ordered.Add(remaining);
+        }
+        return ordered;
+    }
+
+    public void OpenLightbox(MediaItemViewModel item, IReadOnlyList<MediaItemViewModel>? scopeItems = null)
+    {
+        _lightboxScopedItems = scopeItems is { Count: > 1 } ? OrderInActiveDisplayOrder(scopeItems) : null;
+        var list = _lightboxScopedItems ?? GetActiveDisplayOrder();
         int index = -1;
         for (int idx = 0; idx < list.Count; idx++)
         {
@@ -788,18 +923,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _lightboxIndex = index;
         LightboxItem = list[index];
-        LightboxCounterText = $"{index + 1:N0} / {list.Count:N0}";
+        LightboxCounterText = _lightboxScopedItems is not null
+            ? $"{index + 1:N0} / {list.Count:N0} selected"
+            : $"{index + 1:N0} / {list.Count:N0}";
         IsLightboxOpen = true;
     }
 
     public void StepLightbox(int delta)
     {
-        var list = GetActiveDisplayOrder();
+        var list = _lightboxScopedItems ?? GetActiveDisplayOrder();
         if (!IsLightboxOpen || list.Count == 0) return;
         int next = (_lightboxIndex + delta + list.Count) % list.Count;
         _lightboxIndex = next;
         LightboxItem = list[next];
-        LightboxCounterText = $"{next + 1:N0} / {list.Count:N0}";
+        LightboxCounterText = _lightboxScopedItems is not null
+            ? $"{next + 1:N0} / {list.Count:N0} selected"
+            : $"{next + 1:N0} / {list.Count:N0}";
     }
 
     public void CloseLightbox()
@@ -807,6 +946,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsLightboxOpen = false;
         LightboxItem = null;
         _lightboxIndex = -1;
+        _lightboxScopedItems = null;
     }
 
     public void PersistCurrentSettings()
@@ -820,10 +960,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Settings = updated;
         _database.SaveSettings(updated);
         _watcher.UpdateRoots(RootFolders, updated.WatchFoldersForChanges);
-        if (subfolderModeChanged && ViewMode == LibraryViewMode.Folder)
+        if (subfolderModeChanged)
         {
-            OnPropertyChanged(nameof(ContextFilterBannerText));
-            RefreshMediaGrid();
+            RebuildFolderTree();
+            if (ViewMode == LibraryViewMode.Folder)
+            {
+                OnPropertyChanged(nameof(ContextFilterBannerText));
+                RefreshMediaGrid();
+            }
         }
         StatusMessage = "Settings saved";
     }
@@ -981,13 +1125,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         FolderTreeRoots.Clear();
         var allFilePaths = _database.GetAllFilePaths();
-        var distinctDirs = allFilePaths
-            .Select(Path.GetDirectoryName)
-            .Where(dir => !string.IsNullOrEmpty(dir))
-            .Cast<string>()
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        var directCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var filePath in allFilePaths)
+        {
+            var dir = Path.GetDirectoryName(filePath);
+            if (string.IsNullOrEmpty(dir)) continue;
+            var normalizedDir = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            directCounts[normalizedDir] = directCounts.TryGetValue(normalizedDir, out var existing) ? existing + 1 : 1;
+        }
+
+        var distinctDirs = directCounts.Keys
             .OrderBy(dir => dir, StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        bool includeSubfolders = Settings.IncludeSubfoldersInFolderView;
 
         foreach (var root in RootFolders)
         {
@@ -1030,8 +1182,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
+            AssignFolderCounts(rootNode, directCounts, includeSubfolders);
             FolderTreeRoots.Add(rootNode);
         }
+
+        FolderTreeRebuilt?.Invoke();
+    }
+
+    private bool IsPathWithinAnyRoot(string folderPath)
+    {
+        var normalized = folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        foreach (var root in RootFolders)
+        {
+            var rootNormalized = root.FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (normalized.Equals(rootNormalized, StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(rootNormalized + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int AssignFolderCounts(FolderTreeNode node, Dictionary<string, int> directCounts, bool includeSubfolders)
+    {
+        int direct = directCounts.TryGetValue(node.FullPath, out var count) ? count : 0;
+        int subtreeChildren = 0;
+        foreach (var child in node.Children)
+        {
+            subtreeChildren += AssignFolderCounts(child, directCounts, includeSubfolders);
+        }
+
+        int total = direct + subtreeChildren;
+        node.FileCount = includeSubfolders ? total : direct;
+        return total;
     }
 
     private void ApplySidebarTagFilter()
@@ -1338,6 +1522,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RefreshAllViews();
             StatusMessage = $"Synced {changedFiles.Count} external file change{(changedFiles.Count == 1 ? "" : "s")}";
         });
+    }
+
+    private static string FormatCombinedFileSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):F1} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):F2} GB";
     }
 
     public void Dispose()

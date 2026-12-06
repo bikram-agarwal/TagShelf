@@ -161,6 +161,45 @@ public sealed class TagShelfCoreTests : IDisposable
         Assert.Equal(5, webpRating);
     }
 
+    [Fact]
+    public void Settings_RoundTripsLastNavigationSortGroupAndSidebarState()
+    {
+        var dbPath = Path.Combine(_tempDir, "settings_roundtrip.db");
+        using var db = new LibraryDatabase(dbPath);
+
+        var saved = new TagShelf.Core.Models.AppSettings
+        {
+            LastViewMode = 2,
+            LastSelectedTags = "Vacation\u001FSunset",
+            LastSelectedFolderPath = @"C:\Photos\2025",
+            LastSelectedRating = 4,
+            KindFilterIndex = 2,
+            SortOrderIndex = 6,
+            SortDescending = true,
+            GroupByMode = 6,
+            TagSortOrderIndex = 1,
+            TagsSectionExpanded = false,
+            FoldersSectionExpanded = false,
+            RatingsSectionExpanded = false
+        };
+
+        db.SaveSettings(saved);
+        var loaded = db.LoadSettings();
+
+        Assert.Equal(2, loaded.LastViewMode);
+        Assert.Equal("Vacation\u001FSunset", loaded.LastSelectedTags);
+        Assert.Equal(@"C:\Photos\2025", loaded.LastSelectedFolderPath);
+        Assert.Equal(4, loaded.LastSelectedRating);
+        Assert.Equal(2, loaded.KindFilterIndex);
+        Assert.Equal(6, loaded.SortOrderIndex);
+        Assert.True(loaded.SortDescending);
+        Assert.Equal(6, loaded.GroupByMode);
+        Assert.Equal(1, loaded.TagSortOrderIndex);
+        Assert.False(loaded.TagsSectionExpanded);
+        Assert.False(loaded.FoldersSectionExpanded);
+        Assert.False(loaded.RatingsSectionExpanded);
+    }
+
     private static async Task CreateTestImageAsync(string path, Guid encoderId)
     {
         var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path)!);
