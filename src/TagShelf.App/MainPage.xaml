@@ -47,7 +47,7 @@
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Tags" Click="ContextEditTags_Click">
+                        <MenuFlyoutItem Text="Tags…" Click="ContextEditTags_Click">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSubItem Text="Set rating">
@@ -61,7 +61,7 @@
                             <MenuFlyoutItem Text="Clear rating" Click="ContextSetRating_Click" Tag="0" />
                         </MenuFlyoutSubItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Rename" Click="ContextRename_Click">
+                        <MenuFlyoutItem Text="Rename…" Click="ContextRename_Click">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutItem Text="Delete (Recycle Bin)" Click="ContextDelete_Click">
@@ -455,7 +455,7 @@
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                             <MenuFlyoutSeparator />
-                                                            <MenuFlyoutItem Text="Rename tag globally" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
+                                                            <MenuFlyoutItem Text="Rename tag globally…" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                             <MenuFlyoutItem Text="Delete tag from all files" Click="DeleteTagMenu_Click" Tag="{x:Bind Name}">

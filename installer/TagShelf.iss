@@ -30,7 +30,7 @@ OutputDir={#OutputDir}
 OutputBaseFilename=TagShelf-v{#AppVersion}-win-x64-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic windows11
 CloseApplications=yes
 RestartApplications=no
 

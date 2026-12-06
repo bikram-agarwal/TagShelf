@@ -1,0 +1,136 @@
+# TagShelf Help
+
+## Getting started
+
+### How do I add my photo and video folders?
+- On first launch, click **Add Media Folder…** in the center pane, or click the **+** button in the **Folders** panel on the left sidebar.
+- You can also manage all library folders anytime from **Settings (gear icon) → Library**.
+- TagShelf indexes your folders recursively into a fast local cache while keeping your actual files untouched.
+- If you add a parent folder that already contains a previously added subfolder, TagShelf automatically absorbs the child root so files are never duplicated.
+
+### Where are my tags and ratings stored? (No lock-in)
+- **Directly inside your files — never held hostage to the app.**
+- Unlike most photo managers that trap your organization inside a proprietary database (where leaving the app means losing all the work you put in), TagShelf writes every tag and star rating straight into the file itself using the Windows Property System (`System.Keywords` / `System.Rating`) and standard embedded XMP metadata (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`).
+- **If you ever stop using TagShelf, uninstall it, switch computers, or move your files elsewhere, you keep 100% of your tags and ratings.** They stay embedded in your files and remain readable in Windows File Explorer and other XMP-aware tools.
+- TagShelf's local SQLite database is purely a fast, disposable search index and settings store — deleting it and rescanning restores your entire tagged library directly from your files.
+
+---
+
+## Tagging & ratings
+
+### How do I tag or rate a single file?
+- Click any photo or video to preview it in the right-hand **Preview** pane.
+- Click the **pencil icon** next to **Tags** (or right-click the file → **Tags…**) to open the tag picker, where you can check/uncheck existing tags or type a new tag and press `Enter` or **+ Add**.
+- Click the **×** on any tag chip in the Preview to remove that tag immediately.
+- Click the star control under **Rating** (or right-click → **Set rating**) to assign `1★–5★`, or click **Clear** to remove the rating.
+
+### How do I batch-edit multiple files at once?
+- Select multiple files using:
+  - `Ctrl+Click` to add or remove individual files
+  - `Shift+Click` to select a range
+  - `Ctrl+A` to select all currently visible files in the active view
+- Click any empty space in the center grid to clear your selection.
+- The Preview header displays your combined selection count and total size (`N items selected • X.X MB`).
+- Any tags or ratings you edit in the Preview or context menu apply to every selected file.
+- In the tag picker, tags present on *some* (but not all) selected files appear in an indeterminate state — leave them unchanged to preserve existing tags, check them to apply to all, or uncheck them to remove from all.
+
+### Why did TagShelf ask for confirmation before applying an edit?
+- When a batch edit targets **50 or more files**, TagShelf shows a confirmation prompt (defaulting to **Cancel**) to prevent accidental mass writes on disk.
+- If any selected files are OneDrive online-only, the prompt also notes how many files will be downloaded to write metadata.
+
+### How do I rename or delete a tag across my whole library?
+- In the left **Tags** panel, hover over a tag and click the **•••** button (to the left of the count chip), or right-click the tag:
+  - **Add to active filter (AND):** Combines this tag with your current tag filter.
+  - **Rename tag globally…:** Renames the tag inside every file that has it.
+  - **Delete tag from all files:** Removes the tag from every file in your library.
+
+### Can I undo tag or rating changes?
+- Yes — press `Ctrl+Z` (or click **Undo** in the title bar) to revert the last tag or rating edit directly in the affected files.
+- Press `Ctrl+Y` (or click **Redo**) to re-apply it.
+
+### Will editing tags change my file's Date Modified?
+- By default, **Preserve original Date Modified** is turned on in **Settings → Files & Metadata**, so TagShelf restores each file's original modified timestamp right after writing metadata.
+
+---
+
+## Browsing, filtering, grouping & sorting
+
+### How do sidebar filters work?
+- **All Media:** Shows every indexed photo and video across all library folders you've added to the app.
+- **Untagged:** Shows files that currently have no tags — useful for working through unorganized media.
+- **Tags:** Click a tag to filter by it. Hold `Ctrl` and click additional tags (or use the **•••** menu → **Add to active filter (AND)**) to show only files that have **all** selected tags. Click **×** on an active tag chip above the grid to remove it.
+- **Folders:** Browse your library's folder hierarchy. By default, clicking a folder shows only direct files inside it (like Windows Explorer). Enable **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to include nested subfolders.
+- **Ratings:** Filter by `5★` down to `1★`, or **Unrated**.
+
+### How do search, type, grouping, and sorting work?
+- **Search box:** Filters the current view live by filename or tag name.
+- **Type dropdown:** Narrow to **All types**, **Photos**, or **Videos**.
+- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Stars**, or **Tag**. Click any group header to collapse or expand it.
+- **Sort dropdown & direction button:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (available when **Videos** is selected), or **Size**.
+- **Top-right sort chips:** When sorting by a non-name field, thumbnails display the sort value at the top-right. In **Card view**, if your primary or secondary card label already displays that exact same field, the redundant top-right chip is hidden automatically.
+
+---
+
+## Appearance & layouts
+
+Click the **palette icon** in the top-right title bar (next to Settings) to open the floating **Appearance & Layout** panel. The background stays undimmed and the panel stays open while you adjust options so you can preview every change live. Click anywhere outside (or press `Esc`) to close it.
+
+### Themes & window backdrops
+- **App theme:** Switch between **System**, **Light**, and **Dark**.
+- **Window backdrop:** Choose **Mica**, **Mica Alt**, or **Acrylic**.
+
+### Layout styles
+Switch styles from the **Appearance & Layout** panel or by clicking the layout-switcher icon next to the thumbnail size slider in the toolbar:
+- **Card view:** Rounded cards with customizable primary and secondary metadata labels below each thumbnail.
+- **Tile view:** Clean square photo/video tiles without a text footer.
+- **Justified view:** Edge-to-edge horizontal rows that preserve each item's natural aspect ratio.
+- **Masonry view:** Waterfall columns that preserve each item's natural aspect ratio.
+
+### Scaling, card labels & hover labels
+- **Thumbnail scaling** *(Card & Tile views)*: Choose **Fit entire photo** (no cropping) or **Crop to fill** (fills the frame cleanly).
+- **Card primary & secondary labels** *(Card view)*: Choose any two distinct fields from `(Empty)`, `Name`, `Created`, `Modified`, `Dimension`, `Folder`, `Format`, `Size`, and `Tags`. Choosing a field already used by the other slot automatically swaps them. Setting both to `(Empty)` hides the footer bar.
+- **Label on hover** *(Tile, Justified & Masonry views)*: Displays the chosen metadata as a compact chip at the bottom-left when hovering a thumbnail (stacked automatically above the star rating chip if the file is rated).
+- **Thumbnail size & grid density:** Drag the toolbar slider or hold `Ctrl` + scroll your mouse wheel over the grid to make thumbnails larger or smaller so more or fewer items fit on screen at once.
+
+---
+
+## Built-in viewer (Lightbox)
+
+- **Open:** Double-click a thumbnail, press `Enter`, or click **View** in the Preview or context menu.
+- **Multi-select viewing:** If you have multiple files selected and click **View** (or press `Enter`), the lightbox scopes navigation to just your selected items (shown as `1 / N selected`).
+- **Navigate:** Use `Left` / `Right` arrow keys, the on-screen arrows, or scroll your mouse wheel.
+- **Zoom & Pan:** Switch between **Fit** and **100%** (1:1 pixels), use `Ctrl+Scroll` or the `+`/`-` buttons to zoom, and click-drag to pan when zoomed in.
+- **Close:** Press `Esc` or click **×**.
+- **Viewer preferences:** Open **Settings → Media Viewer** to configure double-click behavior (in-app viewer vs default Windows app), floating controls position (5 positions), and whether **Fit** mode upscales small images.
+
+---
+
+## Settings & session state
+
+Open **Settings** from the gear icon in the title bar:
+- **Startup & Browsing:**
+  - **Remember last session on startup:** Restores your last active folder, tags, rating filter, grouping, and sort order when reopening TagShelf (falls back cleanly to **All Media** if a saved folder or tag no longer exists). Turn off to always start fresh on **All Media**.
+  - **Include subfolders when browsing folders:** Toggles whether clicking a folder in the sidebar shows only direct files or includes nested subfolders.
+- **Media Viewer:** Configure double-click action, HUD controls position, and Fit mode scaling for small images.
+- **Files & Metadata:** Toggle **Preserve original Date Modified** and **Watch folders for external file changes**.
+- **Sidebar layout:** Drag the vertical splitters between panes, resize the Tags/Folders panels (or toggle **Fit** / **Fixed** sizing), and collapse/expand sidebar sections — all layout adjustments are saved automatically.
+
+---
+
+## Fix common issues
+
+### Newly added or externally edited files aren't showing up
+- Click the **Rescan** (`↻`) button at the right end of the toolbar.
+- Make sure **Watch folders for external file changes** is enabled in **Settings → Files & Metadata** for automatic live syncing.
+
+### A file has a cloud icon in the top-left corner
+- That badge indicates a **OneDrive online-only** placeholder file.
+- TagShelf indexes it without forcing a download during scans. Writing tags or ratings to an online-only file will cause Windows/OneDrive to download the file so metadata can be embedded.
+
+### Tags written to PNG / WebP / HEIC don't appear in Windows File Explorer
+- Windows File Explorer only displays embedded tags natively for formats whose Windows Property Handler supports `System.Keywords` (such as `.jpg`, `.tiff`, and `.mp4`).
+- For formats like `.png`, `.webp`, `.heic`, and `.avif`, TagShelf writes standard embedded XMP (`dc:subject` / `xmp:Rating`) directly into the file so your tags stay portable across XMP-aware apps and tools.
+
+### Clicking a file in a large selection or empty space
+- Click any empty area in the center grid to deselect all files.
+- To open selected files in their default Windows apps from the Preview, click **Default App** (TagShelf prompts before opening more than 5 files at once and caps bulk external launch at 15 files).

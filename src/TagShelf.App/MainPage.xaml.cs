@@ -3280,7 +3280,7 @@ public sealed partial class MainPage : Page
         var panel = new StackPanel { Spacing = 10 };
         var addButton = new Button
         {
-            Content = "Add Folder",
+            Content = "Add Folder…",
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             UseSystemFocusVisuals = false
         };
