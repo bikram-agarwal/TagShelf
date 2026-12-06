@@ -1,0 +1,261 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+namespace TagShelf.App.Shell;
+
+/// <summary>
+/// Loads native Windows Shell thumbnails (IShellItemImageFactory) which automatically reuse
+/// the Windows thumbnail cache, installed HEIC/MP4 codecs, and OneDrive cloud thumbnails
+/// without hydrating online-only files.
+/// </summary>
+public sealed class ShellThumbnailService
+{
+    private static readonly Guid IidShellItemImageFactory = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
+
+    private const uint SiigbfResizeToFit = 0x00;
+    private const uint SiigbfBiggerSizeOk = 0x01;
+    private const uint SiigbfThumbnailOnly = 0x08;
+    private const uint SiigbfInCacheOnly = 0x10;
+
+    private readonly SemaphoreSlim _concurrencyGate = new(6, 6);
+    private readonly ConcurrentDictionary<string, byte[]> _pixelCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int Width, int Height)> _sizeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentQueue<string> _cacheOrder = new();
+    private const int MaxCacheEntries = 600;
+
+    public async Task<WriteableBitmap?> GetThumbnailAsync(
+        string filePath,
+        int size,
+        bool isCloudOnly,
+        DispatcherQueue dispatcher,
+        CancellationToken cancellationToken = default)
+    {
+        var cacheKey = $"{size}|{filePath}";
+        if (_pixelCache.TryGetValue(cacheKey, out var cachedPixels) &&
+            _sizeCache.TryGetValue(cacheKey, out var cachedDimensions))
+        {
+            return await CreateBitmapOnUiThreadAsync(dispatcher, cachedPixels, cachedDimensions.Width, cachedDimensions.Height);
+        }
+
+        await _concurrencyGate.WaitAsync(cancellationToken);
+        try
+        {
+            var rawResult = await Task.Run(() => ExtractThumbnailPixels(filePath, size, isCloudOnly), cancellationToken);
+            if (rawResult is null) return null;
+
+            var (pixels, width, height) = rawResult.Value;
+            CachePixels(cacheKey, pixels, width, height);
+            return await CreateBitmapOnUiThreadAsync(dispatcher, pixels, width, height);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            _concurrencyGate.Release();
+        }
+    }
+
+    private void CachePixels(string cacheKey, byte[] pixels, int width, int height)
+    {
+        if (_pixelCache.TryAdd(cacheKey, pixels))
+        {
+            _sizeCache[cacheKey] = (width, height);
+            _cacheOrder.Enqueue(cacheKey);
+            while (_cacheOrder.Count > MaxCacheEntries && _cacheOrder.TryDequeue(out var oldest))
+            {
+                _pixelCache.TryRemove(oldest, out _);
+                _sizeCache.TryRemove(oldest, out _);
+            }
+        }
+    }
+
+    private static Task<WriteableBitmap?> CreateBitmapOnUiThreadAsync(
+        DispatcherQueue dispatcher,
+        byte[] bgraPixels,
+        int width,
+        int height)
+    {
+        var completion = new TaskCompletionSource<WriteableBitmap?>();
+        dispatcher.TryEnqueue(() =>
+        {
+            try
+            {
+                var bitmap = new WriteableBitmap(width, height);
+                using var stream = bitmap.PixelBuffer.AsStream();
+                stream.Write(bgraPixels, 0, bgraPixels.Length);
+                bitmap.Invalidate();
+                completion.TrySetResult(bitmap);
+            }
+            catch
+            {
+                completion.TrySetResult(null);
+            }
+        });
+        return completion.Task;
+    }
+
+    private static (byte[] Pixels, int Width, int Height)? ExtractThumbnailPixels(string filePath, int size, bool isCloudOnly)
+    {
+        int hresult = SHCreateItemFromParsingName(filePath, IntPtr.Zero, IidShellItemImageFactory, out var factory);
+        if (hresult < 0 || factory is null) return null;
+
+        IntPtr hBitmap = IntPtr.Zero;
+        try
+        {
+            var requestedSize = new NativeSize(size, size);
+            uint flags = isCloudOnly
+                ? (SiigbfThumbnailOnly | SiigbfBiggerSizeOk | SiigbfInCacheOnly)
+                : (SiigbfThumbnailOnly | SiigbfBiggerSizeOk);
+
+            hresult = factory.GetImage(requestedSize, flags, out hBitmap);
+            if (hresult < 0 || hBitmap == IntPtr.Zero)
+            {
+                return null; // Never fall back to SiigbfResizeToFit (returns generic white document icon)
+            }
+
+            return CopyHBitmapToBgra(hBitmap);
+        }
+        finally
+        {
+            if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+            Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    private static unsafe (byte[] Pixels, int Width, int Height)? CopyHBitmapToBgra(IntPtr hBitmap)
+    {
+        if (GetObject(hBitmap, Marshal.SizeOf<BitmapInfo>(), out var bmpInfo) == 0)
+        {
+            return null;
+        }
+
+        int width = bmpInfo.bmWidth;
+        int height = Math.Abs(bmpInfo.bmHeight);
+        if (width <= 0 || height <= 0) return null;
+
+        var header = new BitmapInfoHeader
+        {
+            biSize = (uint)Marshal.SizeOf<BitmapInfoHeader>(),
+            biWidth = width,
+            biHeight = -height, // top-down DIB
+            biPlanes = 1,
+            biBitCount = 32,
+            biCompression = 0 // BI_RGB
+        };
+
+        var pixels = new byte[width * height * 4];
+        IntPtr screenDc = GetDC(IntPtr.Zero);
+        try
+        {
+            fixed (byte* bufferPtr = pixels)
+            {
+                int scanLines = GetDIBits(screenDc, hBitmap, 0, (uint)height, (IntPtr)bufferPtr, ref header, 0);
+                if (scanLines == 0) return null;
+            }
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+
+        // GDI 32-bit HBITMAPs for opaque images (e.g. JPEGs) frequently leave every alpha byte as 0x00.
+        // WinUI 3 WriteableBitmap renders A=0 as completely transparent, so force opaque alpha when all alpha bytes are 0.
+        bool hasAnyAlpha = false;
+        for (int index = 3; index < pixels.Length; index += 4)
+        {
+            if (pixels[index] != 0)
+            {
+                hasAnyAlpha = true;
+                break;
+            }
+        }
+
+        if (!hasAnyAlpha)
+        {
+            for (int index = 3; index < pixels.Length; index += 4)
+            {
+                pixels[index] = 0xFF;
+            }
+        }
+
+        return (pixels, width, height);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeSize(int cx, int cy)
+    {
+        public int cx = cx;
+        public int cy = cy;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfo
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [ComImport]
+    [Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig]
+        int GetImage(NativeSize size, uint flags, out IntPtr phbm);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHCreateItemFromParsingName(
+        string pszPath,
+        IntPtr pbc,
+        in Guid riid,
+        out IShellItemImageFactory? ppv);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetObject(IntPtr hObject, int cbBuffer, out BitmapInfo lpvObject);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(
+        IntPtr hdc,
+        IntPtr hbm,
+        uint start,
+        uint cLines,
+        IntPtr lpvBits,
+        ref BitmapInfoHeader lpbmi,
+        uint usage);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+}

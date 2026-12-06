@@ -1,0 +1,98 @@
+name: Build, Test & Release TagShelf
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      GIT_DEFAULT_HASH: sha256
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+            $ver = $Matches[1]
+          } else {
+            $ver = "0.1.0-ci.$($env:GITHUB_RUN_NUMBER)"
+          }
+          $assemblyVer = ($ver -replace '-.*$', '')
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "assembly_version=$assemblyVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run Core unit & integration tests
+        run: dotnet test tests/TagShelf.Core.Tests/TagShelf.Core.Tests.csproj -c Release -p:Platform=x64
+
+      - name: Publish TagShelf (x64 framework-dependent)
+        run: >
+          dotnet publish src/TagShelf.App/TagShelf.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained false
+          -p:Platform=x64
+          -p:WindowsAppSDKSelfContained=false
+          -p:Version=${{ steps.version.outputs.assembly_version }}
+          -o publish/framework-dependent
+
+      - name: Package framework-dependent portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path publish/release | Out-Null
+          Compress-Archive -Path publish/framework-dependent/* `
+            -DestinationPath "publish/release/TagShelf-v${{ steps.version.outputs.version }}-win-x64-framework-dependent.zip" `
+            -CompressionLevel Optimal -Force
+
+      - name: Publish TagShelf (x64 self-contained)
+        run: >
+          dotnet publish src/TagShelf.App/TagShelf.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:Platform=x64
+          -p:WindowsAppSDKSelfContained=true
+          -p:Version=${{ steps.version.outputs.assembly_version }}
+          -o publish/self-contained
+
+      - name: Build Inno Setup installer (self-contained)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" `
+                  "/DPublishDir=..\publish\self-contained" `
+                  "/DOutputDir=..\publish\release" `
+                  installer\TagShelf.iss
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TagShelf-v${{ steps.version.outputs.version }}-win-x64
+          path: publish/release/*
+
+      - name: Create GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: publish/release/*
