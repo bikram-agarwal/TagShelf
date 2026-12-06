@@ -52,10 +52,15 @@ public sealed class AppSettings
     public bool RememberLastSession { get; set; } = true;
     public int AppTheme { get; set; } = 0; // 0=System, 1=Light, 2=Dark
     public int BackdropMode { get; set; } = 0; // 0=Mica, 1=MicaAlt, 2=Acrylic
+    public int LayoutStyle { get; set; } = 0; // 0=Card, 1=Tile, 2=Justified, 3=Masonry
+    public int ThumbnailScaling { get; set; } = 1; // 0=Fit entire photo, 1=Crop to fill
+    public int CardPrimaryLabel { get; set; } = 1; // 0=Empty, 1=Name, 2=Tags, 3=Size, 4=Dimension, 6=Folder, 7=Format, 8=Created, 9=Modified
+    public int CardSecondaryLabel { get; set; } = 2; // 0=Empty, 1=Name, 2=Tags, 3=Size, 4=Dimension, 6=Folder, 7=Format, 8=Created, 9=Modified
+    public int HoverLabel { get; set; } = 1; // Non-card views only; same field IDs as CardPrimaryLabel
     public bool GroupByPath { get; set; } = false;
     public int GroupByMode { get; set; } = 0; // 0=None, 1=Dimension, 2=Format, 3=Orientation, 4=Path, 5=Stars, 6=Tag
     public double ThumbnailSize { get; set; } = 172; // 112..320 px
-    public int SortOrderIndex { get; set; } = 0; // 0=Name, 1=DateTaken, 2=Created, 3=Modified, 4=Size, 5=Dimension, 6=Duration
+    public int SortOrderIndex { get; set; } = 0; // 0=Name, 1=Created, 2=Modified, 3=Dimension, 4=Duration, 5=Size
     public bool SortDescending { get; set; } = false;
     public int TagSortOrderIndex { get; set; } = 0; // 0 = Count desc, 1 = Name A–Z
     public double TagsPanelHeight { get; set; } = 260;

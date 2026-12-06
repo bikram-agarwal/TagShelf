@@ -119,7 +119,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     _database?.SaveSettings(Settings);
                 }
                 OnPropertyChanged(nameof(IsVideosFilterActive));
-                if (clamped != 2 && SortOrderIndex == 6)
+                if (clamped != 2 && SortOrderIndex == 4)
                 {
                     SortOrderIndex = 0; // Reset Duration sort when leaving Videos filter
                     return;
@@ -136,7 +136,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => field;
         set
         {
-            int clamped = Math.Clamp(value, 0, 6);
+            int clamped = Math.Clamp(value, 0, 5);
             if (SetProperty(ref field, clamped))
             {
                 if (Settings is not null && Settings.SortOrderIndex != clamped)
@@ -189,15 +189,87 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
                 RebuildGroupedMedia();
                 OnPropertyChanged(nameof(IsGrouped));
+                OnPropertyChanged(nameof(UsesRepeaterSelection));
                 OnPropertyChanged(nameof(IsFlatGridVisible));
+                OnPropertyChanged(nameof(IsFlatUniformGridVisible));
+                OnPropertyChanged(nameof(IsFlatGeometryGridVisible));
                 OnPropertyChanged(nameof(IsGroupedGridVisible));
             }
         }
     }
 
+    public int LayoutStyle
+    {
+        get => field;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 3);
+            if (SetProperty(ref field, clamped))
+            {
+                TileSizing.LayoutStyle = clamped;
+                if (Settings is not null && Settings.LayoutStyle != clamped)
+                {
+                    Settings.LayoutStyle = clamped;
+                    _database?.SaveSettings(Settings);
+                }
+                OnPropertyChanged(nameof(IsGeometryLayout));
+                OnPropertyChanged(nameof(UsesRepeaterSelection));
+                OnPropertyChanged(nameof(IsFlatUniformGridVisible));
+                OnPropertyChanged(nameof(IsFlatGeometryGridVisible));
+                OnPropertyChanged(nameof(LayoutStyleGlyph));
+                OnPropertyChanged(nameof(LayoutStyleTooltip));
+                foreach (var item in MediaItems)
+                {
+                    item.RefreshSortBadgeVisibility();
+                    item.RefreshHoverLabelVisibility();
+                }
+            }
+        }
+    }
+
+    public bool IsGeometryLayout => LayoutStyle is 2 or 3;
+    public bool UsesRepeaterSelection => IsGrouped || IsGeometryLayout;
     public bool IsGrouped => GroupByMode != 0;
     public bool IsFlatGridVisible => HasRoots && !IsGrouped;
+    public bool IsFlatUniformGridVisible => HasRoots && !IsGrouped && !IsGeometryLayout;
+    public bool IsFlatGeometryGridVisible => HasRoots && !IsGrouped && IsGeometryLayout;
     public bool IsGroupedGridVisible => HasRoots && IsGrouped;
+
+    public string LayoutStyleGlyph => LayoutStyle switch
+    {
+        1 => "\uE80A", // Tile (grid)
+        2 => "\uF0E2", // Justified (horizontal rows)
+        3 => "\uE8A9", // Masonry (columns)
+        _ => "\uE8FD"  // Card
+    };
+
+    public string LayoutStyleTooltip => LayoutStyle switch
+    {
+        1 => "Layout: Tile view (click to switch)",
+        2 => "Layout: Justified view (click to switch)",
+        3 => "Layout: Masonry view (click to switch)",
+        _ => "Layout: Card view (click to switch)"
+    };
+
+    public void CycleLayoutStyle() => LayoutStyle = (LayoutStyle + 1) % 4;
+
+    public void ApplyLayoutAppearanceSettings(int layoutStyle, int thumbnailScaling, int primaryLabel, int secondaryLabel, int hoverLabel)
+    {
+        if (primaryLabel != 0 && primaryLabel == secondaryLabel)
+        {
+            secondaryLabel = 0;
+        }
+        LayoutStyle = layoutStyle;
+        TileSizing.ThumbnailScaling = thumbnailScaling;
+        TileSizing.CardPrimaryLabel = primaryLabel;
+        TileSizing.CardSecondaryLabel = secondaryLabel;
+        TileSizing.HoverLabel = hoverLabel;
+        foreach (var item in MediaItems)
+        {
+            item.UpdateCardLabels(primaryLabel, secondaryLabel, hoverLabel);
+            item.RefreshSortBadgeVisibility();
+        }
+    }
 
     public void AdjustThumbnailSize(double delta)
     {
@@ -272,6 +344,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (SetProperty(ref field, value))
             {
                 OnPropertyChanged(nameof(IsFlatGridVisible));
+                OnPropertyChanged(nameof(IsFlatUniformGridVisible));
+                OnPropertyChanged(nameof(IsFlatGeometryGridVisible));
                 OnPropertyChanged(nameof(IsGroupedGridVisible));
             }
         }
@@ -330,6 +404,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         InspectorRatingValue = -1;
         LightboxCounterText = string.Empty;
         TileSizing.Width = Settings.ThumbnailSize;
+        TileSizing.ThumbnailScaling = Settings.ThumbnailScaling;
+        TileSizing.CardPrimaryLabel = Settings.CardPrimaryLabel;
+        TileSizing.CardSecondaryLabel = Settings.CardSecondaryLabel;
+        TileSizing.HoverLabel = Settings.HoverLabel;
+        LayoutStyle = Settings.LayoutStyle;
         TagSortOrderIndex = Settings.TagSortOrderIndex;
         if (Settings.RememberLastSession)
         {
@@ -981,6 +1060,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         bool subfolderModeChanged = Settings.IncludeSubfoldersInFolderView != updated.IncludeSubfoldersInFolderView;
         Settings = updated;
         _database.SaveSettings(updated);
+        ApplyLayoutAppearanceSettings(
+            updated.LayoutStyle,
+            updated.ThumbnailScaling,
+            updated.CardPrimaryLabel,
+            updated.CardSecondaryLabel,
+            updated.HoverLabel);
         _watcher.UpdateRoots(RootFolders, updated.WatchFoldersForChanges);
         if (subfolderModeChanged)
         {
@@ -1314,7 +1399,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _ => null
         };
 
-        var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 6);
+        var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
         var items = _database.QueryMedia(
             requiredTags: ViewMode == LibraryViewMode.Tags ? ActiveTags : null,
             untaggedOnly: ViewMode == LibraryViewMode.Untagged,

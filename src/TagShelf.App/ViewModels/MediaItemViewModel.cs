@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using TagShelf.App.Shell;
@@ -28,16 +29,102 @@ public sealed class TileSizing : ObservableObject
         }
     } = 172;
 
-    public double Height => Width + 32;
+    public int LayoutStyle
+    {
+        get => field;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 3);
+            if (SetProperty(ref field, clamped))
+            {
+                NotifyLayoutMetricsChanged();
+            }
+        }
+    } = 0;
+
+    public int ThumbnailScaling
+    {
+        get => field;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 1);
+            if (SetProperty(ref field, clamped))
+            {
+                OnPropertyChanged(nameof(EffectiveThumbnailStretch));
+            }
+        }
+    } = 1;
+
+    public int CardPrimaryLabel
+    {
+        get => field;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 9);
+            if (SetProperty(ref field, clamped))
+            {
+                NotifyLayoutMetricsChanged();
+            }
+        }
+    } = 1;
+
+    public int CardSecondaryLabel
+    {
+        get => field;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 9);
+            if (SetProperty(ref field, clamped))
+            {
+                NotifyLayoutMetricsChanged();
+            }
+        }
+    } = 2;
+
+    public int HoverLabel
+    {
+        get => field;
+        set => SetProperty(ref field, Math.Clamp(value, 0, 9));
+    } = 1;
+
+    public bool IsGeometryLayout => LayoutStyle is 2 or 3;
+    public bool IsUniformLayout => !IsGeometryLayout;
+    public bool ShowPrimaryLabel => LayoutStyle == 0 && CardPrimaryLabel != 0;
+    public bool ShowSecondaryLabel => LayoutStyle == 0 && CardSecondaryLabel != 0;
+    public bool ShowCaptionArea => ShowPrimaryLabel || ShowSecondaryLabel;
+    public Stretch EffectiveThumbnailStretch => ThumbnailScaling == 0 ? Stretch.Uniform : Stretch.UniformToFill;
+
+    private double CaptionHeightPixels => (ShowPrimaryLabel, ShowSecondaryLabel) switch
+    {
+        (true, true) => 54,
+        (true, false) or (false, true) => 30,
+        _ => 0
+    };
+
+    public GridLength CaptionHeight => new(CaptionHeightPixels);
+    public double Height => LayoutStyle == 0 ? Math.Max(Width, Width - 22 + CaptionHeightPixels) : Width;
     public double ImageHeight => Math.Max(72, Width - 28);
     public double CellWidth => Width + 8;
     public double CellHeight => Height + 8;
+
+    private void NotifyLayoutMetricsChanged()
+    {
+        OnPropertyChanged(nameof(IsGeometryLayout));
+        OnPropertyChanged(nameof(IsUniformLayout));
+        OnPropertyChanged(nameof(ShowPrimaryLabel));
+        OnPropertyChanged(nameof(ShowSecondaryLabel));
+        OnPropertyChanged(nameof(ShowCaptionArea));
+        OnPropertyChanged(nameof(CaptionHeight));
+        OnPropertyChanged(nameof(Height));
+        OnPropertyChanged(nameof(CellHeight));
+    }
 }
 
 public sealed partial class MediaItemViewModel : ObservableObject
 {
     private readonly ShellThumbnailService _thumbnailService;
     private int _thumbnailLoadStarted;
+    private TagShelf.Core.Storage.MediaSortField _activeSortField;
 
     public MediaItem Model { get; }
     public TileSizing Sizing { get; }
@@ -55,7 +142,6 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public string TagSummaryText => Model.Tags.Count == 0 ? "Untagged" : string.Join(", ", Model.Tags);
     public string DimensionsText => Model.Width > 0 && Model.Height > 0 ? $"{Model.Width} × {Model.Height}" : "—";
     public string FileSizeText => FormatFileSize(Model.FileSizeBytes);
-    public string DateDisplayText => (Model.DateTakenUtc ?? Model.LastWriteTimeUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public string CreatedDisplayText => (Model.CreationTimeUtc.Ticks > 0 ? Model.CreationTimeUtc : Model.LastWriteTimeUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public string ModifiedDisplayText => Model.LastWriteTimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public bool HasDuration => IsVideo && Model.DurationSeconds > 0;
@@ -94,20 +180,81 @@ public sealed partial class MediaItemViewModel : ObservableObject
         }
     } = string.Empty;
 
-    public bool HasSortValue => !string.IsNullOrEmpty(SortValueText);
+    public bool HasSortValue => !string.IsNullOrEmpty(SortValueText) && !IsSortValueDuplicatedByCardLabels();
+
+    public void RefreshSortBadgeVisibility() => OnPropertyChanged(nameof(HasSortValue));
+
+    private bool IsSortValueDuplicatedByCardLabels()
+    {
+        if (Sizing.LayoutStyle != 0) return false;
+
+        int matchingLabel = _activeSortField switch
+        {
+            TagShelf.Core.Storage.MediaSortField.Created => 8,   // Created
+            TagShelf.Core.Storage.MediaSortField.Modified => 9,  // Modified
+            TagShelf.Core.Storage.MediaSortField.Dimension => 4, // Dimension
+            TagShelf.Core.Storage.MediaSortField.Size => 3,      // Size
+            _ => -1
+        };
+
+        return matchingLabel > 0 &&
+            (Sizing.CardPrimaryLabel == matchingLabel || Sizing.CardSecondaryLabel == matchingLabel);
+    }
+
+    public string PrimaryLabelText { get => field; set => SetProperty(ref field, value); } = string.Empty;
+    public string SecondaryLabelText { get => field; set => SetProperty(ref field, value); } = string.Empty;
+    public string HoverLabelText
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(HasHoverLabel));
+            }
+        }
+    } = string.Empty;
+
+    public bool HasHoverLabel => Sizing.LayoutStyle != 0 && !string.IsNullOrEmpty(HoverLabelText);
+
+    public void UpdateCardLabels(int primaryField, int secondaryField, int hoverField)
+    {
+        PrimaryLabelText = FormatCardLabel(primaryField);
+        SecondaryLabelText = FormatCardLabel(secondaryField);
+        HoverLabelText = FormatCardLabel(hoverField);
+        OnPropertyChanged(nameof(HasHoverLabel));
+    }
+
+    public void RefreshHoverLabelVisibility() => OnPropertyChanged(nameof(HasHoverLabel));
+
+    private string FormatCardLabel(int fieldIndex) => fieldIndex switch
+    {
+        1 => FileName,
+        2 => TagSummaryText,
+        3 => FileSizeText,
+        4 => DimensionsText,
+        6 => Path.GetFileName(FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) is { Length: > 0 } folderName
+            ? folderName
+            : FolderPath,
+        7 => ExtensionLabel,
+        8 => CreatedDisplayText,
+        9 => ModifiedDisplayText,
+        _ => string.Empty
+    };
 
     public void UpdateSortValue(TagShelf.Core.Storage.MediaSortField sortField)
     {
+        _activeSortField = sortField;
         SortValueText = sortField switch
         {
-            TagShelf.Core.Storage.MediaSortField.DateTaken => (Model.DateTakenUtc ?? Model.LastWriteTimeUtc).ToLocalTime().ToString("yyyy-MM-dd"),
             TagShelf.Core.Storage.MediaSortField.Created => (Model.CreationTimeUtc.Ticks > 0 ? Model.CreationTimeUtc : Model.LastWriteTimeUtc).ToLocalTime().ToString("yyyy-MM-dd"),
             TagShelf.Core.Storage.MediaSortField.Modified => Model.LastWriteTimeUtc.ToLocalTime().ToString("yyyy-MM-dd"),
-            TagShelf.Core.Storage.MediaSortField.Size => FileSizeText,
             TagShelf.Core.Storage.MediaSortField.Dimension => DimensionsText,
             TagShelf.Core.Storage.MediaSortField.Duration => HasDuration ? DurationText : string.Empty,
+            TagShelf.Core.Storage.MediaSortField.Size => FileSizeText,
             _ => string.Empty
         };
+        OnPropertyChanged(nameof(HasSortValue));
     }
 
     public MediaItemViewModel(MediaItem model, ShellThumbnailService thumbnailService, TileSizing sizing)
@@ -115,6 +262,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
         Model = model;
         _thumbnailService = thumbnailService;
         Sizing = sizing;
+        UpdateCardLabels(sizing.CardPrimaryLabel, sizing.CardSecondaryLabel, sizing.HoverLabel);
     }
 
     public void EnsureThumbnailLoaded(DispatcherQueue dispatcher)
@@ -168,6 +316,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
         OnPropertyChanged(nameof(Rating));
         OnPropertyChanged(nameof(HasRating));
         OnPropertyChanged(nameof(RatingStarsText));
+        UpdateCardLabels(Sizing.CardPrimaryLabel, Sizing.CardSecondaryLabel, Sizing.HoverLabel);
     }
 
     private static string FormatFileSize(long bytes)

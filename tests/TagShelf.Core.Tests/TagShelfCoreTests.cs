@@ -172,12 +172,17 @@ public sealed class TagShelfCoreTests : IDisposable
             RememberLastSession = false,
             AppTheme = 2,
             BackdropMode = 2,
+            LayoutStyle = 3,
+            ThumbnailScaling = 0,
+            CardPrimaryLabel = 4,
+            CardSecondaryLabel = 8,
+            HoverLabel = 9,
             LastViewMode = 2,
             LastSelectedTags = "Vacation\u001FSunset",
             LastSelectedFolderPath = @"C:\Photos\2025",
             LastSelectedRating = 4,
             KindFilterIndex = 2,
-            SortOrderIndex = 6,
+            SortOrderIndex = 5,
             SortDescending = true,
             GroupByMode = 6,
             TagSortOrderIndex = 1,
@@ -192,12 +197,17 @@ public sealed class TagShelfCoreTests : IDisposable
         Assert.False(loaded.RememberLastSession);
         Assert.Equal(2, loaded.AppTheme);
         Assert.Equal(2, loaded.BackdropMode);
+        Assert.Equal(3, loaded.LayoutStyle);
+        Assert.Equal(0, loaded.ThumbnailScaling);
+        Assert.Equal(4, loaded.CardPrimaryLabel);
+        Assert.Equal(8, loaded.CardSecondaryLabel);
+        Assert.Equal(9, loaded.HoverLabel);
         Assert.Equal(2, loaded.LastViewMode);
         Assert.Equal("Vacation\u001FSunset", loaded.LastSelectedTags);
         Assert.Equal(@"C:\Photos\2025", loaded.LastSelectedFolderPath);
         Assert.Equal(4, loaded.LastSelectedRating);
         Assert.Equal(2, loaded.KindFilterIndex);
-        Assert.Equal(6, loaded.SortOrderIndex);
+        Assert.Equal(5, loaded.SortOrderIndex);
         Assert.True(loaded.SortDescending);
         Assert.Equal(6, loaded.GroupByMode);
         Assert.Equal(1, loaded.TagSortOrderIndex);

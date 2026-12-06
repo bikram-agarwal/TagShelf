@@ -347,6 +347,11 @@ public sealed partial class MainPage : Page
 
     private void ToggleTagSort_Click(object sender, RoutedEventArgs args) => ViewModel.ToggleTagSortOrder();
     private void ToggleSortDirection_Click(object sender, RoutedEventArgs args) => ViewModel.ToggleSortDirection();
+    private void CycleLayoutStyle_Click(object sender, RoutedEventArgs args)
+    {
+        ViewModel.CycleLayoutStyle();
+        SyncFlatGridItemSize();
+    }
 
     private void TagsFitButton_Click(object sender, RoutedEventArgs args)
     {
@@ -623,6 +628,13 @@ public sealed partial class MainPage : Page
             }
         }
 
+        if (args.Key == VirtualKey.Escape && AppearanceFlyoutBackdrop.Visibility == Visibility.Visible)
+        {
+            args.Handled = true;
+            CloseAppearancePanel();
+            return;
+        }
+
         // Handle Ctrl+A / Ctrl+Z / Ctrl+Y without attaching KeyboardAccelerators to RootGrid (which triggers phantom tooltips)
         var focused = FocusManager.GetFocusedElement(XamlRoot);
         bool inTextInput = focused is TextBox or AutoSuggestBox;
@@ -681,7 +693,7 @@ public sealed partial class MainPage : Page
     {
         if (!ViewModel.HasRoots) return;
 
-        if (!ViewModel.IsGrouped)
+        if (!ViewModel.UsesRepeaterSelection)
         {
             if (ViewModel.MediaItems.Count == 0) return;
             MediaGridView.SelectAll();
@@ -709,7 +721,7 @@ public sealed partial class MainPage : Page
     private void ClearMediaSelection()
     {
         _selectionAnchorItem = null;
-        if (!ViewModel.IsGrouped)
+        if (!ViewModel.UsesRepeaterSelection)
         {
             if (MediaGridView.SelectedItems.Count > 0)
             {
@@ -1154,9 +1166,56 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void MediaTile_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is DependencyObject tileRoot)
+        {
+            SetTileHoverState(tileRoot, isHovered: true);
+        }
+    }
+
+    private void MediaTile_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is DependencyObject tileRoot)
+        {
+            SetTileHoverState(tileRoot, isHovered: false);
+        }
+    }
+
+    private static void SetTileHoverState(DependencyObject parent, bool isHovered)
+    {
+        float scale = isHovered ? 1.06f : 1.0f;
+        double labelOpacity = isHovered ? 1.0 : 0.0;
+        int count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int idx = 0; idx < count; idx++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, idx);
+            if (child is Image { Tag: "TileHoverImage" } hoverImage)
+            {
+                if (hoverImage.Parent is FrameworkElement thumbContainer && thumbContainer.ActualWidth > 0 && thumbContainer.ActualHeight > 0)
+                {
+                    thumbContainer.Clip = new RectangleGeometry
+                    {
+                        Rect = new Rect(0, 0, thumbContainer.ActualWidth, thumbContainer.ActualHeight)
+                    };
+                }
+                hoverImage.CenterPoint = new Vector3(
+                    (float)(hoverImage.ActualWidth / 2.0),
+                    (float)(hoverImage.ActualHeight / 2.0),
+                    0f);
+                hoverImage.Scale = new Vector3(scale, scale, 1f);
+            }
+            else if (child is FrameworkElement { Tag: "TileHoverLabel" } hoverLabel)
+            {
+                hoverLabel.Opacity = labelOpacity;
+            }
+            SetTileHoverState(child, isHovered);
+        }
+    }
+
     private void MediaTile_Tapped(object sender, TappedRoutedEventArgs args)
     {
-        if (!ViewModel.IsGrouped) return;
+        if (!ViewModel.UsesRepeaterSelection) return;
         if (sender is not FrameworkElement { Tag: MediaItemViewModel clicked }) return;
 
         bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
@@ -1243,12 +1302,22 @@ public sealed partial class MainPage : Page
 
     private void SyncGridSelectionToItem(MediaItemViewModel item)
     {
-        if (!ViewModel.IsGrouped)
+        if (!ViewModel.UsesRepeaterSelection)
         {
             if (!ReferenceEquals(MediaGridView.SelectedItem, item))
             {
                 MediaGridView.SelectedItem = item;
                 MediaGridView.ScrollIntoView(item);
+            }
+        }
+        else if (!ViewModel.IsGrouped)
+        {
+            ApplyGroupedSelection(new List<MediaItemViewModel> { item });
+            int idx = ViewModel.MediaItems.IndexOf(item);
+            if (idx >= 0)
+            {
+                var element = FlatGeometryRepeater.GetOrCreateElement(idx);
+                element?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
             }
         }
         else
@@ -1321,11 +1390,21 @@ public sealed partial class MainPage : Page
     // Lightbox viewer with smooth CubicEase fly/morph animation (thumbnail <-> fullscreen)
     private UIElement? FindTileImageElement(MediaItemViewModel item)
     {
-        if (!ViewModel.IsGrouped)
+        if (!ViewModel.UsesRepeaterSelection)
         {
             if (MediaGridView.ContainerFromItem(item) is DependencyObject container)
             {
                 return FindFirstDescendant<Image>(container);
+            }
+            return null;
+        }
+
+        if (!ViewModel.IsGrouped)
+        {
+            int idx = ViewModel.MediaItems.IndexOf(item);
+            if (idx >= 0 && FlatGeometryRepeater.TryGetElement(idx) is DependencyObject geoContainer)
+            {
+                return FindFirstDescendant<Image>(geoContainer);
             }
             return null;
         }
@@ -1958,7 +2037,7 @@ public sealed partial class MainPage : Page
     private void FileContextMenu_Opening(object sender, object args)
     {
         if (_contextMenuTarget is null) return;
-        if (!ViewModel.IsGrouped)
+        if (!ViewModel.UsesRepeaterSelection)
         {
             if (!MediaGridView.SelectedItems.Contains(_contextMenuTarget))
             {
@@ -2639,8 +2718,429 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void AppearanceButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (AppearanceFlyoutBackdrop.Visibility == Visibility.Visible)
+        {
+            CloseAppearancePanel();
+        }
+        else
+        {
+            OpenAppearancePanel();
+        }
+    }
+
+    private void OpenAppearancePanel()
+    {
+        Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+        AppearanceFlyoutHost.Children.Clear();
+        AppearanceFlyoutHost.Children.Add(BuildAppearancePanelContent());
+        AppearanceFlyoutBackdrop.Visibility = Visibility.Visible;
+        AppearanceFlyoutPanel.Translation = new Vector3(0, 0, 32);
+        AppearanceFlyoutPanel.Opacity = 1.0;
+    }
+
+    private void CloseAppearancePanel()
+    {
+        if (AppearanceFlyoutBackdrop.Visibility != Visibility.Visible) return;
+        AppearanceFlyoutPanel.Translation = new Vector3(0, -14, 32);
+        AppearanceFlyoutPanel.Opacity = 0.0;
+        AppearanceFlyoutBackdrop.Visibility = Visibility.Collapsed;
+    }
+
+    private void AppearanceBackdrop_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        CloseAppearancePanel();
+    }
+
+    private void AppearancePanel_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        // Keep the panel open when clicking anywhere inside it
+        args.Handled = true;
+    }
+
+    private UIElement BuildAppearancePanelContent()
+    {
+        var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        var secondaryTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
+        var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
+        var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+        var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
+        var accentFillBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+        var onAccentTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextOnAccentFillColorPrimaryBrush");
+        var transparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        Border CreateDivider() => new()
+        {
+            Height = 1,
+            Background = dividerBrush,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+
+        FrameworkElement CreateSectionCard(string sectionTitle, params UIElement[] rows)
+        {
+            var cardStack = new StackPanel();
+            for (int index = 0; index < rows.Length; index++)
+            {
+                if (index > 0) cardStack.Children.Add(CreateDivider());
+                cardStack.Children.Add(rows[index]);
+            }
+
+            var cardBorder = new Border
+            {
+                Background = cardBackgroundBrush,
+                BorderBrush = cardStrokeBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 2, 14, 2),
+                Child = cardStack
+            };
+
+            var sectionStack = new StackPanel { Spacing = 6 };
+            sectionStack.Children.Add(new TextBlock
+            {
+                Text = sectionTitle,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = secondaryTextBrush,
+                Margin = new Thickness(2, 0, 0, 0)
+            });
+            sectionStack.Children.Add(cardBorder);
+            return sectionStack;
+        }
+
+        Grid CreateComboRow(string title, string? subtitle, ComboBox combo)
+        {
+            var row = new Grid
+            {
+                ColumnSpacing = 12,
+                Padding = new Thickness(0, 10, 0, 10)
+            };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var labelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            labelStack.Children.Add(new TextBlock { Text = title, Style = bodyStrongStyle, TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                labelStack.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    Style = captionStyle,
+                    Foreground = secondaryTextBrush,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+
+            Grid.SetColumn(labelStack, 0);
+            Grid.SetColumn(combo, 1);
+            row.Children.Add(labelStack);
+            row.Children.Add(combo);
+            return row;
+        }
+
+        // 1. Appearance (Theme + Backdrop)
+        int selectedAppTheme = Math.Clamp(ViewModel.Settings.AppTheme, 0, 2);
+
+        Button CreateThemeSegmentButton(string label) => new()
+        {
+            Content = label,
+            Padding = new Thickness(10, 5, 10, 5),
+            CornerRadius = new CornerRadius(5),
+            BorderThickness = new Thickness(0),
+            UseSystemFocusVisuals = false
+        };
+
+        var systemThemeBtn = CreateThemeSegmentButton("System");
+        var lightThemeBtn = CreateThemeSegmentButton("Light");
+        var darkThemeBtn = CreateThemeSegmentButton("Dark");
+
+        var themeSegmentStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        themeSegmentStack.Children.Add(systemThemeBtn);
+        themeSegmentStack.Children.Add(lightThemeBtn);
+        themeSegmentStack.Children.Add(darkThemeBtn);
+
+        var themeSegmentBorder = new Border
+        {
+            Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush"),
+            BorderBrush = cardStrokeBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = themeSegmentStack
+        };
+
+        void RefreshThemeSegmentVisuals()
+        {
+            void StyleSegment(Button btn, bool active)
+            {
+                btn.Background = active ? accentFillBrush : transparentBrush;
+                if (active) btn.Foreground = onAccentTextBrush;
+                else btn.ClearValue(Control.ForegroundProperty);
+            }
+
+            StyleSegment(systemThemeBtn, selectedAppTheme == 0);
+            StyleSegment(lightThemeBtn, selectedAppTheme == 1);
+            StyleSegment(darkThemeBtn, selectedAppTheme == 2);
+        }
+        RefreshThemeSegmentVisuals();
+
+        var themeRow = new Grid
+        {
+            ColumnSpacing = 12,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var themeLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        themeLabelStack.Children.Add(new TextBlock { Text = "App theme", Style = bodyStrongStyle });
+        Grid.SetColumn(themeLabelStack, 0);
+        Grid.SetColumn(themeSegmentBorder, 1);
+        themeRow.Children.Add(themeLabelStack);
+        themeRow.Children.Add(themeSegmentBorder);
+
+        var backdropCombo = new ComboBox
+        {
+            MinWidth = 140,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            SelectedIndex = Math.Clamp(ViewModel.Settings.BackdropMode, 0, 2)
+        };
+        backdropCombo.Items.Add("Mica");
+        backdropCombo.Items.Add("Mica Alt");
+        backdropCombo.Items.Add("Acrylic");
+        var backdropRow = CreateComboRow("Window backdrop", null, backdropCombo);
+
+        // 2. Layout (Style, Thumbnail scaling, Card view primary & secondary labels)
+        var layoutStyleCombo = new ComboBox
+        {
+            MinWidth = 140,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            SelectedIndex = Math.Clamp(ViewModel.LayoutStyle, 0, 3)
+        };
+        layoutStyleCombo.Items.Add("Card view");
+        layoutStyleCombo.Items.Add("Tile view");
+        layoutStyleCombo.Items.Add("Justified view");
+        layoutStyleCombo.Items.Add("Masonry view");
+        var layoutStyleRow = CreateComboRow("Style", null, layoutStyleCombo);
+
+        var thumbScalingCombo = new ComboBox
+        {
+            MinWidth = 140,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            SelectedIndex = Math.Clamp(ViewModel.Settings.ThumbnailScaling, 0, 1)
+        };
+        thumbScalingCombo.Items.Add("Fit entire photo");
+        thumbScalingCombo.Items.Add("Crop to fill");
+        var thumbScalingRow = CreateComboRow("Thumbnail scaling", "Applies to Card and Tile views", thumbScalingCombo);
+
+        (int Value, string Label)[] cardLabelOptions =
+        [
+            (0, "(Empty)"),
+            (1, "Name"),
+            (8, "Created"),
+            (9, "Modified"),
+            (4, "Dimension"),
+            (6, "Folder"),
+            (7, "Format"),
+            (3, "Size"),
+            (2, "Tags")
+        ];
+
+        int IndexForLabelValue(int labelValue)
+        {
+            for (int idx = 0; idx < cardLabelOptions.Length; idx++)
+            {
+                if (cardLabelOptions[idx].Value == labelValue) return idx;
+            }
+            return 0;
+        }
+
+        int GetComboLabelValue(ComboBox combo) =>
+            combo.SelectedIndex >= 0 && combo.SelectedIndex < cardLabelOptions.Length
+                ? cardLabelOptions[combo.SelectedIndex].Value
+                : 0;
+
+        ComboBox CreateCardLabelCombo(int selectedValue)
+        {
+            var combo = new ComboBox
+            {
+                MinWidth = 140,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            foreach (var option in cardLabelOptions)
+            {
+                combo.Items.Add(option.Label);
+            }
+            combo.SelectedIndex = IndexForLabelValue(selectedValue);
+            return combo;
+        }
+
+        int prevPrimaryLabel = Math.Clamp(ViewModel.Settings.CardPrimaryLabel, 0, 9);
+        int prevSecondaryLabel = Math.Clamp(ViewModel.Settings.CardSecondaryLabel, 0, 9);
+        if (prevPrimaryLabel != 0 && prevPrimaryLabel == prevSecondaryLabel)
+        {
+            prevSecondaryLabel = 0;
+        }
+        bool suppressLabelSync = false;
+
+        var primaryLabelCombo = CreateCardLabelCombo(prevPrimaryLabel);
+        var secondaryLabelCombo = CreateCardLabelCombo(prevSecondaryLabel);
+        var hoverLabelCombo = CreateCardLabelCombo(Math.Clamp(ViewModel.Settings.HoverLabel, 0, 9));
+        var primaryLabelRow = CreateComboRow("Card primary label", null, primaryLabelCombo);
+        var secondaryLabelRow = CreateComboRow("Card secondary label", null, secondaryLabelCombo);
+        var hoverLabelRow = CreateComboRow("Label on hover", "Non-card views", hoverLabelCombo);
+
+        void RefreshLayoutOptionStates()
+        {
+            int style = Math.Clamp(layoutStyleCombo.SelectedIndex, 0, 3);
+            bool isUniform = style is 0 or 1;
+            bool isCard = style == 0;
+            thumbScalingCombo.IsEnabled = isUniform;
+            thumbScalingRow.Opacity = isUniform ? 1.0 : 0.45;
+            primaryLabelCombo.IsEnabled = isCard;
+            primaryLabelRow.Opacity = isCard ? 1.0 : 0.45;
+            secondaryLabelCombo.IsEnabled = isCard;
+            secondaryLabelRow.Opacity = isCard ? 1.0 : 0.45;
+            hoverLabelCombo.IsEnabled = !isCard;
+            hoverLabelRow.Opacity = !isCard ? 1.0 : 0.45;
+        }
+        RefreshLayoutOptionStates();
+
+        void SaveAppearanceInstant(bool rebuildPanelTheme = false)
+        {
+            int newBackdropMode = Math.Clamp(backdropCombo.SelectedIndex, 0, 2);
+            int newLayoutStyle = Math.Clamp(layoutStyleCombo.SelectedIndex, 0, 3);
+            int newThumbScaling = Math.Clamp(thumbScalingCombo.SelectedIndex, 0, 1);
+            int newPrimaryLabel = GetComboLabelValue(primaryLabelCombo);
+            int newSecondaryLabel = GetComboLabelValue(secondaryLabelCombo);
+            int newHoverLabel = GetComboLabelValue(hoverLabelCombo);
+
+            var current = ViewModel.Settings;
+            ViewModel.SaveSettings(new AppSettings
+            {
+                OpenInAppViewerOnDoubleClick = current.OpenInAppViewerOnDoubleClick,
+                RememberLastSession = current.RememberLastSession,
+                AppTheme = selectedAppTheme,
+                BackdropMode = newBackdropMode,
+                LayoutStyle = newLayoutStyle,
+                ThumbnailScaling = newThumbScaling,
+                CardPrimaryLabel = newPrimaryLabel,
+                CardSecondaryLabel = newSecondaryLabel,
+                HoverLabel = newHoverLabel,
+                IncludeSubfoldersInFolderView = current.IncludeSubfoldersInFolderView,
+                PreserveDateModified = current.PreserveDateModified,
+                WatchFoldersForChanges = current.WatchFoldersForChanges,
+                GroupByPath = ViewModel.GroupByMode == 4,
+                GroupByMode = ViewModel.GroupByMode,
+                ThumbnailSize = ViewModel.TileSizing.Width,
+                SortOrderIndex = ViewModel.SortOrderIndex,
+                SortDescending = ViewModel.SortDescending,
+                TagSortOrderIndex = ViewModel.TagSortOrderIndex,
+                TagsPanelHeight = current.TagsPanelHeight,
+                TagsPanelAutoFit = current.TagsPanelAutoFit,
+                TagsSectionExpanded = current.TagsSectionExpanded,
+                FoldersPanelHeight = current.FoldersPanelHeight,
+                FoldersPanelAutoFit = current.FoldersPanelAutoFit,
+                FoldersSectionExpanded = current.FoldersSectionExpanded,
+                RatingsSectionExpanded = current.RatingsSectionExpanded,
+                LeftSidebarWidth = current.LeftSidebarWidth,
+                RightInspectorWidth = current.RightInspectorWidth,
+                LightboxControlsPosition = current.LightboxControlsPosition,
+                LightboxFitToWindow = current.LightboxFitToWindow,
+                LightboxFitSmallImages = current.LightboxFitSmallImages,
+                LastViewMode = (int)ViewModel.ViewMode,
+                LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
+                LastSelectedFolderPath = ViewModel.ActiveFolderPath,
+                LastSelectedRating = ViewModel.ActiveRatingFilter,
+                KindFilterIndex = ViewModel.KindFilterIndex,
+                CustomExifToolPath = current.CustomExifToolPath
+            });
+            SyncFlatGridItemSize();
+            (_hostWindow as MainWindow)?.ApplyAppearance(selectedAppTheme, newBackdropMode);
+
+            if (rebuildPanelTheme)
+            {
+                Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+                AppearanceFlyoutHost.Children.Clear();
+                AppearanceFlyoutHost.Children.Add(BuildAppearancePanelContent());
+            }
+        }
+
+        void SelectAppTheme(int themeIndex)
+        {
+            if (selectedAppTheme == themeIndex) return;
+            selectedAppTheme = themeIndex;
+            RefreshThemeSegmentVisuals();
+            SaveAppearanceInstant(rebuildPanelTheme: true);
+        }
+
+        systemThemeBtn.Click += (_, _) => SelectAppTheme(0);
+        lightThemeBtn.Click += (_, _) => SelectAppTheme(1);
+        darkThemeBtn.Click += (_, _) => SelectAppTheme(2);
+        backdropCombo.SelectionChanged += (_, _) => SaveAppearanceInstant();
+        layoutStyleCombo.SelectionChanged += (_, _) =>
+        {
+            RefreshLayoutOptionStates();
+            SaveAppearanceInstant();
+        };
+        thumbScalingCombo.SelectionChanged += (_, _) => SaveAppearanceInstant();
+        primaryLabelCombo.SelectionChanged += (_, _) =>
+        {
+            if (suppressLabelSync) return;
+            int nextPrimary = GetComboLabelValue(primaryLabelCombo);
+            if (nextPrimary != 0 && nextPrimary == GetComboLabelValue(secondaryLabelCombo))
+            {
+                suppressLabelSync = true;
+                try
+                {
+                    secondaryLabelCombo.SelectedIndex = IndexForLabelValue(prevPrimaryLabel);
+                    prevSecondaryLabel = prevPrimaryLabel;
+                }
+                finally
+                {
+                    suppressLabelSync = false;
+                }
+            }
+            prevPrimaryLabel = nextPrimary;
+            SaveAppearanceInstant();
+        };
+        secondaryLabelCombo.SelectionChanged += (_, _) =>
+        {
+            if (suppressLabelSync) return;
+            int nextSecondary = GetComboLabelValue(secondaryLabelCombo);
+            if (nextSecondary != 0 && nextSecondary == GetComboLabelValue(primaryLabelCombo))
+            {
+                suppressLabelSync = true;
+                try
+                {
+                    primaryLabelCombo.SelectedIndex = IndexForLabelValue(prevSecondaryLabel);
+                    prevPrimaryLabel = prevSecondaryLabel;
+                }
+                finally
+                {
+                    suppressLabelSync = false;
+                }
+            }
+            prevSecondaryLabel = nextSecondary;
+            SaveAppearanceInstant();
+        };
+        hoverLabelCombo.SelectionChanged += (_, _) => SaveAppearanceInstant();
+
+        var rootStack = new StackPanel { Spacing = 14 };
+        rootStack.Children.Add(CreateSectionCard("Appearance", themeRow, backdropRow));
+        rootStack.Children.Add(CreateSectionCard("Layout", layoutStyleRow, thumbScalingRow, primaryLabelRow, secondaryLabelRow, hoverLabelRow));
+        return rootStack;
+    }
+
     private async void SettingsButton_Click(object sender, RoutedEventArgs args)
     {
+        CloseAppearancePanel();
         Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
         ContentDialog? settingsDialog = null;
         int currentTabIndex = 1;
@@ -2870,9 +3370,6 @@ public sealed partial class MainPage : Page
         var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
         var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
         var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
-        var accentFillBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
-        var onAccentTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextOnAccentFillColorPrimaryBrush");
-        var transparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         Border CreateDivider() => new()
         {
@@ -2964,105 +3461,6 @@ public sealed partial class MainPage : Page
 
             return (row, toggle, subtitleBlock);
         }
-
-        // 0. Appearance (Theme: System | Light | Dark, Backdrop: Mica | Mica Alt | Acrylic)
-        int selectedAppTheme = Math.Clamp(ViewModel.Settings.AppTheme, 0, 2);
-
-        Button CreateThemeSegmentButton(string label) => new()
-        {
-            Content = label,
-            Padding = new Thickness(12, 5, 12, 5),
-            CornerRadius = new CornerRadius(5),
-            BorderThickness = new Thickness(0),
-            UseSystemFocusVisuals = false
-        };
-
-        var systemThemeBtn = CreateThemeSegmentButton("System");
-        var lightThemeBtn = CreateThemeSegmentButton("Light");
-        var darkThemeBtn = CreateThemeSegmentButton("Dark");
-
-        var themeSegmentStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        themeSegmentStack.Children.Add(systemThemeBtn);
-        themeSegmentStack.Children.Add(lightThemeBtn);
-        themeSegmentStack.Children.Add(darkThemeBtn);
-
-        var themeSegmentBorder = new Border
-        {
-            Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush"),
-            BorderBrush = cardStrokeBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(2),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = themeSegmentStack
-        };
-
-        void RefreshThemeSegmentVisuals()
-        {
-            void StyleSegment(Button btn, bool active)
-            {
-                btn.Background = active ? accentFillBrush : transparentBrush;
-                if (active) btn.Foreground = onAccentTextBrush;
-                else btn.ClearValue(Control.ForegroundProperty);
-            }
-
-            StyleSegment(systemThemeBtn, selectedAppTheme == 0);
-            StyleSegment(lightThemeBtn, selectedAppTheme == 1);
-            StyleSegment(darkThemeBtn, selectedAppTheme == 2);
-        }
-        RefreshThemeSegmentVisuals();
-
-        var themeRow = new Grid
-        {
-            ColumnSpacing = 16,
-            Padding = new Thickness(0, 10, 0, 10)
-        };
-        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var themeLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        themeLabelStack.Children.Add(new TextBlock { Text = "App theme", Style = bodyStrongStyle });
-        themeLabelStack.Children.Add(new TextBlock
-        {
-            Text = "Match Windows or pick Light / Dark",
-            Style = captionStyle,
-            Foreground = secondaryTextBrush
-        });
-        Grid.SetColumn(themeLabelStack, 0);
-        Grid.SetColumn(themeSegmentBorder, 1);
-        themeRow.Children.Add(themeLabelStack);
-        themeRow.Children.Add(themeSegmentBorder);
-
-        var backdropCombo = new ComboBox
-        {
-            MinWidth = 160,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            SelectedIndex = Math.Clamp(ViewModel.Settings.BackdropMode, 0, 2)
-        };
-        backdropCombo.Items.Add("Mica");
-        backdropCombo.Items.Add("Mica Alt");
-        backdropCombo.Items.Add("Acrylic");
-
-        var backdropRow = new Grid
-        {
-            ColumnSpacing = 16,
-            Padding = new Thickness(0, 10, 0, 10)
-        };
-        backdropRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        backdropRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var backdropLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        backdropLabelStack.Children.Add(new TextBlock { Text = "Window backdrop", Style = bodyStrongStyle });
-        backdropLabelStack.Children.Add(new TextBlock
-        {
-            Text = "Windows 11 translucent surface material",
-            Style = captionStyle,
-            Foreground = secondaryTextBrush
-        });
-        Grid.SetColumn(backdropLabelStack, 0);
-        Grid.SetColumn(backdropCombo, 1);
-        backdropRow.Children.Add(backdropLabelStack);
-        backdropRow.Children.Add(backdropCombo);
 
         // 1. Startup & Browsing
         string RememberSubtitle(bool isOn) => isOn
@@ -3156,13 +3554,18 @@ public sealed partial class MainPage : Page
         void SaveInstant()
         {
             int newHudPos = Math.Clamp(hudPositionCombo.SelectedIndex, 0, 4);
-            int newBackdropMode = Math.Clamp(backdropCombo.SelectedIndex, 0, 2);
+            var current = ViewModel.Settings;
             ViewModel.SaveSettings(new AppSettings
             {
                 OpenInAppViewerOnDoubleClick = doubleClickToggle.IsOn,
                 RememberLastSession = rememberToggle.IsOn,
-                AppTheme = selectedAppTheme,
-                BackdropMode = newBackdropMode,
+                AppTheme = current.AppTheme,
+                BackdropMode = current.BackdropMode,
+                LayoutStyle = ViewModel.LayoutStyle,
+                ThumbnailScaling = current.ThumbnailScaling,
+                CardPrimaryLabel = current.CardPrimaryLabel,
+                CardSecondaryLabel = current.CardSecondaryLabel,
+                HoverLabel = current.HoverLabel,
                 IncludeSubfoldersInFolderView = subfoldersToggle.IsOn,
                 PreserveDateModified = preserveToggle.IsOn,
                 WatchFoldersForChanges = watchToggle.IsOn,
@@ -3172,47 +3575,27 @@ public sealed partial class MainPage : Page
                 SortOrderIndex = ViewModel.SortOrderIndex,
                 SortDescending = ViewModel.SortDescending,
                 TagSortOrderIndex = ViewModel.TagSortOrderIndex,
-                TagsPanelHeight = ViewModel.Settings.TagsPanelHeight,
-                TagsPanelAutoFit = ViewModel.Settings.TagsPanelAutoFit,
-                TagsSectionExpanded = ViewModel.Settings.TagsSectionExpanded,
-                FoldersPanelHeight = ViewModel.Settings.FoldersPanelHeight,
-                FoldersPanelAutoFit = ViewModel.Settings.FoldersPanelAutoFit,
-                FoldersSectionExpanded = ViewModel.Settings.FoldersSectionExpanded,
-                RatingsSectionExpanded = ViewModel.Settings.RatingsSectionExpanded,
-                LeftSidebarWidth = ViewModel.Settings.LeftSidebarWidth,
-                RightInspectorWidth = ViewModel.Settings.RightInspectorWidth,
+                TagsPanelHeight = current.TagsPanelHeight,
+                TagsPanelAutoFit = current.TagsPanelAutoFit,
+                TagsSectionExpanded = current.TagsSectionExpanded,
+                FoldersPanelHeight = current.FoldersPanelHeight,
+                FoldersPanelAutoFit = current.FoldersPanelAutoFit,
+                FoldersSectionExpanded = current.FoldersSectionExpanded,
+                RatingsSectionExpanded = current.RatingsSectionExpanded,
+                LeftSidebarWidth = current.LeftSidebarWidth,
+                RightInspectorWidth = current.RightInspectorWidth,
                 LightboxControlsPosition = newHudPos,
-                LightboxFitToWindow = ViewModel.Settings.LightboxFitToWindow,
+                LightboxFitToWindow = current.LightboxFitToWindow,
                 LightboxFitSmallImages = fitBehaviorCombo.SelectedIndex == 0,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
-                CustomExifToolPath = ViewModel.Settings.CustomExifToolPath
+                CustomExifToolPath = current.CustomExifToolPath
             });
             ApplyLightboxControlsPosition(newHudPos);
-            (_hostWindow as MainWindow)?.ApplyAppearance(selectedAppTheme, newBackdropMode);
-            onThemeChanged?.Invoke(selectedAppTheme switch
-            {
-                1 => ElementTheme.Light,
-                2 => ElementTheme.Dark,
-                _ => ElementTheme.Default
-            });
         }
-
-        void SelectAppTheme(int themeIndex)
-        {
-            if (selectedAppTheme == themeIndex) return;
-            selectedAppTheme = themeIndex;
-            RefreshThemeSegmentVisuals();
-            SaveInstant();
-        }
-
-        systemThemeBtn.Click += (_, _) => SelectAppTheme(0);
-        lightThemeBtn.Click += (_, _) => SelectAppTheme(1);
-        darkThemeBtn.Click += (_, _) => SelectAppTheme(2);
-        backdropCombo.SelectionChanged += (_, _) => SaveInstant();
 
         rememberToggle.Toggled += (_, _) =>
         {
@@ -3235,7 +3618,6 @@ public sealed partial class MainPage : Page
             Spacing = 12,
             Padding = new Thickness(0, 0, 4, 4)
         };
-        sectionsStack.Children.Add(CreateSectionCard("Appearance", themeRow, backdropRow));
         sectionsStack.Children.Add(CreateSectionCard("Startup & Browsing", rememberRow, subfoldersRow));
         sectionsStack.Children.Add(CreateSectionCard("Media Viewer", doubleClickRow, hudPositionRow, fitBehaviorRow));
         sectionsStack.Children.Add(CreateSectionCard("Files & Metadata", preserveRow, watchRow));

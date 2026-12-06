@@ -6,12 +6,11 @@ namespace TagShelf.Core.Storage;
 public enum MediaSortField
 {
     Name = 0,
-    DateTaken = 1,
-    Created = 2,
-    Modified = 3,
-    Size = 4,
-    Dimension = 5,
-    Duration = 6
+    Created = 1,
+    Modified = 2,
+    Dimension = 3,
+    Duration = 4,
+    Size = 5
 }
 
 public sealed class LibraryDatabase : IDisposable
@@ -167,6 +166,33 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.BackdropMode):
                     if (int.TryParse(value, out var backdropMode)) settings.BackdropMode = Math.Clamp(backdropMode, 0, 2);
                     break;
+                case nameof(AppSettings.LayoutStyle):
+                    if (int.TryParse(value, out var layoutStyle)) settings.LayoutStyle = Math.Clamp(layoutStyle, 0, 3);
+                    break;
+                case nameof(AppSettings.ThumbnailScaling):
+                    if (int.TryParse(value, out var thumbScaling)) settings.ThumbnailScaling = Math.Clamp(thumbScaling, 0, 1);
+                    break;
+                case nameof(AppSettings.CardPrimaryLabel):
+                    if (int.TryParse(value, out var primaryLabel))
+                    {
+                        int clampedPrimary = Math.Clamp(primaryLabel, 0, 9);
+                        settings.CardPrimaryLabel = clampedPrimary == 5 ? 0 : clampedPrimary;
+                    }
+                    break;
+                case nameof(AppSettings.CardSecondaryLabel):
+                    if (int.TryParse(value, out var secondaryLabel))
+                    {
+                        int clampedSecondary = Math.Clamp(secondaryLabel, 0, 9);
+                        settings.CardSecondaryLabel = clampedSecondary == 5 ? 0 : clampedSecondary;
+                    }
+                    break;
+                case nameof(AppSettings.HoverLabel):
+                    if (int.TryParse(value, out var hoverLabel))
+                    {
+                        int clampedHover = Math.Clamp(hoverLabel, 0, 9);
+                        settings.HoverLabel = clampedHover == 5 ? 0 : clampedHover;
+                    }
+                    break;
                 case nameof(AppSettings.GroupByPath):
                     if (bool.TryParse(value, out var groupByPath))
                     {
@@ -181,7 +207,7 @@ public sealed class LibraryDatabase : IDisposable
                     if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var thumbSz)) settings.ThumbnailSize = Math.Clamp(thumbSz, 112, 320);
                     break;
                 case nameof(AppSettings.SortOrderIndex):
-                    if (int.TryParse(value, out var sortIdx)) settings.SortOrderIndex = Math.Clamp(sortIdx, 0, 6);
+                    if (int.TryParse(value, out var sortIdx)) settings.SortOrderIndex = Math.Clamp(sortIdx, 0, 5);
                     break;
                 case nameof(AppSettings.SortDescending):
                     if (bool.TryParse(value, out var sortDesc)) settings.SortDescending = sortDesc;
@@ -261,6 +287,11 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.RememberLastSession), settings.RememberLastSession.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.AppTheme), settings.AppTheme.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.BackdropMode), settings.BackdropMode.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LayoutStyle), settings.LayoutStyle.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.ThumbnailScaling), settings.ThumbnailScaling.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.CardPrimaryLabel), settings.CardPrimaryLabel.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.CardSecondaryLabel), settings.CardSecondaryLabel.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.HoverLabel), settings.HoverLabel.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.GroupByPath), (settings.GroupByMode == 4).ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.GroupByMode), settings.GroupByMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.ThumbnailSize), settings.ThumbnailSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -746,12 +777,11 @@ public sealed class LibraryDatabase : IDisposable
         string whereSql = whereClauses.Count > 0 ? "WHERE " + string.Join(" AND ", whereClauses) : string.Empty;
         string orderSql = sortField switch
         {
-            MediaSortField.DateTaken => $"ORDER BY COALESCE(m.DateTakenUtc, m.LastWriteTimeUtc) {dir}, m.FileName COLLATE NOCASE ASC",
             MediaSortField.Created => $"ORDER BY CASE WHEN m.CreationTimeUtc > 0 THEN m.CreationTimeUtc ELSE m.LastWriteTimeUtc END {dir}, m.FileName COLLATE NOCASE ASC",
             MediaSortField.Modified => $"ORDER BY m.LastWriteTimeUtc {dir}, m.FileName COLLATE NOCASE ASC",
-            MediaSortField.Size => $"ORDER BY m.FileSizeBytes {dir}, m.FileName COLLATE NOCASE ASC",
             MediaSortField.Dimension => $"ORDER BY (m.Width * m.Height) {dir}, m.FileName COLLATE NOCASE ASC",
             MediaSortField.Duration => $"ORDER BY m.DurationSeconds {dir}, m.FileName COLLATE NOCASE ASC",
+            MediaSortField.Size => $"ORDER BY m.FileSizeBytes {dir}, m.FileName COLLATE NOCASE ASC",
             _ => $"ORDER BY m.FileName COLLATE NOCASE {dir}"
         };
 
