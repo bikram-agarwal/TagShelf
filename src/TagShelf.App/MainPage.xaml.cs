@@ -41,6 +41,9 @@ public sealed partial class MainPage : Page
     private double _panStartVerticalOffset;
     private DateTime _lastLightboxWheelNavUtc = DateTime.MinValue;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _toastTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _thumbnailApplyTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _thumbnailSaveTimer;
+    private double _pendingThumbnailWidth = double.NaN;
     private Storyboard? _activeMorphStoryboard;
     private Storyboard? _activeSlideStoryboard;
 
@@ -68,6 +71,33 @@ public sealed partial class MainPage : Page
         _toastTimer.Interval = TimeSpan.FromSeconds(3.0);
         _toastTimer.IsRepeating = false;
         _toastTimer.Tick += (_, _) => StatusToastPill.Opacity = 0.0;
+
+        _thumbnailApplyTimer = DispatcherQueue.CreateTimer();
+        _thumbnailApplyTimer.Interval = TimeSpan.FromMilliseconds(24);
+        _thumbnailApplyTimer.IsRepeating = false;
+        _thumbnailApplyTimer.Tick += (_, _) =>
+        {
+            if (double.IsNaN(_pendingThumbnailWidth)) return;
+            double targetWidth = _pendingThumbnailWidth;
+            _pendingThumbnailWidth = double.NaN;
+            if (Math.Abs(ViewModel.TileSizing.Width - targetWidth) >= 0.5)
+            {
+                ViewModel.TileSizing.Width = targetWidth;
+                SyncFlatGridItemSize();
+            }
+        };
+
+        _thumbnailSaveTimer = DispatcherQueue.CreateTimer();
+        _thumbnailSaveTimer.Interval = TimeSpan.FromMilliseconds(300);
+        _thumbnailSaveTimer.IsRepeating = false;
+        _thumbnailSaveTimer.Tick += (_, _) =>
+        {
+            if (Math.Abs(ViewModel.Settings.ThumbnailSize - ViewModel.TileSizing.Width) >= 0.5)
+            {
+                ViewModel.Settings.ThumbnailSize = ViewModel.TileSizing.Width;
+                ViewModel.PersistCurrentSettings();
+            }
+        };
         ViewModel.PropertyChanged += (_, propArgs) =>
         {
             if (propArgs.PropertyName == nameof(MainViewModel.StatusMessage))
@@ -903,6 +933,42 @@ public sealed partial class MainPage : Page
     }
 
     // Sidebar navigation (Ctrl+Click on Tags multi-selects with AND filter)
+    private void TagRow_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder && FindFirstDescendant<Button>(rowBorder) is { } menuBtn)
+        {
+            menuBtn.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void TagRow_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder &&
+            rowBorder.Child is Grid rowGrid &&
+            FindFirstDescendant<Button>(rowBorder) is { } menuBtn)
+        {
+            if (rowGrid.ContextFlyout is MenuFlyout { IsOpen: true }) return;
+            menuBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void TagRowMenuButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button menuBtn &&
+            menuBtn.Parent is Grid rowGrid &&
+            rowGrid.ContextFlyout is MenuFlyout flyout)
+        {
+            void OnFlyoutClosed(object? s, object e)
+            {
+                flyout.Closed -= OnFlyoutClosed;
+                menuBtn.Visibility = Visibility.Collapsed;
+            }
+
+            flyout.Closed += OnFlyoutClosed;
+            flyout.ShowAt(menuBtn);
+        }
+    }
+
     private void TagsListView_ItemClick(object sender, ItemClickEventArgs args)
     {
         if (args.ClickedItem is TagSummaryViewModel tag)
@@ -1032,6 +1098,20 @@ public sealed partial class MainPage : Page
             wrapGrid.ItemWidth = ViewModel.TileSizing.CellWidth;
             wrapGrid.ItemHeight = ViewModel.TileSizing.CellHeight;
         }
+    }
+
+    private void ThumbnailSizeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs args)
+    {
+        if (ViewModel is null) return;
+        if (Math.Abs(ViewModel.TileSizing.Width - args.NewValue) < 0.5 && double.IsNaN(_pendingThumbnailWidth)) return;
+
+        _pendingThumbnailWidth = args.NewValue;
+        if (!_thumbnailApplyTimer.IsRunning)
+        {
+            _thumbnailApplyTimer.Start();
+        }
+        _thumbnailSaveTimer.Stop();
+        _thumbnailSaveTimer.Start();
     }
 
     private void CenterPaneGrid_PointerWheelChanged(object sender, PointerRoutedEventArgs args)
@@ -1973,7 +2053,7 @@ public sealed partial class MainPage : Page
         if (filePaths.Count == 1)
         {
             submenu.Items.Add(new MenuFlyoutSeparator());
-            var chooseAnother = new MenuFlyoutItem { Text = "Choose another app…" };
+            var chooseAnother = new MenuFlyoutItem { Text = "Choose another app" };
             chooseAnother.Click += (_, _) => OpenWithHelper.ShowChooseAnotherAppDialog(filePaths[0]);
             submenu.Items.Add(chooseAnother);
         }
@@ -2700,7 +2780,7 @@ public sealed partial class MainPage : Page
         var panel = new StackPanel { Spacing = 10 };
         var addButton = new Button
         {
-            Content = "Add Folder…",
+            Content = "Add Folder",
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             UseSystemFocusVisuals = false
         };
@@ -2714,7 +2794,7 @@ public sealed partial class MainPage : Page
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = "No library folders added yet. Click \"Add Folder…\" to index your photos and videos.",
+                    Text = "No library folders added yet. Click \"Add Folder\" to index your photos and videos.",
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                     Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
                     TextWrapping = TextWrapping.Wrap,

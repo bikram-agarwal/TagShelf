@@ -22,7 +22,6 @@ public sealed class TileSizing : ObservableObject
             if (SetProperty(ref field, clamped))
             {
                 OnPropertyChanged(nameof(Height));
-                OnPropertyChanged(nameof(ImageHeight));
                 OnPropertyChanged(nameof(CellWidth));
                 OnPropertyChanged(nameof(CellHeight));
             }

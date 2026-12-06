@@ -43,7 +43,7 @@
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Tags…" Click="ContextEditTags_Click">
+                        <MenuFlyoutItem Text="Tags" Click="ContextEditTags_Click">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSubItem Text="Set rating">
@@ -57,7 +57,7 @@
                             <MenuFlyoutItem Text="Clear rating" Click="ContextSetRating_Click" Tag="0" />
                         </MenuFlyoutSubItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Rename…" Click="ContextRename_Click">
+                        <MenuFlyoutItem Text="Rename" Click="ContextRename_Click">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutItem Text="Delete (Recycle Bin)" Click="ContextDelete_Click">
@@ -295,18 +295,20 @@
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:TagSummaryViewModel">
                                             <Border CornerRadius="6" Padding="8,4"
-                                                    Background="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowBackground}}">
-                                                <Grid ColumnSpacing="8">
+                                                    Background="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowBackground}}"
+                                                    PointerEntered="TagRow_PointerEntered"
+                                                    PointerExited="TagRow_PointerExited">
+                                                <Grid ColumnSpacing="6">
                                                     <Grid.ContextFlyout>
                                                         <MenuFlyout>
                                                             <MenuFlyoutItem Text="Add to active filter (AND)" Click="AddTagToFilterMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                             <MenuFlyoutSeparator />
-                                                            <MenuFlyoutItem Text="Rename tag globally…" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
+                                                            <MenuFlyoutItem Text="Rename tag globally" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
-                                                            <MenuFlyoutItem Text="Delete tag from all files…" Click="DeleteTagMenu_Click" Tag="{x:Bind Name}">
+                                                            <MenuFlyoutItem Text="Delete tag from all files" Click="DeleteTagMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                         </MenuFlyout>
@@ -316,13 +318,22 @@
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
 
                                                     <FontIcon Grid.Column="0" Glyph="&#xE8EC;" FontSize="11"
                                                               Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                                Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
-                                                    <Border Grid.Column="2" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                    <Button Grid.Column="2" Click="TagRowMenuButton_Click"
+                                                            Style="{StaticResource SubtleButtonStyle}"
+                                                            Padding="4,2" MinWidth="0" MinHeight="0" VerticalAlignment="Center"
+                                                            Visibility="Collapsed"
+                                                            ToolTipService.ToolTip="Tag options">
+                                                        <FontIcon Glyph="&#xE712;" FontSize="12"
+                                                                  Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
+                                                    </Button>
+                                                    <Border Grid.Column="3" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                             CornerRadius="10" Padding="7,1" VerticalAlignment="Center">
                                                         <TextBlock Text="{x:Bind FileCount, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
                                                                    Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
@@ -518,18 +529,29 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <TextBox Grid.Column="0" PlaceholderText="Search filenames or tags…"
                              Text="{x:Bind ViewModel.MediaSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
-                    <ComboBox Grid.Column="1" SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}" MinWidth="106">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                Margin="4,0,2,0" ToolTipService.ToolTip="Thumbnail size (Ctrl+Scroll)">
+                        <FontIcon Glyph="&#xE80A;" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+                        <Slider x:Name="ThumbnailSizeSlider"
+                                Minimum="112" Maximum="320" StepFrequency="1" Width="96"
+                                VerticalAlignment="Center" IsThumbToolTipEnabled="False"
+                                Value="{x:Bind ViewModel.TileSizing.Width, Mode=OneWay}"
+                                ValueChanged="ThumbnailSizeSlider_ValueChanged" />
+                    </StackPanel>
+
+                    <ComboBox Grid.Column="2" SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}" MinWidth="106">
                         <ComboBoxItem Content="All types" />
                         <ComboBoxItem Content="Photos" />
                         <ComboBoxItem Content="Videos" />
                     </ComboBox>
 
-                    <ComboBox Grid.Column="2" SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}" MinWidth="172"
+                    <ComboBox Grid.Column="3" SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}" MinWidth="172"
                               ToolTipService.ToolTip="Group files by">
                         <ComboBoxItem Content="No grouping" />
                         <ComboBoxItem Content="Group: Dimension" />
@@ -540,7 +562,7 @@
                         <ComboBoxItem Content="Group: Tag" />
                     </ComboBox>
 
-                    <ComboBox Grid.Column="3" SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}" MinWidth="122"
+                    <ComboBox Grid.Column="4" SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}" MinWidth="122"
                               ToolTipService.ToolTip="Sort files by">
                         <ComboBoxItem Content="Name" />
                         <ComboBoxItem Content="Date Taken" />
@@ -551,12 +573,12 @@
                         <ComboBoxItem Content="Duration" Visibility="{x:Bind ViewModel.IsVideosFilterActive, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                     </ComboBox>
 
-                    <Button Grid.Column="4" Click="ToggleSortDirection_Click"
+                    <Button Grid.Column="5" Click="ToggleSortDirection_Click"
                             ToolTipService.ToolTip="{x:Bind ViewModel.SortDirectionTooltip, Mode=OneWay}" Padding="8,6">
                         <FontIcon Glyph="{x:Bind ViewModel.SortDirectionGlyph, Mode=OneWay}" FontSize="13" />
                     </Button>
 
-                    <Button Grid.Column="5" Click="RescanButton_Click" IsEnabled="{x:Bind ViewModel.IsNotScanning, Mode=OneWay}"
+                    <Button Grid.Column="6" Click="RescanButton_Click" IsEnabled="{x:Bind ViewModel.IsNotScanning, Mode=OneWay}"
                             ToolTipService.ToolTip="Rescan folders">
                         <FontIcon Glyph="&#xE72C;" FontSize="14" />
                     </Button>
@@ -590,7 +612,7 @@
                             Visibility="{x:Bind ViewModel.HasRoots, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
                     <FontIcon Glyph="&#xE8B9;" FontSize="48" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="Welcome to TagShelf" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
-                    <TextBlock Text="Add one or more local or OneDrive photo/video folders to browse and edit embedded Windows Explorer tags &amp; ratings."
+                    <TextBlock Text="Add one or more photo/video folders to browse and edit embedded tags &amp; ratings."
                                TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <Button Content="Add Media Folder…" Click="AddFolderQuick_Click"
                             Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" />
@@ -607,6 +629,9 @@
                           SelectionChanged="MediaGridView_SelectionChanged"
                           ContainerContentChanging="MediaGridView_ContainerContentChanging"
                           Visibility="{x:Bind ViewModel.IsFlatGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <GridView.ItemContainerTransitions>
+                        <TransitionCollection />
+                    </GridView.ItemContainerTransitions>
                     <GridView.ItemContainerStyle>
                         <Style TargetType="GridViewItem">
                             <Setter Property="Margin" Value="0" />
