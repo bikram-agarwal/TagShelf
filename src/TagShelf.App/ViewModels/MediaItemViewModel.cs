@@ -4,6 +4,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.Core.Models;
 
@@ -141,7 +142,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public bool HasRating => Model.Rating > 0;
     public string RatingStarsText => Model.Rating > 0 ? new string('★', Model.Rating) : string.Empty;
     public int TagCount => Model.Tags.Count;
-    public string TagSummaryText => Model.Tags.Count == 0 ? "Untagged" : string.Join(", ", Model.Tags);
+    public string TagSummaryText => Model.Tags.Count == 0 ? Strings.SidebarUntagged : string.Join(", ", Model.Tags);
     public string DimensionsText => Model.Width > 0 && Model.Height > 0 ? $"{Model.Width} × {Model.Height}" : "—";
     public string FileSizeText => FormatFileSize(Model.FileSizeBytes);
     public string CreatedDisplayText => (Model.CreationTimeUtc.Ticks > 0 ? Model.CreationTimeUtc : Model.LastWriteTimeUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");

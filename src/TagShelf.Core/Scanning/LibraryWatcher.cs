@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
 using TagShelf.Core.Storage;
@@ -93,15 +94,21 @@ public sealed class LibraryWatcher : IDisposable
                 };
                 // Buffer overflow (or a dropped network connection): events were lost, so the only safe recovery is to
                 // look at the whole root again.
-                watcher.Error += (_, _) => QueueFolder(rootPath, rootId);
+                watcher.Error += (_, errorArgs) =>
+                {
+                    DiagnosticLog.Warn("Watcher", $"FileSystemWatcher error on root #{rootId}; scheduling full root resync.", errorArgs.GetException());
+                    QueueFolder(rootPath, rootId);
+                };
 
                 _watchers.Add(watcher);
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore inaccessible roots
+                DiagnosticLog.Warn("Watcher", $"Could not watch root #{root.Id}.", ex);
             }
         }
+
+        DiagnosticLog.Verbose("Watcher", $"Active file system watchers: {_watchers.Count} (enabled={enabled}).");
     }
 
     private void QueueChange(string fullPath, long rootId, bool mayBeFolder)
@@ -171,14 +178,16 @@ public sealed class LibraryWatcher : IDisposable
 
             if (files.Count > 0 || folders.Count > 0)
             {
+                DiagnosticLog.Verbose("Watcher", $"Dispatching external change batch: {files.Count} file(s), {folders.Count} folder(s).");
                 try
                 {
                     ChangesDetected?.Invoke(new LibraryChanges(files, folders));
                 }
-                catch
+                catch (Exception ex)
                 {
                     // This runs on a timer thread, where an escaping exception would take the whole process down.
                     // A failed sync is picked up again by the next scan.
+                    DiagnosticLog.Error("Watcher", "External change handler threw an exception.", ex);
                 }
             }
         }

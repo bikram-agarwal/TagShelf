@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
 using TagShelf.Core.Storage;
@@ -28,13 +30,19 @@ public sealed class LibraryScanner
 
     public async Task<ScanResult> ScanAllRootsAsync(IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
     {
+        var stopwatch = Stopwatch.StartNew();
         var total = default(ScanResult);
         var roots = _database.GetRootFolders();
+        DiagnosticLog.Info("Scanner", $"Starting scan across {roots.Count} root folder(s).");
         foreach (var root in roots)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            total += await ScanRootAsync(root, progress, cancellationToken);
+            var rootResult = await ScanRootAsync(root, progress, cancellationToken);
+            total += rootResult;
+            DiagnosticLog.Verbose("Scanner", $"Root #{root.Id} scan finished: +{rootResult.AddedOrUpdated} updated, -{rootResult.Removed} removed.");
         }
+        stopwatch.Stop();
+        DiagnosticLog.Info("Scanner", $"Scan completed in {stopwatch.ElapsedMilliseconds} ms: +{total.AddedOrUpdated} added/updated, -{total.Removed} removed.");
         return total;
     }
 

@@ -298,6 +298,9 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.CustomExifToolPath):
                     settings.CustomExifToolPath = string.IsNullOrWhiteSpace(value) ? null : value;
                     break;
+                case nameof(AppSettings.VerboseLogging):
+                    if (bool.TryParse(value, out var verboseLogging)) settings.VerboseLogging = verboseLogging;
+                    break;
             }
         }
         return settings;
@@ -345,6 +348,7 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedRating), settings.LastSelectedRating.HasValue ? settings.LastSelectedRating.Value.ToString() : "-1");
             UpsertSetting(connection, transaction, nameof(AppSettings.KindFilterIndex), settings.KindFilterIndex.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.CustomExifToolPath), settings.CustomExifToolPath ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.VerboseLogging), settings.VerboseLogging.ToString());
             transaction.Commit();
         }
     }
@@ -357,6 +361,34 @@ public sealed class LibraryDatabase : IDisposable
         command.Parameters.AddWithValue("$k", key);
         command.Parameters.AddWithValue("$v", value);
         command.ExecuteNonQuery();
+    }
+
+    public DiagnosticLibraryStats GetDiagnosticStats()
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM RootFolders),
+                (SELECT COUNT(*) FROM MediaFiles),
+                (SELECT COUNT(*) FROM MediaFiles m WHERE NOT EXISTS (SELECT 1 FROM FileTags ft WHERE ft.MediaFileId = m.Id)),
+                (SELECT COUNT(*) FROM Tags);
+            """;
+        using var reader = command.ExecuteReader();
+        int rootCount = 0;
+        int mediaCount = 0;
+        int untaggedCount = 0;
+        int tagCount = 0;
+        if (reader.Read())
+        {
+            rootCount = reader.GetInt32(0);
+            mediaCount = reader.GetInt32(1);
+            untaggedCount = reader.GetInt32(2);
+            tagCount = reader.GetInt32(3);
+        }
+
+        long dbBytes = File.Exists(DatabasePath) ? new FileInfo(DatabasePath).Length : 0;
+        return new DiagnosticLibraryStats(rootCount, mediaCount, untaggedCount, tagCount, dbBytes);
     }
 
     public RootFolder AddRootFolder(string folderPath)

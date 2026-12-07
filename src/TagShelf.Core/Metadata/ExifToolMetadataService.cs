@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using TagShelf.Core.Diagnostics;
 
 namespace TagShelf.Core.Metadata;
 
@@ -45,8 +46,11 @@ public sealed class ExifToolMetadataService
     /// a run that outlasts the timeout — a file another program holds, a cloud file that never finishes downloading —
     /// is killed together with anything it started, instead of leaving the edit hanging forever.
     /// </summary>
-    private void Run(ProcessStartInfo startInfo)
+    private void Run(ProcessStartInfo startInfo, string operation, string targetExtension)
     {
+        var stopwatch = Stopwatch.StartNew();
+        DiagnosticLog.Verbose("ExifTool", $"Starting {operation} for {targetExtension}.");
+
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start exiftool.exe.");
 
@@ -57,17 +61,22 @@ public sealed class ExifToolMetadataService
         {
             try { process.Kill(entireProcessTree: true); } catch { /* it may have just exited */ }
             process.WaitForExit();
+            DiagnosticLog.Warn("ExifTool", $"{operation} timed out after {_timeout.TotalSeconds:0}s for {targetExtension}.");
             throw new TimeoutException($"ExifTool did not finish within {_timeout.TotalSeconds:0} seconds and was stopped; the file was not changed.");
         }
 
         process.WaitForExit();   // lets the output readers finish
         stdOut.GetAwaiter().GetResult();
         var errorText = stdErr.GetAwaiter().GetResult();
+        stopwatch.Stop();
 
         if (process.ExitCode != 0)
         {
+            DiagnosticLog.Error("ExifTool", $"{operation} failed for {targetExtension} (exit {process.ExitCode}, {stopwatch.ElapsedMilliseconds} ms): {errorText.Trim()}");
             throw new IOException($"ExifTool failed (exit {process.ExitCode}): {errorText.Trim()}");
         }
+
+        DiagnosticLog.Verbose("ExifTool", $"Completed {operation} for {targetExtension} in {stopwatch.ElapsedMilliseconds} ms.");
     }
 
     public string? FindExecutablePath()
@@ -127,7 +136,7 @@ public sealed class ExifToolMetadataService
 
         startInfo.ArgumentList.Add(filePath);
 
-        Run(startInfo);
+        Run(startInfo, "WriteTags", DiagnosticLog.DescribeFileExtension(filePath));
     }
 
     public void WriteRating(string filePath, int rating, bool preserveDateModified)
@@ -142,7 +151,7 @@ public sealed class ExifToolMetadataService
         startInfo.ArgumentList.Add(clamped == 0 ? "-XMP:Rating=" : $"-XMP:Rating={clamped}");
         startInfo.ArgumentList.Add(filePath);
 
-        Run(startInfo);
+        Run(startInfo, "WriteRating", DiagnosticLog.DescribeFileExtension(filePath));
     }
 }
 
@@ -161,6 +170,8 @@ public sealed class CompositeMetadataService : IMetadataService
         _exifToolService = exifToolService;
         _nativeXmpService = nativeXmpService ?? new NativeXmpMetadataService();
     }
+
+    public string? FindExifToolExecutablePath() => _exifToolService.FindExecutablePath();
 
     public MediaMetadata ReadMetadata(string filePath, bool isCloudOnly)
     {
@@ -188,13 +199,16 @@ public sealed class CompositeMetadataService : IMetadataService
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or NotSupportedException)
         {
+            string ext = DiagnosticLog.DescribeFileExtension(filePath);
             // Priority: ExifTool if available on PATH / configured -> otherwise built-in pure-.NET XMP writer
             if (_exifToolService.FindExecutablePath() is not null)
             {
+                DiagnosticLog.Verbose("Metadata", $"Windows Property System WriteTags fallback -> ExifTool for {ext} ({ex.GetType().Name}).");
                 _exifToolService.WriteTags(filePath, tags, preserveDateModified);
             }
             else
             {
+                DiagnosticLog.Verbose("Metadata", $"Windows Property System WriteTags fallback -> NativeXMP for {ext} ({ex.GetType().Name}).");
                 _nativeXmpService.WriteTags(filePath, tags, preserveDateModified);
             }
         }

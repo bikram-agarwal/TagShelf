@@ -119,16 +119,16 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup .NET 11 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '11.0.x'
 
       - name: Build ${{ matrix.target }} release package
         shell: pwsh
         run: |
-          $scriptArgs = @("-Target", "${{ matrix.target }}")
+          $scriptArgs = @{ Target = "${{ matrix.target }}" }
           if ("${{ matrix.run_tests }}" -ne "true") {
-            $scriptArgs += "-SkipTests"
+            $scriptArgs.SkipTests = $true
           }
           .\scripts\build-release.ps1 @scriptArgs
 

@@ -1,7 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
+using Microsoft.Win32;
+using TagShelf.App.Resources;
 using TagShelf.App.Shell;
+using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
 using TagShelf.Core.Scanning;
@@ -114,7 +119,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string TagSortLabel => TagSortOrderIndex == 0 ? "Count" : "A–Z";
+    public string TagSortLabel => TagSortOrderIndex == 0 ? Strings.TagSortCount : Strings.TagSortAlpha;
 
     public void ToggleTagSortOrder() => TagSortOrderIndex = TagSortOrderIndex == 0 ? 1 : 0;
 
@@ -209,7 +214,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public string SortDirectionGlyph => SortDescending ? "\uE74B" : "\uE74A";
-    public string SortDirectionTooltip => SortDescending ? "Descending — click for Ascending" : "Ascending — click for Descending";
+    public string SortDirectionTooltip => SortDescending ? Strings.TooltipSortDescending : Strings.TooltipSortAscending;
 
     public void ToggleSortDirection() => SortDescending = !SortDescending;
 
@@ -285,10 +290,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public string LayoutStyleTooltip => LayoutStyle switch
     {
-        1 => "Layout: Tile view (click to switch)",
-        2 => "Layout: Justified view (click to switch)",
-        3 => "Layout: Masonry view (click to switch)",
-        _ => "Layout: Card view (click to switch)"
+        1 => Strings.LayoutTooltipTile,
+        2 => Strings.LayoutTooltipJustified,
+        3 => Strings.LayoutTooltipMasonry,
+        _ => Strings.LayoutTooltipCard
     };
 
     public void CycleLayoutStyle() => LayoutStyle = (LayoutStyle + 1) % 4;
@@ -353,9 +358,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string ContextFilterBannerText => ViewMode switch
     {
         LibraryViewMode.Folder when !string.IsNullOrEmpty(ActiveFolderPath) =>
-            $"Folder: {ActiveFolderPath}" + (Settings.IncludeSubfoldersInFolderView ? " (incl. subfolders)" : string.Empty),
+            Strings.Format(Strings.BannerFolderFormat, ActiveFolderPath) + (Settings.IncludeSubfoldersInFolderView ? Strings.BannerIncludingSubfoldersSuffix : string.Empty),
         LibraryViewMode.Rating when ActiveRatingFilter.HasValue =>
-            ActiveRatingFilter.Value == 0 ? "Rating: Unrated" : $"Rating: {new string('★', ActiveRatingFilter.Value)}",
+            ActiveRatingFilter.Value == 0 ? Strings.BannerRatingUnrated : Strings.Format(Strings.BannerRatingStarsFormat, new string('★', ActiveRatingFilter.Value)),
         _ => string.Empty
     };
 
@@ -440,6 +445,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var dataDir = AppPaths.GetDataDirectory();
         _database = new LibraryDatabase(Path.Combine(dataDir, "library.db"));
         Settings = _database.LoadSettings();
+        DiagnosticLog.VerboseEnabled = Settings.VerboseLogging;
+        DiagnosticLog.Info("App", $"Settings loaded (VerboseLogging={Settings.VerboseLogging}, WatchFolders={Settings.WatchFoldersForChanges}, RememberSession={Settings.RememberLastSession}).");
 
         var windowsMetadata = new WindowsPropertyMetadataService();
         var exifToolMetadata = new ExifToolMetadataService(() => Settings.CustomExifToolPath);
@@ -454,9 +461,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         TagSearchQuery = string.Empty;
         MediaSearchQuery = string.Empty;
         ScanStatusText = string.Empty;
-        StatusMessage = "Ready";
-        UndoTooltip = "Undo (Ctrl+Z)";
-        RedoTooltip = "Redo (Ctrl+Y)";
+        StatusMessage = Strings.CommonReady;
+        UndoTooltip = Strings.TooltipUndo;
+        RedoTooltip = Strings.TooltipRedo;
         InspectorRatingValue = -1;
         LightboxCounterText = string.Empty;
         TileSizing.Width = Settings.ThumbnailSize;
@@ -681,7 +688,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var root = _database.AddRootFolder(folderPath);
         ReloadRootsFromDatabase();
         RefreshAllViews();
-        StatusMessage = $"Added '{root.DisplayName}' — scanning…";
+        StatusMessage = Strings.Format(Strings.StatusFolderAddedScanningFormat, root.DisplayName);
         return root;
     }
 
@@ -698,7 +705,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _database.RemoveRootFolder(root.Id);
         ReloadRootsFromDatabase();
         RefreshAllViews();
-        StatusMessage = $"Removed folder '{root.DisplayName}' from library";
+        StatusMessage = Strings.Format(Strings.StatusFolderRemovedFormat, root.DisplayName);
     }
 
     /// <summary>
@@ -729,15 +736,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task RescanAllAsync()
     {
-        var session = BeginScan("Scanning folders…");
+        var session = BeginScan(Strings.StatusScanningFolders);
         try
         {
             var progress = new Progress<ScanProgress>(report =>
             {
                 if (!IsCurrentScan(session)) return;
                 ScanStatusText = report.TotalFilesDiscovered > 0
-                    ? $"Scanning {report.CurrentFolder}: {report.FilesProcessed:N0} / {report.TotalFilesDiscovered:N0}"
-                    : $"Scanning {report.CurrentFolder}…";
+                    ? Strings.Format(Strings.StatusScanningFolderProgressFormat, report.CurrentFolder, report.FilesProcessed, report.TotalFilesDiscovered)
+                    : Strings.Format(Strings.StatusScanningFolderFormat, report.CurrentFolder);
             });
 
             var result = await _scanner.ScanAllRootsAsync(progress, session.Token);
@@ -746,16 +753,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ReloadRootsFromDatabase();
             // A scan that found everything as it was changes nothing the grid shows; don't rebuild it for nothing.
             if (result.IndexChanged) RefreshAllViews();
-            StatusMessage = $"Library up to date ({TotalMediaCount:N0} items, {_allTags.Count:N0} tags)";
+            StatusMessage = Strings.Format(Strings.StatusLibraryUpToDateFormat, TotalMediaCount, _allTags.Count);
         }
         catch (OperationCanceledException)
         {
-            if (IsCurrentScan(session)) StatusMessage = "Scan cancelled";
+            if (IsCurrentScan(session)) StatusMessage = Strings.StatusScanCancelled;
         }
         catch (Exception ex)
         {
             // Callers are async-void event handlers; anything thrown here would end the app.
-            if (IsCurrentScan(session)) StatusMessage = $"Scan failed: {ex.Message}";
+            if (IsCurrentScan(session)) StatusMessage = Strings.Format(Strings.StatusScanFailedFormat, ex.Message);
         }
         finally
         {
@@ -765,13 +772,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ScanSingleRootAsync(RootFolder root)
     {
-        var session = BeginScan($"Scanning {root.DisplayName}…");
+        var session = BeginScan(Strings.Format(Strings.StatusScanningFolderFormat, root.DisplayName));
         try
         {
             var progress = new Progress<ScanProgress>(report =>
             {
                 if (!IsCurrentScan(session)) return;
-                ScanStatusText = $"Scanning {report.CurrentFolder}: {report.FilesProcessed:N0} / {report.TotalFilesDiscovered:N0}";
+                ScanStatusText = Strings.Format(Strings.StatusScanningFolderProgressFormat, report.CurrentFolder, report.FilesProcessed, report.TotalFilesDiscovered);
             });
 
             await _scanner.ScanRootAsync(root, progress, session.Token);
@@ -782,17 +789,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             // The folder may have been removed from the library while it was being scanned.
             StatusMessage = RootFolders.Any(existing => existing.Id == root.Id)
-                ? $"Scanned '{root.DisplayName}' ({TotalMediaCount:N0} total items)"
-                : $"Removed folder '{root.DisplayName}' from library";
+                ? Strings.Format(Strings.StatusScannedFolderFormat, root.DisplayName, TotalMediaCount)
+                : Strings.Format(Strings.StatusFolderRemovedFormat, root.DisplayName);
         }
         catch (OperationCanceledException)
         {
-            if (IsCurrentScan(session)) StatusMessage = "Scan cancelled";
+            if (IsCurrentScan(session)) StatusMessage = Strings.StatusScanCancelled;
         }
         catch (Exception ex)
         {
             // Callers are async-void event handlers; anything thrown here would end the app.
-            if (IsCurrentScan(session)) StatusMessage = $"Scan failed: {ex.Message}";
+            if (IsCurrentScan(session)) StatusMessage = Strings.Format(Strings.StatusScanFailedFormat, ex.Message);
         }
         finally
         {
@@ -825,7 +832,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             totalBytes += selectedItem.Model.FileSizeBytes;
         }
         SelectedTotalSizeText = FormatCombinedFileSize(totalBytes);
-        SelectedSummaryHeaderText = $"{SelectedCount:N0} items selected  •  {SelectedTotalSizeText}";
+        SelectedSummaryHeaderText = Strings.Format(Strings.InspectorSelectedSummaryFormat, SelectedCount, SelectedTotalSizeText);
 
         if (SelectedCount == 0)
         {
@@ -933,7 +940,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (IsWriting)
         {
-            StatusMessage = "Still saving the previous change — try again in a moment";
+            StatusMessage = Strings.StatusStillSavingPreviousChange;
             return false;
         }
 
@@ -950,7 +957,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var models = SelectedMediaItems.Select(item => item.Model).ToList();
             var result = await _editService.AddTagAsync(models, tagName);
-            ApplyPostEditRefresh(result, $"Saved: added '{tagName.Trim()}' ({result.SucceededCount} file{(result.SucceededCount == 1 ? "" : "s")})");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedAddedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
         {
@@ -967,7 +974,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var models = SelectedMediaItems.Select(item => item.Model).ToList();
             var result = await _editService.RemoveTagAsync(models, tagName);
-            ApplyPostEditRefresh(result, $"Saved: removed '{tagName.Trim()}' ({result.SucceededCount} file{(result.SucceededCount == 1 ? "" : "s")})");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedRemovedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
         {
@@ -987,7 +994,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.ApplyTagDiffAsync(models, tagsToAdd, tagsToRemove);
-            ApplyPostEditRefresh(result, $"Saved tag changes ({result.SucceededCount} file{(result.SucceededCount == 1 ? "" : "s")})");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedTagChangesFormat, result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
         {
@@ -1004,8 +1011,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.SetRatingAsync(models, stars);
-            var label = stars == 0 ? "cleared rating" : $"set {stars}★";
-            ApplyPostEditRefresh(result, $"Saved: {label} ({result.SucceededCount} file{(result.SucceededCount == 1 ? "" : "s")})");
+            var label = stars == 0 ? Strings.StatusClearedRatingLabel : Strings.Format(Strings.StatusSetRatingLabelFormat, stars);
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedRatingFormat, label, result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
         {
@@ -1034,7 +1041,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 PersistNavigationState();
             }
-            ApplyPostEditRefresh(result, $"Renamed '{oldTag}' → '{newTag.Trim()}' across {result.SucceededCount} files");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusRenamedTagFormat, oldTag, newTag.Trim(), result.SucceededCount));
         }
         finally
         {
@@ -1051,7 +1058,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var result = await _editService.DeleteTagGloballyAsync(tagName);
             RemoveActiveTagFilter(tagName);
-            ApplyPostEditRefresh(result, $"Deleted '{tagName}' from {result.SucceededCount} files");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusDeletedTagFormat, tagName, result.SucceededCount));
         }
         finally
         {
@@ -1100,16 +1107,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (failures.Count == 0)
         {
             StatusMessage = renamedPaths.Count == 1
-                ? $"Renamed to '{Path.GetFileName(renamedPaths[0])}'"
-                : $"Renamed {renamedPaths.Count:N0} files";
+                ? Strings.Format(Strings.StatusRenamedSingleFileFormat, Path.GetFileName(renamedPaths[0]))
+                : Strings.Format(Strings.StatusRenamedMultipleFilesFormat, renamedPaths.Count);
         }
         else if (renamedPaths.Count == 0)
         {
-            StatusMessage = $"Rename failed: {failures[0].Error}";
+            StatusMessage = Strings.Format(Strings.StatusRenameFailedFormat, failures[0].Error);
         }
         else
         {
-            StatusMessage = $"Renamed {renamedPaths.Count:N0} of {renames.Count:N0} files — {failures.Count:N0} failed: {failures[0].Error}";
+            StatusMessage = Strings.Format(Strings.StatusRenamePartialFailedFormat, renamedPaths.Count, renames.Count, failures.Count, failures[0].Error);
         }
 
         return new RenameResult(renamedPaths.Count, failures);
@@ -1127,7 +1134,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RefreshAllViews();
             UpdateSelection([]);
             InspectorPreviewInvalidated?.Invoke();
-            StatusMessage = $"Moved {deleted} file{(deleted == 1 ? "" : "s")} to Recycle Bin";
+            StatusMessage = Strings.Format(Strings.StatusMovedToRecycleBinFormat, deleted, deleted == 1 ? Strings.WordFileSingular : Strings.WordFilePlural);
         }
         catch (Exception ex)
         {
@@ -1144,7 +1151,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 // Keep the original failure as the message the user sees.
             }
-            StatusMessage = $"Delete failed: {ex.Message}";
+            StatusMessage = Strings.Format(Strings.StatusDeleteFailedFormat, ex.Message);
         }
     }
 
@@ -1155,9 +1162,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsWriting = true;
         try
         {
-            var label = _editService.NextUndoDescription ?? "last change";
+            var label = _editService.NextUndoDescription ?? Strings.StatusLastChangeFallback;
             var result = await _editService.UndoAsync();
-            ApplyPostEditRefresh(result, $"Undid: {label}");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusUndidFormat, label));
         }
         finally
         {
@@ -1172,9 +1179,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsWriting = true;
         try
         {
-            var label = _editService.NextRedoDescription ?? "change";
+            var label = _editService.NextRedoDescription ?? Strings.StatusChangeFallback;
             var result = await _editService.RedoAsync();
-            ApplyPostEditRefresh(result, $"Redid: {label}");
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusRedidFormat, label));
         }
         finally
         {
@@ -1308,6 +1315,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void SaveSettings(AppSettings updated)
     {
         bool subfolderModeChanged = Settings.IncludeSubfoldersInFolderView != updated.IncludeSubfoldersInFolderView;
+        bool verboseChanged = Settings.VerboseLogging != updated.VerboseLogging;
 
         // Same rule ApplyLayoutAppearanceSettings applies: the second label may not repeat the first.
         int primaryLabel = updated.CardPrimaryLabel;
@@ -1323,6 +1331,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _settingsSaveTimer.Stop();
         _settingsSavePending = false;
         _database.SaveSettings(updated);
+        DiagnosticLog.VerboseEnabled = updated.VerboseLogging;
+        if (verboseChanged)
+        {
+            DiagnosticLog.Info("Diagnostics", $"Verbose logging {(updated.VerboseLogging ? "enabled" : "disabled")}.");
+        }
 
         // Saving the dialog with nothing changed in these must not re-label every tile in the library.
         if (layoutChanged)
@@ -1344,7 +1357,119 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 RefreshMediaGrid();
             }
         }
-        StatusMessage = "Settings saved";
+        StatusMessage = Strings.StatusSettingsSaved;
+    }
+
+    public void SetVerboseLogging(bool enabled)
+    {
+        if (Settings.VerboseLogging == enabled) return;
+        Settings.VerboseLogging = enabled;
+        DiagnosticLog.VerboseEnabled = enabled;
+        _database.SaveSettings(Settings);
+        DiagnosticLog.Info("Diagnostics", $"Verbose logging {(enabled ? "enabled" : "disabled")}.");
+    }
+
+    public string BuildDiagnosticReport()
+    {
+        var assemblyVersion = typeof(MainViewModel).Assembly.GetName().Version;
+        string versionText = assemblyVersion is not null
+            ? $"{assemblyVersion.Major}.{assemblyVersion.Minor}.{Math.Max(0, assemblyVersion.Build)}"
+            : "0.1.0";
+
+        string buildFlavor =
+#if FRAMEWORK_DEPENDENT
+            "Minimal (Framework-Dependent)";
+#else
+            "Self-Contained";
+#endif
+
+        string? exifToolPath = _metadataService.FindExifToolExecutablePath();
+        var environmentInfo = new Dictionary<string, string>
+        {
+            ["App Version"] = $"v{versionText}",
+            ["Build Flavor"] = buildFlavor,
+            ["Install Mode"] = AppPaths.IsPortableMode() ? "Portable" : "Installed",
+            ["Data Directory"] = AppPaths.GetDataDirectory(),
+            ["OS"] = GetFriendlyOsDescription(),
+            ["Process Architecture"] = RuntimeInformation.ProcessArchitecture.ToString(),
+            ["OS Architecture"] = RuntimeInformation.OSArchitecture.ToString(),
+            [".NET Runtime"] = RuntimeInformation.FrameworkDescription,
+            ["Culture / TimeZone"] = $"{CultureInfo.CurrentCulture.Name} / {TimeZoneInfo.Local.Id}",
+            ["ExifTool"] = exifToolPath is not null ? $"Detected ({exifToolPath})" : "Not detected (using Windows Property System + built-in XMP)"
+        };
+
+        DiagnosticLibraryStats stats = _database.GetDiagnosticStats();
+        var appState = new Dictionary<string, string>
+        {
+            ["Database Size"] = $"{stats.DatabaseSizeBytes:N0} bytes",
+            ["Root Folders"] = stats.RootFolderCount.ToString(CultureInfo.InvariantCulture),
+            ["Indexed Media Files"] = stats.MediaFileCount.ToString(CultureInfo.InvariantCulture),
+            ["Untagged Media Files"] = stats.UntaggedCount.ToString(CultureInfo.InvariantCulture),
+            ["Distinct Tags"] = stats.TagCount.ToString(CultureInfo.InvariantCulture),
+            ["Theme / Backdrop"] = $"Theme={Settings.AppTheme}, Backdrop={Settings.BackdropMode}",
+            ["Layout / GroupBy / Sort"] = $"Layout={Settings.LayoutStyle}, GroupBy={Settings.GroupByMode}, Sort={Settings.SortOrderIndex} (Desc={Settings.SortDescending})",
+            ["Watch Folders"] = Settings.WatchFoldersForChanges.ToString(),
+            ["Preserve Date Modified"] = Settings.PreserveDateModified.ToString(),
+            ["Remember Last Session"] = Settings.RememberLastSession.ToString(),
+            ["Include Subfolders"] = Settings.IncludeSubfoldersInFolderView.ToString(),
+            ["In-App Viewer"] = Settings.OpenInAppViewerOnDoubleClick.ToString(),
+            ["Custom ExifTool Path Configured"] = (!string.IsNullOrWhiteSpace(Settings.CustomExifToolPath)).ToString()
+        };
+
+        return DiagnosticLog.BuildDiagnosticReport(environmentInfo, appState);
+    }
+
+    public string BuildGitHubDeviceInfoSummary()
+    {
+        var assemblyVersion = typeof(MainViewModel).Assembly.GetName().Version;
+        string versionText = assemblyVersion is not null
+            ? $"{assemblyVersion.Major}.{assemblyVersion.Minor}.{Math.Max(0, assemblyVersion.Build)}"
+            : "0.1.0";
+
+        string buildFlavor =
+#if FRAMEWORK_DEPENDENT
+            "Minimal (Framework-Dependent)";
+#else
+            "Self-Contained";
+#endif
+        string installMode = AppPaths.IsPortableMode() ? "Portable" : "Installed";
+        string exifToolStatus = _metadataService.FindExifToolExecutablePath() is not null ? "Detected" : "Not detected";
+
+        return
+            $"- App Version: v{versionText} ({buildFlavor}, {installMode})\n" +
+            $"- OS: {GetFriendlyOsDescription()} ({RuntimeInformation.OSArchitecture})\n" +
+            $"- Other info: {RuntimeInformation.FrameworkDescription}, Process {RuntimeInformation.ProcessArchitecture}, ExifTool: {exifToolStatus}";
+    }
+
+    private static string GetFriendlyOsDescription()
+    {
+        try
+        {
+            var version = Environment.OSVersion.Version;
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            string? productName = key?.GetValue("ProductName") as string;
+            string? displayVersion = key?.GetValue("DisplayVersion") as string ?? key?.GetValue("ReleaseId") as string;
+            string? buildNumberText = key?.GetValue("CurrentBuildNumber") as string;
+            int? ubr = key?.GetValue("UBR") is int ubrValue ? ubrValue : null;
+
+            int buildNumber = int.TryParse(buildNumberText, out int parsedBuild) ? parsedBuild : version.Build;
+            bool isWindows11 = version.Major >= 10 && buildNumber >= 22000;
+
+            string osName = string.IsNullOrWhiteSpace(productName)
+                ? (isWindows11 ? "Windows 11" : RuntimeInformation.OSDescription)
+                : (isWindows11 ? productName.Replace("Windows 10", "Windows 11", StringComparison.OrdinalIgnoreCase) : productName);
+
+            string buildString = ubr.HasValue ? $"{buildNumber}.{ubr.Value}" : buildNumber.ToString(CultureInfo.InvariantCulture);
+            return string.IsNullOrWhiteSpace(displayVersion)
+                ? $"{osName} (Build {buildString})"
+                : $"{osName} {displayVersion} (Build {buildString})";
+        }
+        catch
+        {
+            var version = Environment.OSVersion.Version;
+            string prefix = version.Major >= 10 && version.Build >= 22000 ? "Windows 11" : RuntimeInformation.OSDescription;
+            return $"{prefix} (Build {version.Build})";
+        }
     }
 
     private void ApplyPostEditRefresh(TagWriteResult result, string successText)
@@ -1434,11 +1559,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (result.Failures.Count > 0)
         {
-            StatusMessage = $"{successText} — {result.Failures.Count} failed: {result.Failures[0].Error}";
+            StatusMessage = Strings.Format(Strings.StatusPostEditFailuresFormat, successText, result.Failures.Count, result.Failures[0].Error);
         }
         else if (result.SucceededCount > 0)
         {
-            StatusMessage = $"{successText} (Ctrl+Z to Undo)";
+            StatusMessage = Strings.Format(Strings.StatusPostEditUndoHintFormat, successText);
         }
     }
 
@@ -1691,8 +1816,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         CanUndo = _editService.CanUndo;
         CanRedo = _editService.CanRedo;
-        UndoTooltip = _editService.NextUndoDescription is { } undoDesc ? $"Undo: {undoDesc} (Ctrl+Z)" : "Undo (Ctrl+Z)";
-        RedoTooltip = _editService.NextRedoDescription is { } redoDesc ? $"Redo: {redoDesc} (Ctrl+Y)" : "Redo (Ctrl+Y)";
+        UndoTooltip = _editService.NextUndoDescription is { } undoDesc ? Strings.Format(Strings.TooltipUndoWithDescriptionFormat, undoDesc) : Strings.TooltipUndo;
+        RedoTooltip = _editService.NextRedoDescription is { } redoDesc ? Strings.Format(Strings.TooltipRedoWithDescriptionFormat, redoDesc) : Strings.TooltipRedo;
     }
 
     private void ReloadRootsFromDatabase()
@@ -2203,19 +2328,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var ext = item.Model.Extension.TrimStart('.').ToUpperInvariant();
         return ext switch
         {
-            "JPG" or "JPEG" => ("JPEG Image", "JPG"),
-            "PNG" => ("PNG Image", "PNG"),
-            "WEBP" => ("WebP Image", "WEBP"),
-            "HEIC" or "HEIF" => ("HEIC Image", "HEIC"),
-            "AVIF" => ("AVIF Image", "AVIF"),
-            "TIFF" or "TIF" => ("TIFF Image", "TIFF"),
-            "BMP" => ("Bitmap Image", "BMP"),
-            "GIF" => ("GIF Image", "GIF"),
-            "MP4" => ("MP4 Video", "MP4"),
-            "MOV" => ("QuickTime Video", "MOV"),
-            "M4V" => ("M4V Video", "M4V"),
-            "" => ("Other", "?"),
-            _ => ($"{ext} File", ext.Length <= 4 ? ext : ext[..4])
+            "JPG" or "JPEG" => (Strings.FormatJpegImage, "JPG"),
+            "PNG" => (Strings.FormatPngImage, "PNG"),
+            "WEBP" => (Strings.FormatWebpImage, "WEBP"),
+            "HEIC" or "HEIF" => (Strings.FormatHeicImage, "HEIC"),
+            "AVIF" => (Strings.FormatAvifImage, "AVIF"),
+            "TIFF" or "TIF" => (Strings.FormatTiffImage, "TIFF"),
+            "BMP" => (Strings.FormatBmpImage, "BMP"),
+            "GIF" => (Strings.FormatGifImage, "GIF"),
+            "MP4" => (Strings.FormatMp4Video, "MP4"),
+            "MOV" => (Strings.FormatQuickTimeVideo, "MOV"),
+            "M4V" => (Strings.FormatM4vVideo, "M4V"),
+            "" => (Strings.CommonOther, "?"),
+            _ => (Strings.Format(Strings.FormatGenericFileFormat, ext), ext.Length <= 4 ? ext : ext[..4])
         };
     }
 
@@ -2232,10 +2357,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static (int Order, string Label, string Badge) GetDimensionBucket(MediaItemViewModel item)
     {
         int longEdge = Math.Max(item.Model.Width, item.Model.Height);
-        if (longEdge <= 0) return (4, "Unknown", "?");
-        if (longEdge > 4096) return (0, "> 4K", "XL");
-        if (longEdge > 2560) return (1, "4K / UHD", "L");
-        if (longEdge > 1280) return (2, "HD – QHD", "M");
+        if (longEdge <= 0) return (4, Strings.CommonUnknown, "?");
+        if (longEdge > 4096) return (0, Strings.DimensionAbove4K, "XL");
+        if (longEdge > 2560) return (1, Strings.Dimension4KUhd, "L");
+        if (longEdge > 1280) return (2, Strings.DimensionHdQhd, "M");
         return (3, "≤ 720p", "S");
     }
 
@@ -2327,7 +2452,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _dispatcher.TryEnqueue(() =>
         {
             RefreshAllViews();
-            StatusMessage = $"Synced {totalChanges} external change{(totalChanges == 1 ? "" : "s")}";
+            StatusMessage = Strings.Format(Strings.StatusSyncedExternalChangesFormat, totalChanges, totalChanges == 1 ? Strings.WordChangeSingular : Strings.WordChangePlural);
         });
     }
 

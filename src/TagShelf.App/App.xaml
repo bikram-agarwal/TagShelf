@@ -16,6 +16,8 @@
                     <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#CC000000" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#1E1E1E" />
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#181818" />
                     <SolidColorBrush x:Key="WindowCaptionBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
                 </ResourceDictionary>
@@ -25,6 +27,8 @@
                     <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#CC000000" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#1E1E1E" />
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#181818" />
                     <SolidColorBrush x:Key="WindowCaptionBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
                 </ResourceDictionary>

@@ -81,7 +81,15 @@ public sealed class AppSettings
     public int? LastSelectedRating { get; set; }
     public int KindFilterIndex { get; set; } = 0; // 0=All types, 1=Photos, 2=Videos
     public string? CustomExifToolPath { get; set; }
+    public bool VerboseLogging { get; set; } = false;
 }
+
+public sealed record DiagnosticLibraryStats(
+    int RootFolderCount,
+    int MediaFileCount,
+    int UntaggedCount,
+    int TagCount,
+    long DatabaseSizeBytes);
 
 public sealed record ScanProgress(
     int FilesProcessed,
