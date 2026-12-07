@@ -36,6 +36,11 @@ public sealed partial class MainPage : Page
     private MediaItemViewModel? _selectionAnchorItem;
     private bool _suppressRatingEvent;
     private bool _lightboxFitToWindow = true;
+    private bool _isLightboxRatingFlyoutOpen;
+    private bool _isLightboxTagsFlyoutOpen;
+    private MediaItemViewModel? _lightboxTagsFlyoutTarget;
+    private Dictionary<string, bool>? _lightboxTagsInitialState;
+    private Dictionary<string, bool>? _lightboxTagsCurrentState;
     private bool _isPanning;
     private bool _isPointerOverLightboxImage;
     private Point _panStartPoint;
@@ -126,6 +131,9 @@ public sealed partial class MainPage : Page
         ViewModel.CardGridSelectionRestoreRequested += RestoreCardGridSelection;
         ViewModel.MediaItemsRebuilding += NoteCardGridScrollPosition;
         ViewModel.MediaItemsRebuilt += RestoreCardGridScrollPosition;
+        ViewModel.LightboxItemAutoAdvanced += OnLightboxItemAutoAdvanced;
+        ViewModel.LightboxCloseRequested += OnLightboxCloseRequested;
+        ViewModel.SelectionAutoAdvanced += OnSelectionAutoAdvanced;
 
         LoadCustomPanCursors();
         ApplySavedSidebarLayout();
@@ -415,6 +423,55 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private double GetAdaptiveDialogMaxHeight() => Math.Max(420, RootGrid.ActualHeight - 64);
+
+    private ContentDialog CreateAppDialog(
+        object content,
+        string? title = null,
+        string? primaryButtonText = null,
+        string? closeButtonText = null,
+        ContentDialogButton defaultButton = ContentDialogButton.Close,
+        double? maxWidth = null,
+        double borderThickness = 0,
+        Brush? borderBrush = null)
+    {
+        var dialog = new ContentDialog
+        {
+            Content = content,
+            DefaultButton = defaultButton,
+            RequestedTheme = RequestedTheme,
+            XamlRoot = XamlRoot
+        };
+
+        if (title is not null) dialog.Title = title;
+        if (primaryButtonText is not null) dialog.PrimaryButtonText = primaryButtonText;
+        if (closeButtonText is not null) dialog.CloseButtonText = closeButtonText;
+
+        var thickness = new Thickness(Math.Max(0, borderThickness));
+        dialog.BorderThickness = thickness;
+        dialog.Resources["ContentDialogBorderWidth"] = thickness;
+
+        if (borderThickness <= 0)
+        {
+            var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            dialog.BorderBrush = transparent;
+            dialog.Resources["ContentDialogBorderBrush"] = transparent;
+        }
+        else if (borderBrush is not null)
+        {
+            dialog.BorderBrush = borderBrush;
+            dialog.Resources["ContentDialogBorderBrush"] = borderBrush;
+        }
+
+        if (maxWidth.HasValue)
+        {
+            dialog.Resources["ContentDialogMaxWidth"] = maxWidth.Value;
+        }
+        dialog.Resources["ContentDialogMaxHeight"] = GetAdaptiveDialogMaxHeight();
+
+        return dialog;
+    }
+
     private async Task<ContentDialogResult> ShowDialogWithScrimAsync(ContentDialog dialog, bool dismissOnOutsideClick = false)
     {
         // A ContentDialog opens in its own popup root, so it doesn't inherit the page's RequestedTheme: with the app forced
@@ -502,6 +559,7 @@ public sealed partial class MainPage : Page
     private void ShowStatusToast(string message)
     {
         if (string.IsNullOrWhiteSpace(message) || message == Strings.CommonReady) return;
+        StatusToastPill.Margin = new Thickness(0, 0, 0, ViewModel.IsLightboxOpen ? 76 : 18);
         StatusToastText.Text = message;
         StatusToastPill.Opacity = 1.0;
         _toastTimer.Stop();
@@ -800,7 +858,13 @@ public sealed partial class MainPage : Page
 
     private async void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (ViewModel.IsLightboxOpen)
+        var focused = FocusManager.GetFocusedElement(XamlRoot);
+        bool inTextInput = focused is TextBox or AutoSuggestBox;
+        bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+        bool modalOpen = DialogBackdropScrim.Visibility == Visibility.Visible;
+
+        if (ViewModel.IsLightboxOpen && !modalOpen && !_isLightboxRatingFlyoutOpen && !_isLightboxTagsFlyoutOpen && !inTextInput && !ctrlDown && !altDown)
         {
             switch (args.Key)
             {
@@ -816,6 +880,51 @@ public sealed partial class MainPage : Page
                     args.Handled = true;
                     CloseLightboxViewer();
                     return;
+                case VirtualKey.T:
+                    args.Handled = true;
+                    OpenLightboxTagsFlyout();
+                    return;
+                case VirtualKey.Delete:
+                    args.Handled = true;
+                    if (ViewModel.LightboxItem is { } lightboxTarget)
+                    {
+                        await ConfirmAndDeleteItemsAsync(new[] { lightboxTarget });
+                        if (ViewModel.IsLightboxOpen)
+                        {
+                            DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+                        }
+                    }
+                    return;
+                case VirtualKey.Number0:
+                case VirtualKey.NumberPad0:
+                    args.Handled = true;
+                    await ApplyLightboxRatingAsync(0);
+                    return;
+                case VirtualKey.Number1:
+                case VirtualKey.NumberPad1:
+                    args.Handled = true;
+                    await ApplyLightboxRatingAsync(1);
+                    return;
+                case VirtualKey.Number2:
+                case VirtualKey.NumberPad2:
+                    args.Handled = true;
+                    await ApplyLightboxRatingAsync(2);
+                    return;
+                case VirtualKey.Number3:
+                case VirtualKey.NumberPad3:
+                    args.Handled = true;
+                    await ApplyLightboxRatingAsync(3);
+                    return;
+                case VirtualKey.Number4:
+                case VirtualKey.NumberPad4:
+                    args.Handled = true;
+                    await ApplyLightboxRatingAsync(4);
+                    return;
+                case VirtualKey.Number5:
+                case VirtualKey.NumberPad5:
+                    args.Handled = true;
+                    await ApplyLightboxRatingAsync(5);
+                    return;
             }
         }
 
@@ -827,10 +936,6 @@ public sealed partial class MainPage : Page
         }
 
         // Handle Ctrl+A / Ctrl+Z / Ctrl+Y without attaching KeyboardAccelerators to RootGrid (which triggers phantom tooltips)
-        var focused = FocusManager.GetFocusedElement(XamlRoot);
-        bool inTextInput = focused is TextBox or AutoSuggestBox;
-        bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
-        bool modalOpen = DialogBackdropScrim.Visibility == Visibility.Visible;
         if (ctrlDown && !inTextInput && !modalOpen)
         {
             if (args.Key == VirtualKey.A)
@@ -853,6 +958,59 @@ public sealed partial class MainPage : Page
                 args.Handled = true;
                 await ViewModel.RedoAsync();
                 return;
+            }
+        }
+
+        // Main-window quick metadata shortcuts (T for Tags, 0-5 for Rating) on single or multi-selection,
+        // active whenever no text input, modal dialog, or flyout is taking input.
+        if (!ViewModel.IsLightboxOpen && !modalOpen && !inTextInput && !ctrlDown && !altDown &&
+            AppearanceFlyoutBackdrop.Visibility != Visibility.Visible && ViewModel.SelectedMediaItems.Count > 0)
+        {
+            switch (args.Key)
+            {
+                case VirtualKey.T:
+                    args.Handled = true;
+                    if (ViewModel.IsWriting)
+                    {
+                        ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+                        return;
+                    }
+                    await ShowTagsPickerDialogAsync(ViewModel.SelectedMediaItems.ToList());
+                    return;
+                case VirtualKey.Delete:
+                    args.Handled = true;
+                    await ConfirmAndDeleteItemsAsync(ViewModel.SelectedMediaItems.ToList());
+                    return;
+                case VirtualKey.Number0:
+                case VirtualKey.NumberPad0:
+                    args.Handled = true;
+                    await ApplySelectionRatingFromShortcutAsync(0);
+                    return;
+                case VirtualKey.Number1:
+                case VirtualKey.NumberPad1:
+                    args.Handled = true;
+                    await ApplySelectionRatingFromShortcutAsync(1);
+                    return;
+                case VirtualKey.Number2:
+                case VirtualKey.NumberPad2:
+                    args.Handled = true;
+                    await ApplySelectionRatingFromShortcutAsync(2);
+                    return;
+                case VirtualKey.Number3:
+                case VirtualKey.NumberPad3:
+                    args.Handled = true;
+                    await ApplySelectionRatingFromShortcutAsync(3);
+                    return;
+                case VirtualKey.Number4:
+                case VirtualKey.NumberPad4:
+                    args.Handled = true;
+                    await ApplySelectionRatingFromShortcutAsync(4);
+                    return;
+                case VirtualKey.Number5:
+                case VirtualKey.NumberPad5:
+                    args.Handled = true;
+                    await ApplySelectionRatingFromShortcutAsync(5);
+                    return;
             }
         }
 
@@ -963,15 +1121,12 @@ public sealed partial class MainPage : Page
             ? $"\n\nNote: {cloudOnlyCount:N0} of these files are OneDrive online-only and will be downloaded to write metadata."
             : string.Empty;
 
-        var dialog = new ContentDialog
-        {
-            Title = Strings.Format(Strings.DialogBatchApplyTitleFormat, targets.Count),
-            Content = Strings.Format(Strings.DialogBatchApplyContentFormat, actionSummary, targets.Count, cloudNote),
-            PrimaryButtonText = Strings.CommonApply,
-            CloseButtonText = Strings.CommonCancel,
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot
-        };
+        var dialog = CreateAppDialog(
+            title: Strings.Format(Strings.DialogBatchApplyTitleFormat, targets.Count),
+            content: Strings.Format(Strings.DialogBatchApplyContentFormat, actionSummary, targets.Count, cloudNote),
+            primaryButtonText: Strings.CommonApply,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Close);
 
         return await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary;
     }
@@ -1215,7 +1370,7 @@ public sealed partial class MainPage : Page
     {
         if (sender is Button { Tag: MediaGroup group })
         {
-            group.ToggleExpanded();
+            ViewModel.ToggleGroupExpanded(group);
         }
     }
 
@@ -1240,15 +1395,12 @@ public sealed partial class MainPage : Page
         if (sender is not MenuFlyoutItem { Tag: string oldTag }) return;
 
         var inputBox = new TextBox { Text = oldTag, Header = Strings.Format(Strings.DialogRenameTagHeaderFormat, oldTag) };
-        var dialog = new ContentDialog
-        {
-            Title = Strings.DialogRenameTagTitle,
-            Content = inputBox,
-            PrimaryButtonText = Strings.CommonRename,
-            CloseButtonText = Strings.CommonCancel,
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
-        };
+        var dialog = CreateAppDialog(
+            title: Strings.DialogRenameTagTitle,
+            content: inputBox,
+            primaryButtonText: Strings.CommonRename,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Primary);
 
         if (await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(inputBox.Text))
         {
@@ -1260,15 +1412,12 @@ public sealed partial class MainPage : Page
     {
         if (sender is not MenuFlyoutItem { Tag: string tagName }) return;
 
-        var dialog = new ContentDialog
-        {
-            Title = Strings.DialogDeleteTagTitle,
-            Content = Strings.Format(Strings.DialogDeleteTagContentFormat, tagName),
-            PrimaryButtonText = Strings.CommonDelete,
-            CloseButtonText = Strings.CommonCancel,
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot
-        };
+        var dialog = CreateAppDialog(
+            title: Strings.DialogDeleteTagTitle,
+            content: Strings.Format(Strings.DialogDeleteTagContentFormat, tagName),
+            primaryButtonText: Strings.CommonDelete,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Close);
 
         if (await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary)
         {
@@ -2277,6 +2426,13 @@ public sealed partial class MainPage : Page
 
         _isPanning = false;
         _isPointerOverLightboxImage = false;
+        _isLightboxRatingFlyoutOpen = false;
+        _isLightboxTagsFlyoutOpen = false;
+        _lightboxTagsFlyoutTarget = null;
+        _lightboxTagsInitialState = null;
+        _lightboxTagsCurrentState = null;
+        LightboxRatingFlyout.Hide();
+        LightboxTagsFlyout.Hide();
         ProtectedCursor = null;
 
         LightboxVideoPlayer.Source = null;
@@ -2351,6 +2507,11 @@ public sealed partial class MainPage : Page
         ViewModel.StepLightbox(delta);
         if (ReferenceEquals(ViewModel.LightboxItem, previousItem)) return;
 
+        LoadAndSlideLightbox(outgoingSource, outgoingRect, delta);
+    }
+
+    private void LoadAndSlideLightbox(ImageSource? outgoingSource, Rect? outgoingRect, int delta)
+    {
         StopLightboxSlideAnimation();
         LoadLightboxContent();
 
@@ -2445,6 +2606,255 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void OnSelectionAutoAdvanced(MediaItemViewModel item)
+    {
+        SyncGridSelectionToItem(item);
+        UpdateInspectorPreview();
+    }
+
+    private void OnLightboxItemAutoAdvanced()
+    {
+        if (LightboxOverlay.Visibility != Visibility.Visible) return;
+
+        ImageSource? outgoingSource = null;
+        Rect? outgoingRect = null;
+        if (LightboxZoomViewer.Visibility == Visibility.Visible &&
+            LightboxImage.Source is not null &&
+            LightboxImage.ActualWidth > 10 &&
+            LightboxImage.ActualHeight > 10)
+        {
+            outgoingSource = LightboxImage.Source;
+            outgoingRect = LightboxImage.TransformToVisual(LightboxOverlay)
+                .TransformBounds(new Rect(0, 0, LightboxImage.ActualWidth, LightboxImage.ActualHeight));
+        }
+
+        LoadAndSlideLightbox(outgoingSource, outgoingRect, delta: 1);
+    }
+
+    private void OnLightboxCloseRequested()
+    {
+        if (LightboxOverlay.Visibility == Visibility.Visible)
+        {
+            CloseLightboxViewer();
+        }
+    }
+
+    private void OpenLightboxTagsFlyout()
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is null) return;
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
+        LightboxTagsFlyout.ShowAt(LightboxTagsButton);
+    }
+
+    private void LightboxTagsFlyout_Opening(object sender, object args)
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is not { } item)
+        {
+            LightboxTagsFlyout.Hide();
+            return;
+        }
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            LightboxTagsFlyout.Hide();
+            return;
+        }
+
+        _isLightboxTagsFlyoutOpen = true;
+        _lightboxTagsFlyoutTarget = item;
+        _lightboxTagsInitialState = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        _lightboxTagsCurrentState = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        var allTagSet = new HashSet<string>(ViewModel.AllTagNames, StringComparer.OrdinalIgnoreCase);
+        foreach (var tag in item.Model.Tags)
+        {
+            allTagSet.Add(tag);
+        }
+
+        foreach (var tag in allTagSet)
+        {
+            bool hasTag = item.Model.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase);
+            _lightboxTagsInitialState[tag] = hasTag;
+            _lightboxTagsCurrentState[tag] = hasTag;
+        }
+
+        LightboxTagsFilterBox.Text = string.Empty;
+        LightboxTagsScrollViewer.MaxHeight = Math.Max(220, RootGrid.ActualHeight - 190);
+        RebuildLightboxTagsCheckBoxes();
+    }
+
+    private void LightboxTagsFlyout_Opened(object sender, object args)
+    {
+        LightboxTagsFilterBox.Focus(FocusState.Programmatic);
+    }
+
+    private async void LightboxTagsFlyout_Closed(object sender, object args)
+    {
+        _isLightboxTagsFlyoutOpen = false;
+        var target = _lightboxTagsFlyoutTarget;
+        var initial = _lightboxTagsInitialState;
+        var current = _lightboxTagsCurrentState;
+        _lightboxTagsFlyoutTarget = null;
+        _lightboxTagsInitialState = null;
+        _lightboxTagsCurrentState = null;
+
+        if (target is not null && initial is not null && current is not null)
+        {
+            // Commit any typed new tag that doesn't match an existing tag name.
+            var pendingText = LightboxTagsFilterBox.Text.Trim();
+            if (pendingText.Length > 0 &&
+                !current.Keys.Any(name => name.Contains(pendingText, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (!initial.ContainsKey(pendingText)) initial[pendingText] = false;
+                current[pendingText] = true;
+            }
+
+            var toAdd = new List<string>();
+            var toRemove = new List<string>();
+            foreach (var pair in current)
+            {
+                bool before = initial.TryGetValue(pair.Key, out var prev) && prev;
+                if (pair.Value == before) continue;
+                if (pair.Value) toAdd.Add(pair.Key);
+                else toRemove.Add(pair.Key);
+            }
+
+            if (toAdd.Count > 0 || toRemove.Count > 0)
+            {
+                await ViewModel.ApplyTagDiffToItemsAsync(new[] { target }, toAdd, toRemove);
+            }
+        }
+
+        if (ViewModel.IsLightboxOpen)
+        {
+            DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+        }
+    }
+
+    private void LightboxTagsFilterBox_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        RebuildLightboxTagsCheckBoxes();
+    }
+
+    private void LightboxTagsFilterBox_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Enter)
+        {
+            args.Handled = true;
+            AddNewLightboxTagFromBox();
+        }
+    }
+
+    private void LightboxTagsAddNew_Click(object sender, RoutedEventArgs args)
+    {
+        AddNewLightboxTagFromBox();
+    }
+
+    private void AddNewLightboxTagFromBox()
+    {
+        if (_lightboxTagsCurrentState is null || _lightboxTagsInitialState is null) return;
+        var newTag = LightboxTagsFilterBox.Text.Trim();
+        if (newTag.Length == 0) return;
+
+        if (!_lightboxTagsInitialState.ContainsKey(newTag))
+        {
+            _lightboxTagsInitialState[newTag] = false;
+        }
+        _lightboxTagsCurrentState[newTag] = true;
+        LightboxTagsFilterBox.Text = string.Empty;
+        RebuildLightboxTagsCheckBoxes();
+    }
+
+    private void RebuildLightboxTagsCheckBoxes()
+    {
+        LightboxTagsCheckBoxPanel.Children.Clear();
+        if (_lightboxTagsCurrentState is null) return;
+
+        var filter = LightboxTagsFilterBox.Text.Trim();
+        var orderedTags = _lightboxTagsCurrentState.Keys
+            .Where(name => filter.Length == 0 || name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(name => _lightboxTagsCurrentState[name])
+            .ThenBy(name => name, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var tagName in orderedTags)
+        {
+            var checkBox = new CheckBox
+            {
+                Content = tagName,
+                IsChecked = _lightboxTagsCurrentState[tagName],
+                MinHeight = 30
+            };
+            checkBox.Checked += (_, _) =>
+            {
+                if (_lightboxTagsCurrentState is not null) _lightboxTagsCurrentState[tagName] = true;
+            };
+            checkBox.Unchecked += (_, _) =>
+            {
+                if (_lightboxTagsCurrentState is not null) _lightboxTagsCurrentState[tagName] = false;
+            };
+            LightboxTagsCheckBoxPanel.Children.Add(checkBox);
+        }
+    }
+
+    private void LightboxRatingFlyout_Opening(object sender, object args)
+    {
+        _isLightboxRatingFlyoutOpen = true;
+        int currentRating = ViewModel.LightboxItem?.Rating ?? 0;
+        LightboxRating5Item.IsChecked = currentRating == 5;
+        LightboxRating4Item.IsChecked = currentRating == 4;
+        LightboxRating3Item.IsChecked = currentRating == 3;
+        LightboxRating2Item.IsChecked = currentRating == 2;
+        LightboxRating1Item.IsChecked = currentRating == 1;
+        LightboxClearRatingItem.IsEnabled = currentRating > 0;
+    }
+
+    private void LightboxRatingFlyout_Closed(object sender, object args)
+    {
+        _isLightboxRatingFlyoutOpen = false;
+    }
+
+    private async void LightboxSetRating_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is MenuFlyoutItemBase { Tag: string ratingStr } && int.TryParse(ratingStr, out int stars))
+        {
+            await ApplyLightboxRatingAsync(stars);
+        }
+    }
+
+    private async Task ApplySelectionRatingFromShortcutAsync(int stars)
+    {
+        if (ViewModel.SelectedMediaItems.Count == 0) return;
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
+
+        var targets = ViewModel.SelectedMediaItems.ToList();
+        if (targets.All(item => item.Rating == stars)) return;
+
+        string actionSummary = stars == 0 ? "clear the star rating" : $"set rating to {stars}★";
+        if (!await ConfirmLargeBatchEditAsync(targets, actionSummary)) return;
+        await ViewModel.SetRatingOnItemsAsync(targets, stars);
+    }
+
+    private async Task ApplyLightboxRatingAsync(int stars)
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is not { } item) return;
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
+        if (item.Rating == stars) return;
+
+        await ViewModel.SetRatingOnItemsAsync(new[] { item }, stars);
+    }
+
     // File right-click context menu
     private void MediaTile_RightTapped(object sender, RightTappedRoutedEventArgs args)
     {
@@ -2514,15 +2924,12 @@ public sealed partial class MainPage : Page
         {
             if (filePaths.Count > confirmOpenWithThreshold)
             {
-                var confirm = new ContentDialog
-                {
-                    Title = Strings.Format(Strings.DialogOpenFilesTitleFormat, filePaths.Count),
-                    Content = Strings.Format(Strings.DialogOpenFilesInAppContentFormat, filePaths.Count, chosen.DisplayName),
-                    PrimaryButtonText = Strings.CommonOpen,
-                    CloseButtonText = Strings.CommonCancel,
-                    DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = XamlRoot
-                };
+                var confirm = CreateAppDialog(
+                    title: Strings.Format(Strings.DialogOpenFilesTitleFormat, filePaths.Count),
+                    content: Strings.Format(Strings.DialogOpenFilesInAppContentFormat, filePaths.Count, chosen.DisplayName),
+                    primaryButtonText: Strings.CommonOpen,
+                    closeButtonText: Strings.CommonCancel,
+                    defaultButton: ContentDialogButton.Primary);
                 if (await ShowDialogWithScrimAsync(confirm) != ContentDialogResult.Primary) return;
             }
 
@@ -2614,15 +3021,12 @@ public sealed partial class MainPage : Page
 
         if (distinctFolderCount > confirmFolderThreshold)
         {
-            var confirm = new ContentDialog
-            {
-                Title = Strings.Format(Strings.DialogOpenExplorerWindowsTitleFormat, distinctFolderCount),
-                Content = Strings.Format(Strings.DialogOpenExplorerWindowsContentFormat, distinctFolderCount),
-                PrimaryButtonText = Strings.CommonOpen,
-                CloseButtonText = Strings.CommonCancel,
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = XamlRoot
-            };
+            var confirm = CreateAppDialog(
+                title: Strings.Format(Strings.DialogOpenExplorerWindowsTitleFormat, distinctFolderCount),
+                content: Strings.Format(Strings.DialogOpenExplorerWindowsContentFormat, distinctFolderCount),
+                primaryButtonText: Strings.CommonOpen,
+                closeButtonText: Strings.CommonCancel,
+                defaultButton: ContentDialogButton.Primary);
             if (await ShowDialogWithScrimAsync(confirm) != ContentDialogResult.Primary) return;
         }
 
@@ -2684,8 +3088,14 @@ public sealed partial class MainPage : Page
         topRow.Children.Add(filterOrNewBox);
         topRow.Children.Add(addNewButton);
 
+        double maxDialogHeight = GetAdaptiveDialogMaxHeight();
         var checkBoxPanel = new StackPanel { Spacing = 4 };
-        var scrollViewer = new ScrollViewer { Content = checkBoxPanel, MaxHeight = 320, MinHeight = 140 };
+        var scrollViewer = new ScrollViewer
+        {
+            Content = checkBoxPanel,
+            MaxHeight = Math.Max(200, maxDialogHeight - 200),
+            MinHeight = 80
+        };
 
         void RebuildCheckBoxes()
         {
@@ -2743,15 +3153,12 @@ public sealed partial class MainPage : Page
         rootPanel.Children.Add(topRow);
         rootPanel.Children.Add(scrollViewer);
 
-        var dialog = new ContentDialog
-        {
-            Title = totalTargets == 1 ? $"Tags — {targets[0].FileName}" : $"Tags — {totalTargets} files",
-            Content = rootPanel,
-            PrimaryButtonText = Strings.CommonSave,
-            CloseButtonText = Strings.CommonCancel,
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
-        };
+        var dialog = CreateAppDialog(
+            title: totalTargets == 1 ? $"Tags — {targets[0].FileName}" : $"Tags — {totalTargets} files",
+            content: rootPanel,
+            primaryButtonText: Strings.CommonSave,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Primary);
 
         if (await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary)
         {
@@ -2812,15 +3219,12 @@ public sealed partial class MainPage : Page
                 Text = primaryTarget.FileName,
                 Header = Strings.DialogRenameFileHeader
             };
-            var dialog = new ContentDialog
-            {
-                Title = Strings.DialogRenameFileTitle,
-                Content = inputBox,
-                PrimaryButtonText = Strings.CommonRename,
-                CloseButtonText = Strings.CommonCancel,
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = XamlRoot
-            };
+            var dialog = CreateAppDialog(
+                title: Strings.DialogRenameFileTitle,
+                content: inputBox,
+                primaryButtonText: Strings.CommonRename,
+                closeButtonText: Strings.CommonCancel,
+                defaultButton: ContentDialogButton.Primary);
 
             dialog.Opened += (_, _) =>
             {
@@ -2861,15 +3265,12 @@ public sealed partial class MainPage : Page
             Text = initialBaseName,
             Header = Strings.DialogRenameMultipleHeader
         };
-        var batchDialog = new ContentDialog
-        {
-            Title = Strings.Format(Strings.DialogRenameMultipleTitleFormat, rotated.Count),
-            Content = batchInputBox,
-            PrimaryButtonText = Strings.CommonRenameAll,
-            CloseButtonText = Strings.CommonCancel,
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
-        };
+        var batchDialog = CreateAppDialog(
+            title: Strings.Format(Strings.DialogRenameMultipleTitleFormat, rotated.Count),
+            content: batchInputBox,
+            primaryButtonText: Strings.CommonRenameAll,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Primary);
 
         batchDialog.Opened += (_, _) =>
         {
@@ -2910,22 +3311,28 @@ public sealed partial class MainPage : Page
 
     private async void ContextDelete_Click(object sender, RoutedEventArgs args)
     {
-        var targets = GetContextTargets();
+        await ConfirmAndDeleteItemsAsync(GetContextTargets());
+    }
+
+    private async Task ConfirmAndDeleteItemsAsync(IReadOnlyList<MediaItemViewModel> targets)
+    {
         if (targets.Count == 0) return;
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
 
         var message = targets.Count == 1
             ? $"Move '{targets[0].FileName}' to the Windows Recycle Bin?"
             : $"Move {targets.Count} selected files to the Windows Recycle Bin?";
 
-        var dialog = new ContentDialog
-        {
-            Title = Strings.DialogMoveToRecycleBinTitle,
-            Content = message,
-            PrimaryButtonText = Strings.DialogMoveToRecycleBinTitle,
-            CloseButtonText = Strings.CommonCancel,
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot
-        };
+        var dialog = CreateAppDialog(
+            title: Strings.DialogMoveToRecycleBinTitle,
+            content: message,
+            primaryButtonText: Strings.DialogMoveToRecycleBinTitle,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Close);
 
         if (await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary)
         {
@@ -3329,15 +3736,12 @@ public sealed partial class MainPage : Page
 
         if (targets.Count > confirmThreshold)
         {
-            var confirm = new ContentDialog
-            {
-                Title = Strings.Format(Strings.DialogOpenFilesTitleFormat, targets.Count),
-                Content = Strings.Format(Strings.DialogOpenFilesDefaultAppContentFormat, targets.Count),
-                PrimaryButtonText = Strings.CommonOpen,
-                CloseButtonText = Strings.CommonCancel,
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = XamlRoot
-            };
+            var confirm = CreateAppDialog(
+                title: Strings.Format(Strings.DialogOpenFilesTitleFormat, targets.Count),
+                content: Strings.Format(Strings.DialogOpenFilesDefaultAppContentFormat, targets.Count),
+                primaryButtonText: Strings.CommonOpen,
+                closeButtonText: Strings.CommonCancel,
+                defaultButton: ContentDialogButton.Primary);
             if (await ShowDialogWithScrimAsync(confirm) != ContentDialogResult.Primary) return;
         }
 
@@ -3733,6 +4137,7 @@ public sealed partial class MainPage : Page
                 LightboxFitSmallImages = current.LightboxFitSmallImages,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
+                LastCollapsedGroups = ViewModel.GetCollapsedGroupsSetting(),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
@@ -3884,7 +4289,7 @@ public sealed partial class MainPage : Page
             Child = tabGrid
         };
 
-        double modalContentHeight = Math.Min(760, Math.Max(420, RootGrid.ActualHeight - 150));
+        double modalContentHeight = Math.Max(360, GetAdaptiveDialogMaxHeight() - 170);
         var libraryTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var helpTabHost = new Grid();
         var aboutTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -3959,20 +4364,11 @@ public sealed partial class MainPage : Page
         rootGrid.Children.Add(tabStripBorder);
         rootGrid.Children.Add(contentHost);
 
-        settingsDialog = new ContentDialog
-        {
-            Content = rootGrid,
-            CloseButtonText = Strings.CommonClose,
-            DefaultButton = ContentDialogButton.Close,
-            BorderThickness = new Thickness(0),
-            BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            RequestedTheme = RequestedTheme,
-            XamlRoot = XamlRoot
-        };
-        settingsDialog.Resources["ContentDialogBorderBrush"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        settingsDialog.Resources["ContentDialogBorderWidth"] = new Thickness(0);
-        settingsDialog.Resources["ContentDialogMaxWidth"] = 660.0;
-        settingsDialog.Resources["ContentDialogMaxHeight"] = 960.0;
+        settingsDialog = CreateAppDialog(
+            content: rootGrid,
+            closeButtonText: Strings.CommonClose,
+            defaultButton: ContentDialogButton.Close,
+            maxWidth: 660.0);
 
         await ShowDialogWithScrimAsync(settingsDialog, dismissOnOutsideClick: true);
 
@@ -4347,6 +4743,7 @@ public sealed partial class MainPage : Page
                 LightboxFitSmallImages = fitBehaviorCombo.SelectedIndex == 0,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
+                LastCollapsedGroups = ViewModel.GetCollapsedGroupsSetting(),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
@@ -5263,20 +5660,12 @@ public sealed partial class MainPage : Page
         rootStack.Children.Add(utilityGrid);
         rootStack.Children.Add(feedbackText);
 
-        var dialog = new ContentDialog
-        {
-            Title = Strings.DiagnosticsDialogTitle,
-            Content = rootStack,
-            CloseButtonText = Strings.CommonClose,
-            DefaultButton = ContentDialogButton.Close,
-            BorderThickness = new Thickness(0),
-            BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            RequestedTheme = RequestedTheme,
-            XamlRoot = XamlRoot
-        };
-        dialog.Resources["ContentDialogBorderBrush"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        dialog.Resources["ContentDialogBorderWidth"] = new Thickness(0);
-        dialog.Resources["ContentDialogMaxWidth"] = 580.0;
+        var dialog = CreateAppDialog(
+            title: Strings.DiagnosticsDialogTitle,
+            content: rootStack,
+            closeButtonText: Strings.CommonClose,
+            defaultButton: ContentDialogButton.Close,
+            maxWidth: 580.0);
 
         await ShowDialogWithScrimAsync(dialog, dismissOnOutsideClick: true);
     }

@@ -78,6 +78,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public event Action? MediaItemsRebuilding;
     public event Action? MediaItemsRebuilt;
 
+    /// <summary>Raised when an edit or refresh removes the current lightbox item from the active view and the viewer
+    /// auto-advances to the next remaining item, so the page loads the new media.</summary>
+    public event Action? LightboxItemAutoAdvanced;
+
+    /// <summary>Raised when an edit or refresh leaves no items remaining for an open lightbox, so the page closes the overlay.</summary>
+    public event Action? LightboxCloseRequested;
+
+    /// <summary>Raised when an edit or refresh removes the selected item(s) from the active view in the main window
+    /// and selection auto-advances to the next remaining item, so the page syncs the active grid and inspector preview.</summary>
+    public event Action<MediaItemViewModel>? SelectionAutoAdvanced;
+
     public ObservableCollection<RootFolder> RootFolders { get; } = [];
     public ObservableCollection<TagSummaryViewModel> FilteredTags { get; } = [];
     public ObservableCollection<RatingSummaryViewModel> RatingSummaries { get; } = [];
@@ -431,8 +442,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // In-app lightbox viewer state
     public bool IsLightboxOpen { get => field; set => SetProperty(ref field, value); }
-    public MediaItemViewModel? LightboxItem { get => field; set => SetProperty(ref field, value); }
+    public MediaItemViewModel? LightboxItem
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                NotifyLightboxToolbarState();
+            }
+        }
+    }
     public string LightboxCounterText { get => field; set => SetProperty(ref field, value); }
+    public string LightboxTagsButtonLabel => LightboxItem is { TagCount: > 0 } item
+        ? Strings.Format(Strings.LightboxTagsCountFormat, item.TagCount)
+        : Strings.SidebarTags;
+    public string LightboxRatingButtonLabel => LightboxItem is { Rating: > 0 } item
+        ? $"{item.Rating}"
+        : Strings.InspectorRating;
+    public string LightboxRatingGlyph => LightboxItem is { Rating: > 0 } ? "\uE735" : "\uE734";
+
+    private void NotifyLightboxToolbarState()
+    {
+        OnPropertyChanged(nameof(LightboxTagsButtonLabel));
+        OnPropertyChanged(nameof(LightboxRatingButtonLabel));
+        OnPropertyChanged(nameof(LightboxRatingGlyph));
+    }
 
     public MainViewModel(DispatcherQueue dispatcher)
     {
@@ -524,9 +559,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (!Settings.RememberLastSession)
         {
+            _pendingRestoredCollapsedGroups = null;
             ViewMode = LibraryViewMode.AllMedia;
             return;
         }
+
+        _pendingRestoredCollapsedGroups = !string.IsNullOrEmpty(Settings.LastCollapsedGroups)
+            ? new HashSet<string>(
+                Settings.LastCollapsedGroups.Split('\u001F', StringSplitOptions.RemoveEmptyEntries),
+                StringComparer.OrdinalIgnoreCase)
+            : null;
 
         var savedMode = (LibraryViewMode)Math.Clamp(Settings.LastViewMode, 0, 4);
         switch (savedMode)
@@ -1268,6 +1310,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (collapsed is not null)
             {
                 collapsed.IsExpanded = true;
+                PersistCollapsedGroups();
                 list = GetActiveDisplayOrder();
                 index = IndexIn(list);
             }
@@ -1314,6 +1357,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // Tracked here rather than read off the timer: a one-shot timer is already stopped by the time its Tick runs, so
     // "the timer is running" can't tell the Tick (or the shutdown flush) whether something still needs writing.
     private bool _settingsSavePending;
+    private HashSet<string>? _pendingRestoredCollapsedGroups;
 
     /// <summary>Asks for the settings to be written once things have been quiet for a moment (see <c>SettingsSaveDebounceMilliseconds</c>).</summary>
     private void ScheduleSettingsSave()
@@ -1536,6 +1580,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     vm.Model.Tags = change.NewTags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
                     vm.NotifyMetadataChanged();
                 }
+                else if (LightboxItem is { } lightboxVm &&
+                         lightboxVm.FilePath.Equals(change.FilePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    lightboxVm.Model.Tags = change.NewTags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
+                    lightboxVm.NotifyMetadataChanged();
+                }
             }
         }
 
@@ -1548,6 +1598,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     vm.Model.Rating = change.NewRating;
                     vm.NotifyMetadataChanged();
                 }
+                else if (LightboxItem is { } lightboxVm &&
+                         lightboxVm.FilePath.Equals(change.FilePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    lightboxVm.Model.Rating = change.NewRating;
+                    lightboxVm.NotifyMetadataChanged();
+                }
             }
         }
 
@@ -1558,6 +1614,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // 3. Membership. An edit can take files out of the view (untag a file while looking at Untagged) and — most visibly
         //    with Undo — bring files in that are not shown right now. The index says which of the edited files belong here.
+        int priorSelectionIndex = !IsLightboxOpen ? GetPrimarySelectionDisplayIndex() : -1;
         bool membershipHandled = ReconcileEditedMembership(result, byPath);
         if (!membershipHandled && IsGrouped)
         {
@@ -1566,8 +1623,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RegroupEditedItems(result, byPath);
         }
 
-        // 4. Refresh inspector state without clearing grid selection
-        UpdateSelection(SelectedMediaItems.ToList());
+        // 4. Refresh inspector state without clearing grid selection; if the edit removed all selected items from
+        //    the active view (e.g. tagging inside Untagged), auto-advance selection to the next remaining item.
+        if (!IsLightboxOpen && priorSelectionIndex >= 0 && SelectedMediaItems.Count == 0)
+        {
+            if (TryAutoAdvanceSelection(priorSelectionIndex))
+            {
+                selectedPreviewStale = false;   // SelectionAutoAdvanced refreshes the inspector preview itself
+            }
+            else
+            {
+                UpdateSelection(Array.Empty<MediaItemViewModel>());
+            }
+        }
+        else
+        {
+            UpdateSelection(SelectedMediaItems.ToList());
+        }
         UpdateUndoRedoState();
         RefreshLightboxPosition();   // an edit can reorder or remove items, which moves the lightbox item within its list
         if (selectedPreviewStale)
@@ -2123,6 +2195,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var selectedPaths = keepView && SelectedMediaItems.Count > 0
             ? SelectedMediaItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : null;
+        int priorSelectionIndex = keepView && !IsLightboxOpen ? GetPrimarySelectionDisplayIndex() : -1;
         string? lightboxPath = IsLightboxOpen ? LightboxItem?.FilePath : null;
         var lightboxScopePaths = IsLightboxOpen && _lightboxScopedItems is not null
             ? _lightboxScopedItems.Select(item => item.FilePath).ToList()
@@ -2148,7 +2221,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             RebuildGroupedMedia(keepCollapsed: keepView);
         }
-        RebindSelection(keepView, selectedPaths);
+        RebindSelection(keepView, selectedPaths, priorSelectionIndex);
         RebindLightbox(lightboxPath, lightboxScopePaths);
         if (keepScroll) MediaItemsRebuilt?.Invoke();
     }
@@ -2158,14 +2231,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// view-model, so it is moved here. The plain card grid owns its selection and clears it when its items go, so the page
     /// is asked to select the new items in it again (otherwise a sort change would drop the selection in that layout only).
     /// </summary>
-    private void RebindSelection(bool keepView, HashSet<string>? selectedPaths)
+    private void RebindSelection(bool keepView, HashSet<string>? selectedPaths, int priorSelectionIndex)
     {
         if (!UsesRepeaterSelection)
         {
             if (keepView && selectedPaths is { Count: > 0 })
             {
                 var restored = MediaItems.Where(item => selectedPaths.Contains(item.FilePath)).ToList();
-                if (restored.Count > 0) CardGridSelectionRestoreRequested?.Invoke(restored);
+                if (restored.Count > 0)
+                {
+                    CardGridSelectionRestoreRequested?.Invoke(restored);
+                }
+                else if (!IsLightboxOpen && priorSelectionIndex >= 0)
+                {
+                    TryAutoAdvanceSelection(priorSelectionIndex);
+                }
             }
             return;
         }
@@ -2175,8 +2255,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ? MediaItems.Where(item => selectedPaths.Contains(item.FilePath)).ToList()
             : new List<MediaItemViewModel>();
 
+        if (keepView && next.Count == 0 && !IsLightboxOpen && priorSelectionIndex >= 0 && TryAutoAdvanceSelection(priorSelectionIndex))
+        {
+            return;
+        }
+
         UpdateSelection(next);
         InspectorPreviewInvalidated?.Invoke();
+    }
+
+    private int GetPrimarySelectionDisplayIndex()
+    {
+        if (SelectedMediaItems.Count == 0) return -1;
+        var anchor = PrimarySelectedItem ?? SelectedMediaItems[0];
+        var order = GetActiveDisplayOrder();
+        for (int idx = 0; idx < order.Count; idx++)
+        {
+            if (ReferenceEquals(order[idx], anchor))
+            {
+                return idx;
+            }
+        }
+        return -1;
+    }
+
+    private bool TryAutoAdvanceSelection(int priorSelectionIndex)
+    {
+        var order = GetActiveDisplayOrder();
+        if (order.Count == 0) return false;
+
+        int nextIndex = priorSelectionIndex < order.Count ? priorSelectionIndex : order.Count - 1;
+        var nextItem = order[nextIndex];
+        UpdateSelection(new[] { nextItem });
+        SelectionAutoAdvanced?.Invoke(nextItem);
+        return true;
     }
 
     private void RebindLightbox(string? lightboxPath, IReadOnlyList<string>? scopePaths)
@@ -2184,23 +2296,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!IsLightboxOpen || lightboxPath is null) return;
 
         var byPath = ToCaseInsensitiveMap(MediaItems, item => item.FilePath);
-        if (!byPath.TryGetValue(lightboxPath, out var current))
-        {
-            CloseLightbox();   // the file being viewed is gone (deleted or renamed outside the app)
-            return;
-        }
-
         if (scopePaths is not null)
         {
             var scoped = scopePaths.Select(path => byPath.TryGetValue(path, out var item) ? item : null).OfType<MediaItemViewModel>().ToList();
             _lightboxScopedItems = scoped.Count > 1 ? scoped : null;
         }
 
+        if (!byPath.TryGetValue(lightboxPath, out var current))
+        {
+            AutoAdvanceOrCloseLightbox();
+            return;
+        }
+
         LightboxItem = current;
         RefreshLightboxPosition();
     }
 
-    /// <summary>Recomputes where the lightbox item sits in the list it steps through, and the "3 / 50" counter.</summary>
+    /// <summary>Recomputes where the lightbox item sits in the list it steps through, and the "3 / 50" counter.
+    /// If an edit removed the current item from the active view (e.g. tagging inside Untagged), auto-advances to the next item.</summary>
     private void RefreshLightboxPosition()
     {
         if (!IsLightboxOpen || LightboxItem is null) return;
@@ -2215,21 +2328,70 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 break;
             }
         }
-        if (index < 0) return;   // an edit moved it out of the list being browsed; it stays on screen until the user steps
+        if (index < 0)
+        {
+            AutoAdvanceOrCloseLightbox();
+            return;
+        }
 
         _lightboxIndex = index;
         LightboxCounterText = _lightboxScopedItems is not null
             ? $"{index + 1:N0} / {list.Count:N0} selected"
             : $"{index + 1:N0} / {list.Count:N0}";
+        NotifyLightboxToolbarState();
+    }
+
+    private void AutoAdvanceOrCloseLightbox()
+    {
+        var list = _lightboxScopedItems ?? GetActiveDisplayOrder();
+        if (list.Count == 0)
+        {
+            CloseLightbox();
+            LightboxCloseRequested?.Invoke();
+            return;
+        }
+
+        int nextIndex = _lightboxIndex >= 0 && _lightboxIndex < list.Count ? _lightboxIndex : 0;
+        _lightboxIndex = nextIndex;
+        LightboxItem = list[nextIndex];
+        LightboxCounterText = _lightboxScopedItems is not null
+            ? $"{nextIndex + 1:N0} / {list.Count:N0} selected"
+            : $"{nextIndex + 1:N0} / {list.Count:N0}";
+        NotifyLightboxToolbarState();
+        LightboxItemAutoAdvanced?.Invoke();
+    }
+
+    public void ToggleGroupExpanded(MediaGroup group)
+    {
+        group.ToggleExpanded();
+        PersistCollapsedGroups();
+    }
+
+    public string GetCollapsedGroupsSetting() =>
+        string.Join('\u001F', GroupedMediaItems.Where(group => !group.IsExpanded).Select(group => group.FolderPath));
+
+    private void PersistCollapsedGroups()
+    {
+        string serialized = GetCollapsedGroupsSetting();
+        if (string.Equals(Settings.LastCollapsedGroups, serialized, StringComparison.Ordinal)) return;
+        Settings.LastCollapsedGroups = serialized;
+        ScheduleSettingsSave();
     }
 
     /// <param name="keepCollapsed">Re-collapse the groups the user had collapsed (matched by group key). Used after edits;
     /// a new view or grouping mode starts with every group expanded.</param>
     private void RebuildGroupedMedia(bool keepCollapsed = false)
     {
-        var collapsedKeys = keepCollapsed
-            ? GroupedMediaItems.Where(group => !group.IsExpanded).Select(group => group.FolderPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : null;
+        HashSet<string>? collapsedKeys = null;
+        if (_pendingRestoredCollapsedGroups is { Count: > 0 })
+        {
+            collapsedKeys = _pendingRestoredCollapsedGroups;
+            _pendingRestoredCollapsedGroups = null;
+        }
+        else if (keepCollapsed)
+        {
+            collapsedKeys = GroupedMediaItems.Where(group => !group.IsExpanded).Select(group => group.FolderPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
 
         GroupedMediaItems.Clear();
         foreach (var group in BuildGroups())
@@ -2242,6 +2404,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 group.IsExpanded = false;
             }
+        }
+        else if (!keepCollapsed && !string.IsNullOrEmpty(Settings.LastCollapsedGroups))
+        {
+            Settings.LastCollapsedGroups = string.Empty;
+            ScheduleSettingsSave();
         }
     }
 

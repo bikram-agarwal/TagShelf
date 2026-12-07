@@ -77,6 +77,7 @@ public sealed class AppSettings
     public bool LightboxFitSmallImages { get; set; } = false;
     public int LastViewMode { get; set; } = 0; // 0=AllMedia, 1=Untagged, 2=Tags, 3=Folder, 4=Rating
     public string LastSelectedTags { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
+    public string LastCollapsedGroups { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string? LastSelectedFolderPath { get; set; }
     public int? LastSelectedRating { get; set; }
     public int KindFilterIndex { get; set; } = 0; // 0=All types, 1=Photos, 2=Videos

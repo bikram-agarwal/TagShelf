@@ -317,7 +317,7 @@ Open Microsoft's official download page now?</value>
     <value>Group: Path</value>
   </data>
   <data name="GroupStars" xml:space="preserve">
-    <value>Group: Stars</value>
+    <value>Group: Ratings</value>
   </data>
   <data name="GroupTag" xml:space="preserve">
     <value>Group: Tag</value>
@@ -469,6 +469,15 @@ Open Microsoft's official download page now?</value>
   </data>
   <data name="TooltipLightboxNext" xml:space="preserve">
     <value>Next (Right arrow)</value>
+  </data>
+  <data name="TooltipLightboxTags" xml:space="preserve">
+    <value>Edit tags (T)</value>
+  </data>
+  <data name="TooltipLightboxRating" xml:space="preserve">
+    <value>Set rating (0–5)</value>
+  </data>
+  <data name="LightboxTagsCountFormat" xml:space="preserve">
+    <value>Tags ({0})</value>
   </data>
   <data name="LightboxCounterSelectedFormat" xml:space="preserve">
     <value>{0:N0} / {1:N0} selected</value>

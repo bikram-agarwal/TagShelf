@@ -154,6 +154,9 @@ public static class Strings
     public static string TooltipLightboxClose => Get(nameof(TooltipLightboxClose));
     public static string TooltipLightboxPrev => Get(nameof(TooltipLightboxPrev));
     public static string TooltipLightboxNext => Get(nameof(TooltipLightboxNext));
+    public static string TooltipLightboxTags => Get(nameof(TooltipLightboxTags));
+    public static string TooltipLightboxRating => Get(nameof(TooltipLightboxRating));
+    public static string LightboxTagsCountFormat => Get(nameof(LightboxTagsCountFormat));
     public static string LightboxCounterSelectedFormat => Get(nameof(LightboxCounterSelectedFormat));
     public static string LightboxCounterFormat => Get(nameof(LightboxCounterFormat));
     public static string CrashBannerTitle => Get(nameof(CrashBannerTitle));

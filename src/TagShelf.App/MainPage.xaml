@@ -1149,8 +1149,8 @@
             </Border>
         </Grid>
 
-        <!-- Auto-Fading Floating Status Toast Pill (replaces permanent bottom bar) -->
-        <Border x:Name="StatusToastPill" Grid.Row="1"
+        <!-- Auto-Fading Floating Status Toast Pill (replaces permanent bottom bar; ZIndex keeps it visible above lightbox) -->
+        <Border x:Name="StatusToastPill" Grid.Row="1" Canvas.ZIndex="15"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
                 Background="#DD1F1F1F" CornerRadius="16" Padding="14,7"
                 Opacity="0" IsHitTestVisible="False">
@@ -1258,7 +1258,72 @@
                     <Button Click="LightboxZoomIn_Click" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxZoomIn}" Padding="8,6">
                         <FontIcon Glyph="&#xE8A3;" FontSize="13" />
                     </Button>
-                    <Button Click="LightboxOpenDefault_Click" Content="{res:Loc Key=InspectorDefaultApp}" RequestedTheme="Dark" Margin="4,0,0,0" />
+                    <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" VerticalAlignment="Center" />
+                    <Button x:Name="LightboxTagsButton" RequestedTheme="Dark"
+                            ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxTags}" Padding="10,6">
+                        <Button.Flyout>
+                            <Flyout x:Name="LightboxTagsFlyout"
+                                    Opening="LightboxTagsFlyout_Opening"
+                                    Opened="LightboxTagsFlyout_Opened"
+                                    Closed="LightboxTagsFlyout_Closed">
+                                <Flyout.FlyoutPresenterStyle>
+                                    <Style TargetType="FlyoutPresenter">
+                                        <Setter Property="RequestedTheme" Value="Dark" />
+                                        <Setter Property="Padding" Value="12" />
+                                        <Setter Property="BorderThickness" Value="0" />
+                                        <Setter Property="CornerRadius" Value="10" />
+                                        <Setter Property="MaxHeight" Value="10000" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+                                <StackPanel Spacing="8" Width="300" RequestedTheme="Dark">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="LightboxTagsFilterBox" Grid.Column="0"
+                                                 PlaceholderText="{res:Loc Key=DialogEditTagsPlaceholder}"
+                                                 TextChanged="LightboxTagsFilterBox_TextChanged"
+                                                 KeyDown="LightboxTagsFilterBox_KeyDown" />
+                                        <Button Grid.Column="1" Content="{res:Loc Key=DialogEditTagsAddNew}"
+                                                Click="LightboxTagsAddNew_Click" Padding="10,5" />
+                                    </Grid>
+                                    <ScrollViewer x:Name="LightboxTagsScrollViewer"
+                                                  VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  MinHeight="80">
+                                        <StackPanel x:Name="LightboxTagsCheckBoxPanel" Spacing="2" />
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8EC;" FontSize="13" />
+                            <TextBlock Text="{x:Bind ViewModel.LightboxTagsButtonLabel, Mode=OneWay}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="LightboxRatingButton" RequestedTheme="Dark"
+                            ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxRating}" Padding="10,6">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="LightboxRatingFlyout"
+                                        Opening="LightboxRatingFlyout_Opening"
+                                        Closed="LightboxRatingFlyout_Closed">
+                                <ToggleMenuFlyoutItem x:Name="LightboxRating5Item" Text="{res:Loc Key=ContextRating5}" Click="LightboxSetRating_Click" Tag="5" />
+                                <ToggleMenuFlyoutItem x:Name="LightboxRating4Item" Text="{res:Loc Key=ContextRating4}" Click="LightboxSetRating_Click" Tag="4" />
+                                <ToggleMenuFlyoutItem x:Name="LightboxRating3Item" Text="{res:Loc Key=ContextRating3}" Click="LightboxSetRating_Click" Tag="3" />
+                                <ToggleMenuFlyoutItem x:Name="LightboxRating2Item" Text="{res:Loc Key=ContextRating2}" Click="LightboxSetRating_Click" Tag="2" />
+                                <ToggleMenuFlyoutItem x:Name="LightboxRating1Item" Text="{res:Loc Key=ContextRating1}" Click="LightboxSetRating_Click" Tag="1" />
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem x:Name="LightboxClearRatingItem" Text="{res:Loc Key=ContextClearRating}" Click="LightboxSetRating_Click" Tag="0" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="{x:Bind ViewModel.LightboxRatingGlyph, Mode=OneWay}" FontSize="13" />
+                            <TextBlock Text="{x:Bind ViewModel.LightboxRatingButtonLabel, Mode=OneWay}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" VerticalAlignment="Center" />
+                    <Button Click="LightboxOpenDefault_Click" Content="{res:Loc Key=InspectorDefaultApp}" RequestedTheme="Dark" />
                     <Button x:Name="LightboxCloseButton" Click="LightboxClose_Click" RequestedTheme="Dark"
                             UseSystemFocusVisuals="False" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxClose}" Padding="10,6">
                         <FontIcon Glyph="&#xE711;" FontSize="14" />

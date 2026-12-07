@@ -448,6 +448,37 @@ public sealed class TagShelfCoreTests : IDisposable
     }
 
     [Fact]
+    public void SortByName_UsesNaturalNumericalOrder()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "natural_sort.db"));
+        var rootDir = Path.Combine(_tempDir, "NaturalSortRoot");
+        Directory.CreateDirectory(rootDir);
+        var root = db.AddRootFolder(rootDir);
+
+        db.UpsertMediaBatch(
+        [
+            NewItem(root.Id, Path.Combine(rootDir, "Name (60).jpg")),
+            NewItem(root.Id, Path.Combine(rootDir, "Name (59).jpg")),
+            NewItem(root.Id, Path.Combine(rootDir, "Name (6).jpg")),
+            NewItem(root.Id, Path.Combine(rootDir, "Name (100).jpg")),
+            NewItem(root.Id, Path.Combine(rootDir, "Name (2).jpg"))
+        ]);
+
+        string[] expectedAsc = ["Name (2).jpg", "Name (6).jpg", "Name (59).jpg", "Name (60).jpg", "Name (100).jpg"];
+        string[] expectedDesc = expectedAsc.Reverse().ToArray();
+
+        var dbAsc = db.QueryMedia(sortField: MediaSortField.Name, sortDescending: false).Select(item => item.FileName).ToArray();
+        var dbDesc = db.QueryMedia(sortField: MediaSortField.Name, sortDescending: true).Select(item => item.FileName).ToArray();
+        var memAsc = db.QueryMedia().OrderBy(item => item, MediaOrdering.CreateComparer(MediaSortField.Name, false)).Select(item => item.FileName).ToArray();
+        var memDesc = db.QueryMedia().OrderBy(item => item, MediaOrdering.CreateComparer(MediaSortField.Name, true)).Select(item => item.FileName).ToArray();
+
+        Assert.Equal(expectedAsc, dbAsc);
+        Assert.Equal(expectedDesc, dbDesc);
+        Assert.Equal(expectedAsc, memAsc);
+        Assert.Equal(expectedDesc, memDesc);
+    }
+
+    [Fact]
     public void ReorderInPlace_ReachesTheTargetOrder_ByMovingOnlyTheDisplacedItems()
     {
         // Whatever the starting order, the list ends up sorted and nothing is lost or duplicated.

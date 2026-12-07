@@ -60,6 +60,7 @@ public sealed class LibraryDatabase : IDisposable
     {
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
+        connection.CreateCollation("NATURAL_NOCASE", MediaOrdering.CompareNames);
         using var pragma = connection.CreateCommand();
         pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
         pragma.ExecuteNonQuery();
@@ -286,6 +287,9 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.LastSelectedTags):
                     settings.LastSelectedTags = value;
                     break;
+                case nameof(AppSettings.LastCollapsedGroups):
+                    settings.LastCollapsedGroups = value;
+                    break;
                 case nameof(AppSettings.LastSelectedFolderPath):
                     settings.LastSelectedFolderPath = string.IsNullOrWhiteSpace(value) ? null : value;
                     break;
@@ -344,6 +348,7 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.LightboxFitSmallImages), settings.LightboxFitSmallImages.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LastViewMode), settings.LastViewMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedTags), settings.LastSelectedTags ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedGroups), settings.LastCollapsedGroups ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedFolderPath), settings.LastSelectedFolderPath ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedRating), settings.LastSelectedRating.HasValue ? settings.LastSelectedRating.Value.ToString() : "-1");
             UpsertSetting(connection, transaction, nameof(AppSettings.KindFilterIndex), settings.KindFilterIndex.ToString());
@@ -1045,12 +1050,12 @@ public sealed class LibraryDatabase : IDisposable
         string whereSql = whereClauses.Count > 0 ? "WHERE " + string.Join(" AND ", whereClauses) : string.Empty;
         string orderSql = sortField switch
         {
-            MediaSortField.Created => $"ORDER BY CASE WHEN m.CreationTimeUtc > 0 THEN m.CreationTimeUtc ELSE m.LastWriteTimeUtc END {dir}, m.FileName COLLATE NOCASE ASC",
-            MediaSortField.Modified => $"ORDER BY m.LastWriteTimeUtc {dir}, m.FileName COLLATE NOCASE ASC",
-            MediaSortField.Dimension => $"ORDER BY (m.Width * m.Height) {dir}, m.FileName COLLATE NOCASE ASC",
-            MediaSortField.Duration => $"ORDER BY m.DurationSeconds {dir}, m.FileName COLLATE NOCASE ASC",
-            MediaSortField.Size => $"ORDER BY m.FileSizeBytes {dir}, m.FileName COLLATE NOCASE ASC",
-            _ => $"ORDER BY m.FileName COLLATE NOCASE {dir}"
+            MediaSortField.Created => $"ORDER BY CASE WHEN m.CreationTimeUtc > 0 THEN m.CreationTimeUtc ELSE m.LastWriteTimeUtc END {dir}, m.FileName COLLATE NATURAL_NOCASE ASC",
+            MediaSortField.Modified => $"ORDER BY m.LastWriteTimeUtc {dir}, m.FileName COLLATE NATURAL_NOCASE ASC",
+            MediaSortField.Dimension => $"ORDER BY (m.Width * m.Height) {dir}, m.FileName COLLATE NATURAL_NOCASE ASC",
+            MediaSortField.Duration => $"ORDER BY m.DurationSeconds {dir}, m.FileName COLLATE NATURAL_NOCASE ASC",
+            MediaSortField.Size => $"ORDER BY m.FileSizeBytes {dir}, m.FileName COLLATE NATURAL_NOCASE ASC",
+            _ => $"ORDER BY m.FileName COLLATE NATURAL_NOCASE {dir}"
         };
 
         command.CommandText = $"""

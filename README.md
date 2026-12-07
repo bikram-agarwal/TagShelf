@@ -46,7 +46,7 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 ### 🔍 Tag-First Browsing & Organization
 - **Sidebar navigation:** Jump straight into **All Media**, **Untagged**, **Tags** (sortable by Count or A–Z, searchable, with `Ctrl+Click` multi-tag AND filtering), **Folders** (with optional subfolder inclusion), or **Ratings** (`5★` down to `1★` + Unrated).
 - **Live search & filtering:** Filter instantaneously by filename or tag, and narrow by media type (**All types**, **Photos**, **Videos**).
-- **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Stars**, or **Tag** (with collapsible sections).
+- **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag** (with collapsible sections).
 - **Sorting:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**.
 - **Live folder watching:** Automatically syncs external file additions, renames, and edits on disk.
 - **Session persistence:** Optionally restores your last active folder, tags, grouping, and sort order on every launch.

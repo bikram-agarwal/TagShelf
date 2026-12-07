@@ -70,7 +70,7 @@
 ### How do search, type, grouping, and sorting work?
 - **Search box:** Filters the current view live by filename or tag name.
 - **Type dropdown:** Narrow to **All types**, **Photos**, or **Videos**.
-- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Stars**, or **Tag**. Click any group header to collapse or expand it.
+- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Ratings**, or **Tag**. Click any group header to collapse or expand it.
 - **Sort dropdown & direction button:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (available when **Videos** is selected), or **Size**.
 - **Top-right sort chips:** When sorting by a non-name field, thumbnails display the sort value at the top-right. In **Card view**, if your primary or secondary card label already displays that exact same field, the redundant top-right chip is hidden automatically.
 
