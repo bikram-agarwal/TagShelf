@@ -1186,13 +1186,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            var paths = targets.Select(t => t.FilePath).ToList();
-            int deleted = _fileOperations.DeleteToRecycleBin(paths);
-            if (IsLightboxOpen) CloseLightbox();
+            var snapshots = targets.Select(t => t.Model).ToList();
+            var records = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
             RefreshAllViews();
-            UpdateSelection([]);
-            InspectorPreviewInvalidated?.Invoke();
-            StatusMessage = Strings.Format(Strings.StatusMovedToRecycleBinFormat, deleted, deleted == 1 ? Strings.WordFileSingular : Strings.WordFilePlural);
+            if (records.Count > 0)
+            {
+                string unit = records.Count == 1 ? Strings.WordFileSingular : Strings.WordFilePlural;
+                string deleteDescription = $"delete {records.Count} {unit}";
+                _undoTimeline.Push(new DeleteUndoEntry(records, deleteDescription));
+                _redoTimeline.Clear();
+                UpdateUndoRedoState();
+
+                string movedText = Strings.Format(Strings.StatusMovedToRecycleBinFormat, records.Count, unit);
+                StatusMessage = Strings.Format(Strings.StatusPostEditUndoHintFormat, movedText);
+            }
         }
         catch (Exception ex)
         {
@@ -1200,10 +1207,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // (which the service has already brought in line with the disk) so deleted files don't linger as tiles.
             try
             {
-                if (IsLightboxOpen) CloseLightbox();
                 RefreshAllViews();
-                UpdateSelection([]);
-                InspectorPreviewInvalidated?.Invoke();
             }
             catch
             {
@@ -1215,15 +1219,60 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task UndoAsync()
     {
-        if (!_editService.CanUndo || IsWriting) return;
+        if (_undoTimeline.Count == 0 || IsWriting) return;
 
+        var entry = _undoTimeline.Pop();
         IsWriting = true;
         FileHandlesReleaseRequested?.Invoke();
         try
         {
+            if (entry is DeleteUndoEntry deleteEntry)
+            {
+                int restored = _fileOperations.RestoreFromRecycleBin(deleteEntry.Records);
+                if (restored > 0)
+                {
+                    _redoTimeline.Push(deleteEntry);
+                    RefreshAllViews();
+                    StatusMessage = Strings.Format(Strings.StatusUndidFormat, deleteEntry.Description);
+                }
+                else
+                {
+                    _undoTimeline.Push(deleteEntry);
+                }
+                UpdateUndoRedoState();
+                return;
+            }
+
+            if (!_editService.CanUndo)
+            {
+                UpdateUndoRedoState();
+                return;
+            }
+
             var label = _editService.NextUndoDescription ?? Strings.StatusLastChangeFallback;
             var result = await _editService.UndoAsync();
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusUndidFormat, label));
+            if (result.SucceededCount > 0)
+            {
+                _redoTimeline.Push(entry);
+            }
+            else
+            {
+                _undoTimeline.Push(entry);
+            }
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusUndidFormat, label), recordMetadataUndo: false);
+        }
+        catch (Exception ex)
+        {
+            if (entry is DeleteUndoEntry)
+            {
+                StatusMessage = ex.Message;
+            }
+            else
+            {
+                _undoTimeline.Push(entry);
+                StatusMessage = ex.Message;
+            }
+            UpdateUndoRedoState();
         }
         finally
         {
@@ -1233,15 +1282,55 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task RedoAsync()
     {
-        if (!_editService.CanRedo || IsWriting) return;
+        if (_redoTimeline.Count == 0 || IsWriting) return;
 
+        var entry = _redoTimeline.Pop();
         IsWriting = true;
         FileHandlesReleaseRequested?.Invoke();
         try
         {
+            if (entry is DeleteUndoEntry deleteEntry)
+            {
+                var snapshots = deleteEntry.Records.Select(record => record.Snapshot).ToList();
+                var freshRecords = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
+                if (freshRecords.Count > 0)
+                {
+                    var updatedEntry = deleteEntry with { Records = freshRecords };
+                    _undoTimeline.Push(updatedEntry);
+                    RefreshAllViews();
+                    StatusMessage = Strings.Format(Strings.StatusRedidFormat, deleteEntry.Description);
+                }
+                else
+                {
+                    _redoTimeline.Push(deleteEntry);
+                }
+                UpdateUndoRedoState();
+                return;
+            }
+
+            if (!_editService.CanRedo)
+            {
+                UpdateUndoRedoState();
+                return;
+            }
+
             var label = _editService.NextRedoDescription ?? Strings.StatusChangeFallback;
             var result = await _editService.RedoAsync();
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusRedidFormat, label));
+            if (result.SucceededCount > 0)
+            {
+                _undoTimeline.Push(entry);
+            }
+            else
+            {
+                _redoTimeline.Push(entry);
+            }
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusRedidFormat, label), recordMetadataUndo: false);
+        }
+        catch (Exception ex)
+        {
+            _redoTimeline.Push(entry);
+            StatusMessage = ex.Message;
+            UpdateUndoRedoState();
         }
         finally
         {
@@ -1358,6 +1447,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // "the timer is running" can't tell the Tick (or the shutdown flush) whether something still needs writing.
     private bool _settingsSavePending;
     private HashSet<string>? _pendingRestoredCollapsedGroups;
+    private readonly Stack<UndoTimelineEntry> _undoTimeline = new();
+    private readonly Stack<UndoTimelineEntry> _redoTimeline = new();
+
+    private abstract record UndoTimelineEntry;
+    private sealed record MetadataUndoEntry : UndoTimelineEntry;
+    private sealed record DeleteUndoEntry(List<RecycledFileRecord> Records, string Description) : UndoTimelineEntry;
 
     /// <summary>Asks for the settings to be written once things have been quiet for a moment (see <c>SettingsSaveDebounceMilliseconds</c>).</summary>
     private void ScheduleSettingsSave()
@@ -1534,7 +1629,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyPostEditRefresh(TagWriteResult result, string successText)
+    private void ApplyPostEditRefresh(TagWriteResult result, string successText, bool recordMetadataUndo = true)
     {
         // 1. Update sidebar counts & summaries without rebuilding MediaItems (prevents full-grid flash)
         var (total, untagged) = _database.GetLibraryCounts();
@@ -1639,6 +1734,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else
         {
             UpdateSelection(SelectedMediaItems.ToList());
+        }
+        if (recordMetadataUndo && result.SucceededCount > 0)
+        {
+            _undoTimeline.Push(new MetadataUndoEntry());
+            _redoTimeline.Clear();
         }
         UpdateUndoRedoState();
         RefreshLightboxPosition();   // an edit can reorder or remove items, which moves the lightbox item within its list
@@ -1904,10 +2004,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateUndoRedoState()
     {
-        CanUndo = _editService.CanUndo;
-        CanRedo = _editService.CanRedo;
-        UndoTooltip = _editService.NextUndoDescription is { } undoDesc ? Strings.Format(Strings.TooltipUndoWithDescriptionFormat, undoDesc) : Strings.TooltipUndo;
-        RedoTooltip = _editService.NextRedoDescription is { } redoDesc ? Strings.Format(Strings.TooltipRedoWithDescriptionFormat, redoDesc) : Strings.TooltipRedo;
+        CanUndo = _undoTimeline.Count > 0;
+        CanRedo = _redoTimeline.Count > 0;
+
+        string? undoDesc = _undoTimeline.Count > 0
+            ? (_undoTimeline.Peek() is DeleteUndoEntry deleteUndo ? deleteUndo.Description : _editService.NextUndoDescription)
+            : null;
+        string? redoDesc = _redoTimeline.Count > 0
+            ? (_redoTimeline.Peek() is DeleteUndoEntry deleteRedo ? deleteRedo.Description : _editService.NextRedoDescription)
+            : null;
+
+        UndoTooltip = undoDesc is not null ? Strings.Format(Strings.TooltipUndoWithDescriptionFormat, undoDesc) : Strings.TooltipUndo;
+        RedoTooltip = redoDesc is not null ? Strings.Format(Strings.TooltipRedoWithDescriptionFormat, redoDesc) : Strings.TooltipRedo;
     }
 
     private void ReloadRootsFromDatabase()
@@ -2382,6 +2490,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// a new view or grouping mode starts with every group expanded.</param>
     private void RebuildGroupedMedia(bool keepCollapsed = false)
     {
+        if (_gridRefreshSuspended) return;
+
         HashSet<string>? collapsedKeys = null;
         if (_pendingRestoredCollapsedGroups is { Count: > 0 })
         {
@@ -2540,6 +2650,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void SyncGroupedMedia()
     {
         var fresh = BuildGroups();
+        if (_pendingRestoredCollapsedGroups is { Count: > 0 })
+        {
+            var restored = _pendingRestoredCollapsedGroups;
+            _pendingRestoredCollapsedGroups = null;
+            foreach (var group in fresh.Where(group => restored.Contains(group.FolderPath)))
+            {
+                group.IsExpanded = false;
+            }
+        }
         var freshByKey = new Dictionary<string, MediaGroup>(fresh.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var group in fresh) freshByKey.TryAdd(group.FolderPath, group);
 

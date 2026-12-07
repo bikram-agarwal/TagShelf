@@ -886,13 +886,17 @@ public sealed partial class MainPage : Page
                     return;
                 case VirtualKey.Delete:
                     args.Handled = true;
-                    if (ViewModel.LightboxItem is { } lightboxTarget)
+                    if (ViewModel.LightboxItem is { } lightboxTarget && !ViewModel.IsWriting)
                     {
-                        await ConfirmAndDeleteItemsAsync(new[] { lightboxTarget });
+                        ViewModel.DeleteFilesToRecycleBin(new[] { lightboxTarget });
                         if (ViewModel.IsLightboxOpen)
                         {
                             DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
                         }
+                    }
+                    else if (ViewModel.IsWriting)
+                    {
+                        ShowStatusToast(Strings.StatusStillSavingPreviousChange);
                     }
                     return;
                 case VirtualKey.Number0:
@@ -979,7 +983,12 @@ public sealed partial class MainPage : Page
                     return;
                 case VirtualKey.Delete:
                     args.Handled = true;
-                    await ConfirmAndDeleteItemsAsync(ViewModel.SelectedMediaItems.ToList());
+                    if (ViewModel.IsWriting)
+                    {
+                        ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+                        return;
+                    }
+                    ViewModel.DeleteFilesToRecycleBin(ViewModel.SelectedMediaItems.ToList());
                     return;
                 case VirtualKey.Number0:
                 case VirtualKey.NumberPad0:
@@ -5815,10 +5824,43 @@ public sealed partial class MainPage : Page
         _draggingMediaItems = null;
     }
 
+    private bool IsInternalDragActive =>
+        _draggingMediaItems is { Count: > 0 } || !string.IsNullOrEmpty(_draggingTagName);
+
+    private void RootGrid_DragOver(object sender, DragEventArgs args)
+    {
+        if (!IsInternalDragActive) return;
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.IsGlyphVisible = false;
+        args.DragUIOverride.IsCaptionVisible = false;
+        args.DragUIOverride.IsContentVisible = true;
+        args.Handled = true;
+    }
+
+    private void RootGrid_Drop(object sender, DragEventArgs args)
+    {
+        if (!IsInternalDragActive) return;
+        args.Handled = true;
+    }
+
+    private void TagsListView_DragOver(object sender, DragEventArgs args)
+    {
+        if (_draggingMediaItems is not { Count: > 0 }) return;
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.IsContentVisible = false;
+        args.DragUIOverride.IsCaptionVisible = false;
+        args.DragUIOverride.IsGlyphVisible = false;
+        args.Handled = true;
+    }
+
+    private static Border? ResolveTagRowBorder(object sender) =>
+        sender is Border border ? border : (sender as Panel)?.Children.OfType<Border>().FirstOrDefault();
+
     private void TagRow_DragOver(object sender, DragEventArgs args)
     {
         if (_draggingMediaItems is not { Count: > 0 } draggedItems ||
-            sender is not Border { DataContext: TagSummaryViewModel tagVm } border)
+            sender is not FrameworkElement { DataContext: TagSummaryViewModel tagVm } ||
+            ResolveTagRowBorder(sender) is not { } border)
         {
             return;
         }
@@ -5834,7 +5876,7 @@ public sealed partial class MainPage : Page
 
     private void TagRow_DragLeave(object sender, DragEventArgs args)
     {
-        if (sender is Border border)
+        if (ResolveTagRowBorder(sender) is { } border)
         {
             border.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
@@ -5842,7 +5884,7 @@ public sealed partial class MainPage : Page
 
     private async void TagRow_Drop(object sender, DragEventArgs args)
     {
-        if (sender is Border border)
+        if (ResolveTagRowBorder(sender) is { } border)
         {
             border.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }

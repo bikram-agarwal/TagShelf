@@ -479,6 +479,64 @@ public sealed class TagShelfCoreTests : IDisposable
     }
 
     [Fact]
+    public void FileOperations_TryParseRecycleInfoFile_ParsesV2Header()
+    {
+        string infoPath = Path.Combine(_tempDir, "$ITEST01.jpg");
+        string expectedOriginal = @"D:\Photos\Holiday\Name (6).jpg";
+        DateTime expectedTime = new(2026, 6, 15, 10, 30, 0, DateTimeKind.Utc);
+        byte[] pathBytes = System.Text.Encoding.Unicode.GetBytes(expectedOriginal + "\0");
+
+        using (var stream = File.Create(infoPath))
+        using (var writer = new BinaryWriter(stream))
+        {
+            writer.Write(2L);                                 // version 2 (Windows 10/11)
+            writer.Write(12345L);                             // original file size
+            writer.Write(expectedTime.ToFileTimeUtc());       // deletion timestamp
+            writer.Write(expectedOriginal.Length + 1);        // char count including null terminator
+            writer.Write(pathBytes);
+        }
+
+        bool parsed = FileOperationsService.TryParseRecycleInfoFile(infoPath, out string originalPath, out DateTime deletedUtc);
+
+        Assert.True(parsed);
+        Assert.Equal(expectedOriginal, originalPath);
+        Assert.Equal(expectedTime, deletedUtc);
+    }
+
+    [Fact]
+    public void FileOperations_DeleteToRecycleBinAndRestore_RoundTripsFileAndDatabase()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "recycle_undo.db"));
+        var rootDir = Path.Combine(_tempDir, "RecycleRoot");
+        Directory.CreateDirectory(rootDir);
+        var root = db.AddRootFolder(rootDir);
+
+        string filePath = Path.Combine(rootDir, "restore_me.jpg");
+        byte[] payload = [0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22, 0x33];
+        File.WriteAllBytes(filePath, payload);
+
+        var item = NewItem(root.Id, filePath, "vacation");
+        item.Rating = 4;
+        db.UpsertMediaBatch([item]);
+
+        var ops = new FileOperationsService(db);
+        var records = ops.DeleteToRecycleBinWithRecords([item]);
+
+        Assert.Single(records);
+        Assert.False(File.Exists(filePath));
+        Assert.Empty(db.QueryMedia());
+
+        int restored = ops.RestoreFromRecycleBin(records);
+
+        Assert.Equal(1, restored);
+        Assert.True(File.Exists(filePath));
+        Assert.Equal(payload, File.ReadAllBytes(filePath));
+        var restoredItem = Assert.Single(db.QueryMedia());
+        Assert.Equal(4, restoredItem.Rating);
+        Assert.Contains("vacation", restoredItem.Tags);
+    }
+
+    [Fact]
     public void ReorderInPlace_ReachesTheTargetOrder_ByMovingOnlyTheDisplacedItems()
     {
         // Whatever the starting order, the list ends up sorted and nothing is lost or duplicated.

@@ -18,12 +18,12 @@
                     <SolidColorBrush x:Key="CenterPaneBackgroundBrush" Color="#FFFFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#0FFFFFFF" />
+                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#202020" />
                     <SolidColorBrush x:Key="SidePaneBackgroundBrush" Color="#D9161616" />
                     <SolidColorBrush x:Key="CenterPaneBackgroundBrush" Color="#E6121212" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#0FFFFFFF" />
+                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#202020" />
                     <SolidColorBrush x:Key="SidePaneBackgroundBrush" Color="#D9161616" />
                     <SolidColorBrush x:Key="CenterPaneBackgroundBrush" Color="#E6121212" />
                 </ResourceDictionary>
@@ -263,7 +263,10 @@
         </ResourceDictionary>
     </Page.Resources>
 
-    <Grid x:Name="RootGrid" Background="Transparent">
+    <Grid x:Name="RootGrid" Background="Transparent"
+          AllowDrop="True"
+          DragOver="RootGrid_DragOver"
+          Drop="RootGrid_Drop">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -418,25 +421,28 @@
                                           SelectionMode="None"
                                           IsItemClickEnabled="True"
                                           CanDragItems="True"
+                                          AllowDrop="True"
+                                          DragOver="TagsListView_DragOver"
                                           DragItemsStarting="TagsListView_DragItemsStarting"
                                           DragItemsCompleted="TagsListView_DragItemsCompleted"
                                           ItemClick="TagsListView_ItemClick">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                            <Setter Property="Padding" Value="0,1" />
+                                            <Setter Property="Padding" Value="0" />
                                             <Setter Property="MinHeight" Value="30" />
                                         </Style>
                                     </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:TagSummaryViewModel">
+                                            <Grid Padding="0,1" Background="Transparent"
+                                                  AllowDrop="True"
+                                                  DragOver="TagRow_DragOver"
+                                                  DragLeave="TagRow_DragLeave"
+                                                  Drop="TagRow_Drop">
                                             <Border CornerRadius="6" Padding="8,4"
                                                     BorderThickness="1.5" BorderBrush="Transparent"
                                                     Background="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowBackground}}"
-                                                    AllowDrop="True"
-                                                    DragOver="TagRow_DragOver"
-                                                    DragLeave="TagRow_DragLeave"
-                                                    Drop="TagRow_Drop"
                                                     PointerEntered="TagRow_PointerEntered"
                                                     PointerExited="TagRow_PointerExited">
                                                 <Grid ColumnSpacing="6">
@@ -481,6 +487,7 @@
                                                     </Border>
                                                 </Grid>
                                             </Border>
+                                            </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
