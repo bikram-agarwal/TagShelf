@@ -19,6 +19,9 @@ public enum LibraryViewMode
     Rating = 4
 }
 
+/// <summary>What a batch rename did: how many files were renamed, and which ones could not be, with the reason.</summary>
+public sealed record RenameResult(int RenamedCount, IReadOnlyList<(string FileName, string Error)> Failures);
+
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly LibraryDatabase _database;
@@ -32,11 +35,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private List<TagSummary> _allTags = [];
     private CancellationTokenSource? _scanCts;
+
+    // Typing in the search box restarts this timer; the grid is rebuilt (a database query plus a new view-model per file)
+    // only once typing pauses, not on every keystroke.
+    private const int SearchDebounceMilliseconds = 250;
+    private readonly DispatcherQueueTimer _searchDebounceTimer;
+
+    // Ctrl+wheel zoom changes the size dozens of times a second; each step only updates the in-memory settings and the
+    // write to the database waits until the wheel stops.
+    private const int SettingsSaveDebounceMilliseconds = 500;
+    private readonly DispatcherQueueTimer _settingsSaveTimer;
+
+    // While the constructor applies the saved sort / group / filter settings, each assignment would rebuild the whole
+    // grid from the database. The one real build happens in InitializeAsync.
+    private bool _gridRefreshSuspended = true;
     private int _lightboxIndex = -1;
     private IReadOnlyList<MediaItemViewModel>? _lightboxScopedItems;
     public bool IsLightboxScoped => _lightboxScopedItems is not null;
 
     public event Action? FolderTreeRebuilt;
+
+    /// <summary>The item the inspector is previewing was replaced or changed under it (a grid rebuild created new item
+    /// objects, or an edit made an online-only file local), so the page must re-read the preview and its selection anchor.</summary>
+    public event Action? InspectorPreviewInvalidated;
+
+    /// <summary>A rebuild of the same view created new item objects while the plain card grid (which keeps its own selection
+    /// and loses it when its items are replaced) was showing, so the page must select these items in it again.</summary>
+    public event Action<IReadOnlyList<MediaItemViewModel>>? CardGridSelectionRestoreRequested;
 
     public ObservableCollection<RootFolder> RootFolders { get; } = [];
     public ObservableCollection<TagSummaryViewModel> FilteredTags { get; } = [];
@@ -102,7 +127,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string MediaSearchQuery
     {
         get => field;
-        set { if (SetProperty(ref field, value)) RefreshMediaGrid(); }
+        set
+        {
+            if (!SetProperty(ref field, value)) return;
+            if (_gridRefreshSuspended) return;
+
+            _searchDebounceTimer.Stop();
+            _searchDebounceTimer.Start();
+        }
+    }
+
+    /// <summary>Applies a search that is still waiting out its pause right now (Enter in the box, or anything that needs the grid to match the query).</summary>
+    public void ApplyPendingSearch()
+    {
+        if (!_searchDebounceTimer.IsRunning) return;
+        _searchDebounceTimer.Stop();
+        RefreshMediaGrid();
     }
 
     public int KindFilterIndex
@@ -277,7 +317,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (Math.Abs(next - TileSizing.Width) < 0.5) return;
         TileSizing.Width = next;
         Settings.ThumbnailSize = next;
-        _database.SaveSettings(Settings);
+        ScheduleSettingsSave();
     }
 
     public string? ActiveFolderPath
@@ -334,7 +374,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public string ScanStatusText { get => field; set => SetProperty(ref field, value); }
     public bool IsWriting { get => field; set => SetProperty(ref field, value); }
-    public string StatusMessage { get => field; set => SetProperty(ref field, value); }
+    // Raises PropertyChanged even when the text is the same as before: the status toast is driven by that notification, so
+    // doing the same thing twice ("Copied file path", "Moved 1 file to Recycle Bin") has to show the toast twice.
+    public string StatusMessage { get => field; set { field = value; OnPropertyChanged(); } }
 
     public bool HasRoots
     {
@@ -381,6 +423,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _dispatcher = dispatcher;
 
+        _searchDebounceTimer = dispatcher.CreateTimer();
+        _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(SearchDebounceMilliseconds);
+        _searchDebounceTimer.IsRepeating = false;
+        _searchDebounceTimer.Tick += (_, _) =>
+        {
+            _searchDebounceTimer.Stop();
+            RefreshMediaGrid();
+        };
+
+        _settingsSaveTimer = dispatcher.CreateTimer();
+        _settingsSaveTimer.Interval = TimeSpan.FromMilliseconds(SettingsSaveDebounceMilliseconds);
+        _settingsSaveTimer.IsRepeating = false;
+        _settingsSaveTimer.Tick += (_, _) => FlushPendingSettingsSave();
+
         var dataDir = AppPaths.GetDataDirectory();
         _database = new LibraryDatabase(Path.Combine(dataDir, "library.db"));
         Settings = _database.LoadSettings();
@@ -425,13 +481,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SortOrderIndex = 0;
         }
 
-        _watcher.FilesChanged += OnExternalFilesChanged;
+        _watcher.ChangesDetected += OnExternalChangesDetected;
+        _gridRefreshSuspended = false;
     }
 
     public async Task InitializeAsync()
     {
         ReloadRootsFromDatabase();
         RestoreLastNavigationState();
+
+        // The first (and, if the scan finds nothing new, only) build of the grid.
         RefreshAllViews();
 
         if (RootFolders.Count > 0)
@@ -484,7 +543,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     Directory.Exists(Settings.LastSelectedFolderPath) &&
                     IsPathWithinAnyRoot(Settings.LastSelectedFolderPath))
                 {
-                    ActiveFolderPath = Settings.LastSelectedFolderPath;
+                    ActiveFolderPath = PathNormalizer.TrimFolder(Settings.LastSelectedFolderPath);
                     ViewMode = LibraryViewMode.Folder;
                 }
                 else
@@ -529,7 +588,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveRatingFilter = null;
         ViewMode = LibraryViewMode.AllMedia;
         PersistNavigationState();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepView: false);
     }
 
     public void SelectUntagged()
@@ -539,7 +598,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveRatingFilter = null;
         ViewMode = LibraryViewMode.Untagged;
         PersistNavigationState();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepView: false);
     }
 
     public void SelectSingleTag(string tagName)
@@ -551,7 +610,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ViewMode = LibraryViewMode.Tags;
         PersistNavigationState();
         UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepView: false);
     }
 
     public void ToggleTagFilter(string tagName)
@@ -574,7 +633,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         PersistNavigationState();
         UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepView: false);
     }
 
     public void RemoveActiveTagFilter(string tagName)
@@ -589,7 +648,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
             PersistNavigationState();
             UpdateSidebarSelectionHighlights();
-            RefreshMediaGrid();
+            RefreshMediaGrid(keepView: false);
         }
     }
 
@@ -601,7 +660,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ViewMode = LibraryViewMode.Folder;
         PersistNavigationState();
         UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepView: false);
     }
 
     public void SelectRating(int rating)
@@ -612,7 +671,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ViewMode = LibraryViewMode.Rating;
         PersistNavigationState();
         UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepView: false);
     }
 
     public IReadOnlyList<string> AllTagNames => _allTags.Select(t => t.Name).ToList();
@@ -642,65 +701,102 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         StatusMessage = $"Removed folder '{root.DisplayName}' from library";
     }
 
-    public async Task RescanAllAsync()
+    /// <summary>
+    /// Starts a scan session: whatever scan is running is told to stop, and the new one becomes "the current scan". Only
+    /// the current scan may touch <see cref="IsScanning"/>, the progress text and the status line — a scan that was
+    /// replaced finishes later (it only notices the cancellation at its next check) and must not switch the indicators off
+    /// while its replacement is still running.
+    /// </summary>
+    private CancellationTokenSource BeginScan(string statusText)
     {
-        _scanCts?.Cancel();
-        _scanCts = new CancellationTokenSource();
-        var token = _scanCts.Token;
+        var session = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _scanCts, session);
+        previous?.Cancel();
 
         IsScanning = true;
-        ScanStatusText = "Scanning folders…";
+        ScanStatusText = statusText;
+        return session;
+    }
+
+    private bool IsCurrentScan(CancellationTokenSource session) => ReferenceEquals(Volatile.Read(ref _scanCts), session);
+
+    private void EndScan(CancellationTokenSource session)
+    {
+        if (!IsCurrentScan(session)) return;
+        IsScanning = false;
+        ScanStatusText = string.Empty;
+    }
+
+    public async Task RescanAllAsync()
+    {
+        var session = BeginScan("Scanning folders…");
         try
         {
             var progress = new Progress<ScanProgress>(report =>
             {
+                if (!IsCurrentScan(session)) return;
                 ScanStatusText = report.TotalFilesDiscovered > 0
                     ? $"Scanning {report.CurrentFolder}: {report.FilesProcessed:N0} / {report.TotalFilesDiscovered:N0}"
                     : $"Scanning {report.CurrentFolder}…";
             });
 
-            await _scanner.ScanAllRootsAsync(progress, token);
+            var result = await _scanner.ScanAllRootsAsync(progress, session.Token);
+            if (!IsCurrentScan(session)) return;
+
             ReloadRootsFromDatabase();
-            RefreshAllViews();
+            // A scan that found everything as it was changes nothing the grid shows; don't rebuild it for nothing.
+            if (result.IndexChanged) RefreshAllViews();
             StatusMessage = $"Library up to date ({TotalMediaCount:N0} items, {_allTags.Count:N0} tags)";
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "Scan cancelled";
+            if (IsCurrentScan(session)) StatusMessage = "Scan cancelled";
+        }
+        catch (Exception ex)
+        {
+            // Callers are async-void event handlers; anything thrown here would end the app.
+            if (IsCurrentScan(session)) StatusMessage = $"Scan failed: {ex.Message}";
         }
         finally
         {
-            IsScanning = false;
-            ScanStatusText = string.Empty;
+            EndScan(session);
         }
     }
 
     private async Task ScanSingleRootAsync(RootFolder root)
     {
-        _scanCts?.Cancel();
-        _scanCts = new CancellationTokenSource();
-        IsScanning = true;
-        ScanStatusText = $"Scanning {root.DisplayName}…";
+        var session = BeginScan($"Scanning {root.DisplayName}…");
         try
         {
             var progress = new Progress<ScanProgress>(report =>
             {
+                if (!IsCurrentScan(session)) return;
                 ScanStatusText = $"Scanning {report.CurrentFolder}: {report.FilesProcessed:N0} / {report.TotalFilesDiscovered:N0}";
             });
 
-            await _scanner.ScanRootAsync(root, progress, _scanCts.Token);
+            await _scanner.ScanRootAsync(root, progress, session.Token);
+            if (!IsCurrentScan(session)) return;
+
             ReloadRootsFromDatabase();
             RefreshAllViews();
-            StatusMessage = $"Scanned '{root.DisplayName}' ({TotalMediaCount:N0} total items)";
+
+            // The folder may have been removed from the library while it was being scanned.
+            StatusMessage = RootFolders.Any(existing => existing.Id == root.Id)
+                ? $"Scanned '{root.DisplayName}' ({TotalMediaCount:N0} total items)"
+                : $"Removed folder '{root.DisplayName}' from library";
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "Scan cancelled";
+            if (IsCurrentScan(session)) StatusMessage = "Scan cancelled";
+        }
+        catch (Exception ex)
+        {
+            // Callers are async-void event handlers; anything thrown here would end the app.
+            if (IsCurrentScan(session)) StatusMessage = $"Scan failed: {ex.Message}";
         }
         finally
         {
-            IsScanning = false;
-            ScanStatusText = string.Empty;
+            EndScan(session);
         }
     }
 
@@ -746,32 +842,71 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshMiscMetadata();
     }
 
+    private int _miscMetadataVersion;
+    private string? _miscMetadataPath;
+
+    private void ClearMiscMetadata()
+    {
+        MiscTitle = string.Empty;
+        MiscSubject = string.Empty;
+        MiscComments = string.Empty;
+        HasAnyMiscMetadata = false;
+    }
+
+    /// <summary>
+    /// Title / subject / comments of the single selected file come from the file itself. Reading them takes the shell's
+    /// property handler (and, for a cloud or network file, can take a while), so it runs in the background; the inspector
+    /// shows them as soon as they arrive, and ignores a read that finished after the selection moved on.
+    /// </summary>
     private void RefreshMiscMetadata()
     {
+        int version = ++_miscMetadataVersion;
+
         if (!IsSingleSelection || PrimarySelectedItem is null)
         {
-            MiscTitle = string.Empty;
-            MiscSubject = string.Empty;
-            MiscComments = string.Empty;
-            HasAnyMiscMetadata = false;
+            _miscMetadataPath = null;
+            ClearMiscMetadata();
             return;
         }
 
+        string path = PrimarySelectedItem.FilePath;
+        bool isCloudOnly = PrimarySelectedItem.IsCloudOnly;
+
+        // A different file: don't show the previous file's text while this one is read. The same file (after an edit):
+        // keep what is shown until the fresh values arrive, so the panel doesn't flicker.
+        if (!string.Equals(_miscMetadataPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            ClearMiscMetadata();
+        }
+        _miscMetadataPath = path;
+
+        _ = LoadMiscMetadataAsync(version, path, isCloudOnly);
+    }
+
+    private async Task LoadMiscMetadataAsync(int version, string path, bool isCloudOnly)
+    {
+        MediaMetadata? meta = null;
         try
         {
-            var meta = _metadataService.ReadMetadata(PrimarySelectedItem.FilePath, PrimarySelectedItem.IsCloudOnly);
-            MiscTitle = meta.Title ?? string.Empty;
-            MiscSubject = meta.Subject ?? string.Empty;
-            MiscComments = meta.Comments ?? string.Empty;
-            HasAnyMiscMetadata = HasMiscTitle || HasMiscSubject || HasMiscComments;
+            meta = await Task.Run(() => _metadataService.ReadMetadata(path, isCloudOnly));
         }
         catch
         {
-            MiscTitle = string.Empty;
-            MiscSubject = string.Empty;
-            MiscComments = string.Empty;
-            HasAnyMiscMetadata = false;
+            // Unreadable right now: show it as having nothing.
         }
+
+        if (version != _miscMetadataVersion) return;   // another file is selected by now
+
+        if (meta is null)
+        {
+            ClearMiscMetadata();
+            return;
+        }
+
+        MiscTitle = meta.Title ?? string.Empty;
+        MiscSubject = meta.Subject ?? string.Empty;
+        MiscComments = meta.Comments ?? string.Empty;
+        HasAnyMiscMetadata = HasMiscTitle || HasMiscSubject || HasMiscComments;
     }
 
     public IReadOnlyList<string> GetTagSuggestions(string query)
@@ -789,11 +924,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             .ToList();
     }
 
+    /// <summary>
+    /// Claims the single write slot. An edit works out its changes from the tags/ratings the grid shows right now and
+    /// writes them on a background thread; a second edit started before the first one has been applied would start
+    /// from stale state (losing the first change) and race it on the same files and the undo history.
+    /// </summary>
+    private bool TryBeginWrite()
+    {
+        if (IsWriting)
+        {
+            StatusMessage = "Still saving the previous change — try again in a moment";
+            return false;
+        }
+
+        IsWriting = true;
+        return true;
+    }
+
     public async Task AddTagToSelectionAsync(string tagName)
     {
         if (SelectedMediaItems.Count == 0 || string.IsNullOrWhiteSpace(tagName)) return;
 
-        IsWriting = true;
+        if (!TryBeginWrite()) return;
         try
         {
             var models = SelectedMediaItems.Select(item => item.Model).ToList();
@@ -810,7 +962,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (SelectedMediaItems.Count == 0 || string.IsNullOrWhiteSpace(tagName)) return;
 
-        IsWriting = true;
+        if (!TryBeginWrite()) return;
         try
         {
             var models = SelectedMediaItems.Select(item => item.Model).ToList();
@@ -830,7 +982,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (targets.Count == 0) return;
 
-        IsWriting = true;
+        if (!TryBeginWrite()) return;
         try
         {
             var models = targets.Select(item => item.Model).ToList();
@@ -847,7 +999,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (targets.Count == 0) return;
 
-        IsWriting = true;
+        if (!TryBeginWrite()) return;
         try
         {
             var models = targets.Select(item => item.Model).ToList();
@@ -865,7 +1017,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(oldTag) || string.IsNullOrWhiteSpace(newTag)) return;
 
-        IsWriting = true;
+        if (!TryBeginWrite()) return;
         try
         {
             var result = await _editService.RenameTagGloballyAsync(oldTag, newTag);
@@ -894,7 +1046,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(tagName)) return;
 
-        IsWriting = true;
+        if (!TryBeginWrite()) return;
         try
         {
             var result = await _editService.DeleteTagGloballyAsync(tagName);
@@ -907,20 +1059,60 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void RenameFile(MediaItemViewModel item, string newFileName)
+    public void RenameFile(MediaItemViewModel item, string newFileName) => RenameFiles(new[] { (item, newFileName) });
+
+    /// <summary>
+    /// Renames several files, then rebuilds the views once (not once per file) and says how it went: how many were
+    /// renamed and, if some were not, how many failed and why. The renamed files end up selected.
+    /// </summary>
+    public RenameResult RenameFiles(IReadOnlyList<(MediaItemViewModel Item, string NewFileName)> renames)
     {
+        var renamedPaths = new List<string>();
+        var failures = new List<(string FileName, string Error)>();
+
+        foreach (var (item, newFileName) in renames)
+        {
+            try
+            {
+                renamedPaths.Add(_fileOperations.RenameFile(item.FilePath, newFileName));
+            }
+            catch (Exception ex)
+            {
+                failures.Add((item.FileName, ex.Message));
+            }
+        }
+
         try
         {
-            var newPath = _fileOperations.RenameFile(item.FilePath, newFileName);
-            RefreshAllViews();
-            var renamedVm = MediaItems.FirstOrDefault(m => m.FilePath.Equals(newPath, StringComparison.OrdinalIgnoreCase));
-            UpdateSelection(renamedVm is not null ? new[] { renamedVm } : Array.Empty<MediaItemViewModel>());
-            StatusMessage = $"Renamed to '{Path.GetFileName(newPath)}'";
+            if (renamedPaths.Count > 0)
+            {
+                RefreshAllViews();
+                var wanted = new HashSet<string>(renamedPaths, StringComparer.OrdinalIgnoreCase);
+                UpdateSelection(MediaItems.Where(item => wanted.Contains(item.FilePath)).ToList());
+                InspectorPreviewInvalidated?.Invoke();
+            }
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Rename failed: {ex.Message}";
+            failures.Add(("(view refresh)", ex.Message));
         }
+
+        if (failures.Count == 0)
+        {
+            StatusMessage = renamedPaths.Count == 1
+                ? $"Renamed to '{Path.GetFileName(renamedPaths[0])}'"
+                : $"Renamed {renamedPaths.Count:N0} files";
+        }
+        else if (renamedPaths.Count == 0)
+        {
+            StatusMessage = $"Rename failed: {failures[0].Error}";
+        }
+        else
+        {
+            StatusMessage = $"Renamed {renamedPaths.Count:N0} of {renames.Count:N0} files — {failures.Count:N0} failed: {failures[0].Error}";
+        }
+
+        return new RenameResult(renamedPaths.Count, failures);
     }
 
     public void DeleteFilesToRecycleBin(IReadOnlyList<MediaItemViewModel> targets)
@@ -934,10 +1126,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (IsLightboxOpen) CloseLightbox();
             RefreshAllViews();
             UpdateSelection([]);
+            InspectorPreviewInvalidated?.Invoke();
             StatusMessage = $"Moved {deleted} file{(deleted == 1 ? "" : "s")} to Recycle Bin";
         }
         catch (Exception ex)
         {
+            // The delete may have gone through for some of the files before failing. Rebuild the grid from the index
+            // (which the service has already brought in line with the disk) so deleted files don't linger as tiles.
+            try
+            {
+                if (IsLightboxOpen) CloseLightbox();
+                RefreshAllViews();
+                UpdateSelection([]);
+                InspectorPreviewInvalidated?.Invoke();
+            }
+            catch
+            {
+                // Keep the original failure as the message the user sees.
+            }
             StatusMessage = $"Delete failed: {ex.Message}";
         }
     }
@@ -1006,28 +1212,51 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return ordered;
     }
 
-    public void OpenLightbox(MediaItemViewModel item, IReadOnlyList<MediaItemViewModel>? scopeItems = null)
+    /// <summary>
+    /// Opens the viewer on <paramref name="item"/>. A file inside a collapsed group is not part of what the viewer steps
+    /// through, so its group is expanded first. Returns false (and leaves nothing half-open) when the file is not in the
+    /// grid at all, e.g. it was removed a moment ago.
+    /// </summary>
+    public bool OpenLightbox(MediaItemViewModel item, IReadOnlyList<MediaItemViewModel>? scopeItems = null)
     {
-        _lightboxScopedItems = scopeItems is { Count: > 1 } ? OrderInActiveDisplayOrder(scopeItems) : null;
-        var list = _lightboxScopedItems ?? GetActiveDisplayOrder();
-        int index = -1;
-        for (int idx = 0; idx < list.Count; idx++)
+        var scoped = scopeItems is { Count: > 1 } ? OrderInActiveDisplayOrder(scopeItems) : null;
+
+        int IndexIn(IReadOnlyList<MediaItemViewModel> list)
         {
-            if (ReferenceEquals(list[idx], item) ||
-                list[idx].FilePath.Equals(item.FilePath, StringComparison.OrdinalIgnoreCase))
+            for (int idx = 0; idx < list.Count; idx++)
             {
-                index = idx;
-                break;
+                if (ReferenceEquals(list[idx], item) ||
+                    list[idx].FilePath.Equals(item.FilePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return idx;
+                }
+            }
+            return -1;
+        }
+
+        var list = scoped ?? GetActiveDisplayOrder();
+        int index = IndexIn(list);
+        if (index < 0 && scoped is null && IsGrouped)
+        {
+            var collapsed = GroupedMediaItems.FirstOrDefault(group => !group.IsExpanded && group.Items.Any(member =>
+                ReferenceEquals(member, item) || member.FilePath.Equals(item.FilePath, StringComparison.OrdinalIgnoreCase)));
+            if (collapsed is not null)
+            {
+                collapsed.IsExpanded = true;
+                list = GetActiveDisplayOrder();
+                index = IndexIn(list);
             }
         }
-        if (index < 0) return;
+        if (index < 0) return false;
 
+        _lightboxScopedItems = scoped;
         _lightboxIndex = index;
         LightboxItem = list[index];
         LightboxCounterText = _lightboxScopedItems is not null
             ? $"{index + 1:N0} / {list.Count:N0} selected"
             : $"{index + 1:N0} / {list.Count:N0}";
         IsLightboxOpen = true;
+        return true;
     }
 
     public void StepLightbox(int delta)
@@ -1052,21 +1281,60 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void PersistCurrentSettings()
     {
+        _settingsSaveTimer.Stop();
+        _settingsSavePending = false;
         _database.SaveSettings(Settings);
+    }
+
+    // Tracked here rather than read off the timer: a one-shot timer is already stopped by the time its Tick runs, so
+    // "the timer is running" can't tell the Tick (or the shutdown flush) whether something still needs writing.
+    private bool _settingsSavePending;
+
+    /// <summary>Asks for the settings to be written once things have been quiet for a moment (see <c>SettingsSaveDebounceMilliseconds</c>).</summary>
+    private void ScheduleSettingsSave()
+    {
+        _settingsSavePending = true;
+        _settingsSaveTimer.Stop();
+        _settingsSaveTimer.Start();
+    }
+
+    /// <summary>Writes settings that are still waiting out their pause (when the pause ends, and when the app closes).</summary>
+    public void FlushPendingSettingsSave()
+    {
+        if (!_settingsSavePending) return;
+        PersistCurrentSettings();
     }
 
     public void SaveSettings(AppSettings updated)
     {
         bool subfolderModeChanged = Settings.IncludeSubfoldersInFolderView != updated.IncludeSubfoldersInFolderView;
+
+        // Same rule ApplyLayoutAppearanceSettings applies: the second label may not repeat the first.
+        int primaryLabel = updated.CardPrimaryLabel;
+        int secondaryLabel = primaryLabel != 0 && primaryLabel == updated.CardSecondaryLabel ? 0 : updated.CardSecondaryLabel;
+        bool layoutChanged =
+            LayoutStyle != Math.Clamp(updated.LayoutStyle, 0, 3) ||
+            TileSizing.ThumbnailScaling != updated.ThumbnailScaling ||
+            TileSizing.CardPrimaryLabel != primaryLabel ||
+            TileSizing.CardSecondaryLabel != secondaryLabel ||
+            TileSizing.HoverLabel != updated.HoverLabel;
+
         Settings = updated;
+        _settingsSaveTimer.Stop();
+        _settingsSavePending = false;
         _database.SaveSettings(updated);
-        ApplyLayoutAppearanceSettings(
-            updated.LayoutStyle,
-            updated.ThumbnailScaling,
-            updated.CardPrimaryLabel,
-            updated.CardSecondaryLabel,
-            updated.HoverLabel);
-        _watcher.UpdateRoots(RootFolders, updated.WatchFoldersForChanges);
+
+        // Saving the dialog with nothing changed in these must not re-label every tile in the library.
+        if (layoutChanged)
+        {
+            ApplyLayoutAppearanceSettings(
+                updated.LayoutStyle,
+                updated.ThumbnailScaling,
+                updated.CardPrimaryLabel,
+                updated.CardSecondaryLabel,
+                updated.HoverLabel);
+        }
+        _watcher.UpdateRoots(RootFolders, updated.WatchFoldersForChanges);   // a no-op when what to watch is unchanged
         if (subfolderModeChanged)
         {
             RebuildFolderTree();
@@ -1091,7 +1359,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SyncRatingSummaries();
 
         // 2. Patch affected MediaItemViewModels in-place so loaded thumbnails stay untouched
-        var byPath = MediaItems.ToDictionary(item => item.FilePath, StringComparer.OrdinalIgnoreCase);
+        var byPath = ToCaseInsensitiveMap(MediaItems, item => item.FilePath);
+
+        // The write also changed the files themselves: they grew, and unless "preserve date modified" is on they were
+        // touched. Size / Modified labels and the Size / Modified / Created sort have to follow.
+        bool fileStampsChanged = false;
+        bool selectedPreviewStale = false;
+        if (result.UpdatedFiles is { Count: > 0 })
+        {
+            foreach (var (path, stamp) in result.UpdatedFiles)
+            {
+                if (byPath.TryGetValue(path, out var stamped) &&
+                    (stamped.Model.FileSizeBytes != stamp.SizeBytes ||
+                     stamped.Model.LastWriteTimeUtc != stamp.LastWriteTimeUtc ||
+                     stamped.Model.IsCloudOnly != stamp.IsCloudOnly))
+                {
+                    // The inspector previews the file itself once it is local, but the shell thumbnail while it is online-only.
+                    if (stamped.ApplyFileStamp(stamp.SizeBytes, stamp.LastWriteTimeUtc, stamp.IsCloudOnly) && stamped.IsSelected)
+                    {
+                        selectedPreviewStale = true;
+                    }
+                    fileStampsChanged = true;
+                }
+            }
+        }
 
         if (result.AppliedTags is { Count: > 0 })
         {
@@ -1117,24 +1408,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        // 3. Remove only items that no longer match the active filter (e.g., Untagged or specific Tag/Rating)
-        var toRemove = MediaItems.Where(item => !MatchesCurrentFilter(item)).ToList();
-        if (toRemove.Count > 0)
+        if (fileStampsChanged)
         {
-            foreach (var item in toRemove)
-            {
-                MediaItems.Remove(item);
-                SelectedMediaItems.Remove(item);
-            }
-            if (IsGrouped)
-            {
-                RebuildGroupedMedia();
-            }
+            ResortAfterFileChange();
+        }
+
+        // 3. Membership. An edit can take files out of the view (untag a file while looking at Untagged) and — most visibly
+        //    with Undo — bring files in that are not shown right now. The index says which of the edited files belong here.
+        bool membershipHandled = ReconcileEditedMembership(result, byPath);
+        if (!membershipHandled && IsGrouped)
+        {
+            // Nothing entered or left the view, but an edit can still change which group an item belongs to
+            // (Group by Stars after a rating change, Group by Tag after a tag change).
+            RegroupEditedItems(result, byPath);
         }
 
         // 4. Refresh inspector state without clearing grid selection
         UpdateSelection(SelectedMediaItems.ToList());
         UpdateUndoRedoState();
+        RefreshLightboxPosition();   // an edit can reorder or remove items, which moves the lightbox item within its list
+        if (selectedPreviewStale)
+        {
+            InspectorPreviewInvalidated?.Invoke();
+        }
 
         if (result.Failures.Count > 0)
         {
@@ -1146,15 +1442,249 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool MatchesCurrentFilter(MediaItemViewModel item)
+    /// <summary>
+    /// Moves the items whose size / modified time just changed to where the active sort now puts them. The SQL ORDER BY
+    /// only runs on a re-query, and a re-query recreates every item (thumbnails, scroll position, collapsed groups), so
+    /// the order is repaired in place — one remove + insert per displaced item, nothing else is touched. Groups keep
+    /// their items in grid order, so each is repaired the same way.
+    /// </summary>
+    private void ResortAfterFileChange()
     {
-        return ViewMode switch
+        var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
+        if (!MediaOrdering.DependsOnFileStamp(sortField)) return;
+
+        var sorted = MediaItems.OrderBy(item => item.Model, MediaOrdering.CreateComparer(sortField, SortDescending)).ToList();   // OrderBy is stable
+        var rank = new Dictionary<MediaItemViewModel, int>(sorted.Count);
+        foreach (var item in sorted)
         {
-            LibraryViewMode.Untagged => item.Model.Tags.Count == 0,
-            LibraryViewMode.Tags => ActiveTags.All(tag => item.Model.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)),
-            LibraryViewMode.Rating => !ActiveRatingFilter.HasValue || item.Model.Rating == ActiveRatingFilter.Value,
-            _ => true
-        };
+            rank[item] = rank.Count;
+        }
+        int RankOf(MediaItemViewModel item) => rank.TryGetValue(item, out int value) ? value : int.MaxValue;
+
+        ListOrdering.ReorderInPlace(MediaItems, RankOf);
+        foreach (var group in GroupedMediaItems)
+        {
+            ListOrdering.ReorderInPlace(group.Items, RankOf);
+        }
+    }
+
+    private const string UnratedGroupLabel = "Unrated";
+    private const string UntaggedGroupLabel = "Untagged";
+    private const string StarsGroupGlyph = "";
+    private const string TagGroupGlyph = "";
+
+    private static string StarsGroupLabel(int rating)
+    {
+        int stars = Math.Clamp(rating, 0, 5);
+        return stars > 0 ? new string('★', stars) + new string('☆', 5 - stars) : UnratedGroupLabel;
+    }
+
+    /// <summary>5★ first, Unrated last — the same order <see cref="RebuildGroupedMedia"/> produces.</summary>
+    private static int CompareStarsGroups(string a, string b) => StarsGroupRank(b).CompareTo(StarsGroupRank(a));
+
+    private static int StarsGroupRank(string label) => label == UnratedGroupLabel ? -1 : label.Count(character => character == '★');
+
+    /// <summary>Alphabetical, "Untagged" last — the same order <see cref="RebuildGroupedMedia"/> produces.</summary>
+    private static int CompareTagGroups(string a, string b)
+    {
+        bool aUntagged = a == UntaggedGroupLabel, bUntagged = b == UntaggedGroupLabel;
+        if (aUntagged || bUntagged) return aUntagged == bUntagged ? 0 : (aUntagged ? 1 : -1);
+        return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Moves the items an edit just changed into the groups they now belong to, in place. A full rebuild would also be
+    /// correct, but it recreates every group, drops the scroll position and re-expands collapsed groups.
+    /// Only the Stars and Tag groupings depend on what an edit changes; every other grouping is left alone.
+    /// </summary>
+    private void RegroupEditedItems(TagWriteResult result, IReadOnlyDictionary<string, MediaItemViewModel> byPath)
+    {
+        Dictionary<MediaItemViewModel, int>? displayOrder = null;
+        Dictionary<MediaItemViewModel, int> DisplayOrder() => displayOrder ??= BuildDisplayOrder();
+
+        if (GroupByMode == 5 && result.AppliedRatings is { Count: > 0 })
+        {
+            foreach (var change in result.AppliedRatings)
+            {
+                if (change.PreviousRating == change.NewRating || !byPath.TryGetValue(change.FilePath, out var item)) continue;
+
+                RemoveFromGroup(item, StarsGroupLabel(change.PreviousRating));
+                AddToGroup(item, StarsGroupLabel(change.NewRating), StarsGroupGlyph, CompareStarsGroups, DisplayOrder());
+            }
+        }
+        else if (GroupByMode == 6 && result.AppliedTags is { Count: > 0 })
+        {
+            foreach (var change in result.AppliedTags)
+            {
+                if (!byPath.TryGetValue(change.FilePath, out var item)) continue;
+
+                var before = new HashSet<string>(change.PreviousTags, StringComparer.OrdinalIgnoreCase);
+                var after = new HashSet<string>(change.NewTags, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var tag in before.Where(tag => !after.Contains(tag)))
+                {
+                    RemoveFromGroup(item, tag);
+                }
+                foreach (var tag in change.NewTags.Where(tag => !before.Contains(tag)))
+                {
+                    AddToGroup(item, tag, TagGroupGlyph, CompareTagGroups, DisplayOrder());
+                }
+
+                if (after.Count == 0 && before.Count > 0)
+                {
+                    AddToGroup(item, UntaggedGroupLabel, TagGroupGlyph, CompareTagGroups, DisplayOrder());
+                }
+                else if (before.Count == 0 && after.Count > 0)
+                {
+                    RemoveFromGroup(item, UntaggedGroupLabel);
+                }
+            }
+        }
+    }
+
+    private Dictionary<MediaItemViewModel, int> BuildDisplayOrder()
+    {
+        var order = new Dictionary<MediaItemViewModel, int>(MediaItems.Count);
+        foreach (var item in MediaItems)
+        {
+            order[item] = order.Count;
+        }
+        return order;
+    }
+
+    private MediaGroup? FindGroup(string key)
+    {
+        foreach (var group in GroupedMediaItems)
+        {
+            if (string.Equals(group.FolderPath, key, StringComparison.OrdinalIgnoreCase)) return group;
+        }
+        return null;
+    }
+
+    private void RemoveFromGroup(MediaItemViewModel item, string key)
+    {
+        var group = FindGroup(key);
+        if (group is null) return;
+
+        group.Items.Remove(item);
+        if (group.Items.Count == 0)
+        {
+            GroupedMediaItems.Remove(group);   // a rebuild never produces empty groups either
+        }
+    }
+
+    private void AddToGroup(MediaItemViewModel item, string key, string glyph, Comparison<string> compareGroups, Dictionary<MediaItemViewModel, int> displayOrder)
+    {
+        var group = FindGroup(key);
+        if (group is null)
+        {
+            int position = GroupedMediaItems.Count;
+            for (int index = 0; index < GroupedMediaItems.Count; index++)
+            {
+                if (compareGroups(key, GroupedMediaItems[index].FolderPath) < 0)
+                {
+                    position = index;
+                    break;
+                }
+            }
+            GroupedMediaItems.Insert(position, new MediaGroup(key, key, glyph, TileSizing, new[] { item }));
+            return;
+        }
+
+        if (group.Items.Contains(item)) return;
+
+        // Keep the group in the grid's current sort order, like a rebuild would.
+        int itemOrder = displayOrder[item];
+        int insertAt = group.Items.Count;
+        for (int index = 0; index < group.Items.Count; index++)
+        {
+            if (displayOrder.TryGetValue(group.Items[index], out int existingOrder) && existingOrder > itemOrder)
+            {
+                insertAt = index;
+                break;
+            }
+        }
+        group.Items.Insert(insertAt, item);
+    }
+
+    /// <summary>Navigation modes and searches whose membership is decided by tags / ratings, which edits change.</summary>
+    private bool ViewMembershipDependsOnEdits =>
+        ViewMode is LibraryViewMode.Untagged or LibraryViewMode.Tags or LibraryViewMode.Rating ||
+        !string.IsNullOrWhiteSpace(MediaSearchQuery);
+
+    private const int MaxEditedFilesToPatch = 5000;
+
+    /// <summary>
+    /// Brings the grid's membership in line with what the index says about the files an edit just touched: files that
+    /// no longer match the view leave, files that now match and are not shown come in (at the place the sort puts them).
+    /// Everything else is left alone, so thumbnails, scroll position and collapsed groups survive.
+    /// </summary>
+    /// <returns>True when files entered or left (the groups were rebuilt in that case); false when nothing changed.</returns>
+    private bool ReconcileEditedMembership(TagWriteResult result, IReadOnlyDictionary<string, MediaItemViewModel> byPath)
+    {
+        if (!ViewMembershipDependsOnEdits) return false;
+
+        var edited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (result.AppliedTags is not null) foreach (var change in result.AppliedTags) edited.Add(change.FilePath);
+        if (result.AppliedRatings is not null) foreach (var change in result.AppliedRatings) edited.Add(change.FilePath);
+        if (edited.Count == 0) return false;
+
+        if (edited.Count > MaxEditedFilesToPatch)
+        {
+            RefreshMediaGrid();   // a query with that many paths is no cheaper than rebuilding the view
+            return true;
+        }
+
+        var belongHere = QueryCurrentView(edited);
+        var belongPaths = new HashSet<string>(belongHere.Select(model => model.FilePath), StringComparer.OrdinalIgnoreCase);
+
+        var leaving = new HashSet<MediaItemViewModel>();
+        foreach (var path in edited)
+        {
+            if (byPath.TryGetValue(path, out var shown) && !belongPaths.Contains(path))
+            {
+                leaving.Add(shown);
+            }
+        }
+
+        var arriving = belongHere.Where(model => !byPath.ContainsKey(model.FilePath)).ToList();
+        if (leaving.Count == 0 && arriving.Count == 0) return false;
+
+        if (leaving.Count > 0)
+        {
+            for (int index = MediaItems.Count - 1; index >= 0; index--)   // one pass instead of an O(n) Remove per file
+            {
+                if (leaving.Contains(MediaItems[index])) MediaItems.RemoveAt(index);
+            }
+            SelectedMediaItems.RemoveAll(leaving.Contains);
+            foreach (var item in leaving) item.IsSelected = false;
+        }
+
+        if (arriving.Count > 0)
+        {
+            var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
+            var comparer = MediaOrdering.CreateComparer(sortField, SortDescending);
+            foreach (var model in arriving)
+            {
+                var vm = new MediaItemViewModel(model, _thumbnailService, TileSizing);
+                vm.UpdateSortValue(sortField);
+
+                // The grid is kept in sort order, so the place for a new file is found by bisection (after equal ones, as the query orders ties).
+                int low = 0, high = MediaItems.Count;
+                while (low < high)
+                {
+                    int middle = (low + high) / 2;
+                    if (comparer.Compare(MediaItems[middle].Model, model) <= 0) low = middle + 1; else high = middle;
+                }
+                MediaItems.Insert(low, vm);
+            }
+        }
+
+        if (IsGrouped)
+        {
+            RebuildGroupedMedia(keepCollapsed: true);
+        }
+        return true;
     }
 
     private void UpdateUndoRedoState()
@@ -1176,8 +1706,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _watcher.UpdateRoots(RootFolders, Settings.WatchFoldersForChanges);
     }
 
+    /// <summary>
+    /// The view can be pointing at a folder that has since gone away — its library folder was removed, or the folder was
+    /// deleted outside the app. Startup already drops such a target; do the same whenever the views are rebuilt, instead
+    /// of leaving an empty "folder" view for a folder the sidebar no longer lists.
+    /// </summary>
+    private void ReconcileNavigationTarget()
+    {
+        if (ViewMode != LibraryViewMode.Folder) return;
+        if (ActiveFolderPath is { Length: > 0 } folder && IsPathWithinAnyRoot(folder) && Directory.Exists(folder)) return;
+
+        ActiveFolderPath = null;
+        ViewMode = LibraryViewMode.AllMedia;
+        PersistNavigationState();
+        UpdateSidebarSelectionHighlights();
+    }
+
     public void RefreshAllViews()
     {
+        ReconcileNavigationTarget();
+
         var (total, untagged) = _database.GetLibraryCounts();
         TotalMediaCount = total;
         UntaggedCount = untagged;
@@ -1251,16 +1799,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void RebuildFolderTree()
     {
         FolderTreeRoots.Clear();
-        var allFilePaths = _database.GetAllFilePaths();
-        var directCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var filePath in allFilePaths)
-        {
-            var dir = Path.GetDirectoryName(filePath);
-            if (string.IsNullOrEmpty(dir)) continue;
-            var normalizedDir = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            directCounts[normalizedDir] = directCounts.TryGetValue(normalizedDir, out var existing) ? existing + 1 : 1;
-        }
+        var directCounts = _database.GetFolderFileCounts();
 
         var distinctDirs = directCounts.Keys
             .OrderBy(dir => dir, StringComparer.OrdinalIgnoreCase)
@@ -1270,7 +1809,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         foreach (var root in RootFolders)
         {
-            var rootPath = root.FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var rootPath = PathNormalizer.TrimFolder(root.FolderPath);
             var rootNode = new FolderTreeNode
             {
                 Name = root.DisplayName,
@@ -1282,7 +1821,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 [rootPath] = rootNode
             };
 
-            var prefix = rootPath + Path.DirectorySeparatorChar;
+            var prefix = PathNormalizer.AsPrefix(rootPath);
             foreach (var dir in distinctDirs)
             {
                 if (!dir.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1318,12 +1857,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private bool IsPathWithinAnyRoot(string folderPath)
     {
-        var normalized = folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         foreach (var root in RootFolders)
         {
-            var rootNormalized = root.FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (normalized.Equals(rootNormalized, StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith(rootNormalized + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (PathNormalizer.IsSameOrInside(root.FolderPath, folderPath))
             {
                 return true;
             }
@@ -1345,6 +1881,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return total;
     }
 
+    /// <summary>
+    /// Like <c>ToDictionary(key, StringComparer.OrdinalIgnoreCase)</c>, but a second entry whose key differs only by case
+    /// is ignored instead of throwing. The database's NOCASE collation folds ASCII only, so it can hand back two names
+    /// (or paths) that .NET considers equal; an exception here would abort startup on every launch.
+    /// </summary>
+    private static Dictionary<string, T> ToCaseInsensitiveMap<T>(IEnumerable<T> source, Func<T, string> keySelector)
+    {
+        var map = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in source)
+        {
+            map.TryAdd(keySelector(item), item);
+        }
+        return map;
+    }
+
     private void ApplySidebarTagFilter()
     {
         var query = TagSearchQuery.Trim();
@@ -1356,7 +1907,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : filtered.OrderByDescending(tag => tag.FileCount).ThenBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase);
 
         var desired = filtered.ToList();
-        var desiredMap = desired.ToDictionary(tag => tag.Name, StringComparer.OrdinalIgnoreCase);
+        var desiredMap = ToCaseInsensitiveMap(desired, tag => tag.Name);
 
         // Remove tags no longer present
         for (int index = FilteredTags.Count - 1; index >= 0; index--)
@@ -1368,7 +1919,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         // Update existing counts in-place and insert/move only when needed (prevents sidebar flash)
-        var existingByName = FilteredTags.ToDictionary(vm => vm.Name, StringComparer.OrdinalIgnoreCase);
+        var existingByName = ToCaseInsensitiveMap(FilteredTags, vm => vm.Name);
         for (int targetIndex = 0; targetIndex < desired.Count; targetIndex++)
         {
             var summary = desired[targetIndex];
@@ -1390,7 +1941,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         UpdateSidebarSelectionHighlights();
     }
 
-    private void RefreshMediaGrid()
+    /// <summary>The files the current view (navigation, search, type filter, sort) shows — optionally limited to some paths.</summary>
+    private List<MediaItem> QueryCurrentView(IReadOnlyCollection<string>? onlyPaths = null)
     {
         MediaKind? kind = KindFilterIndex switch
         {
@@ -1399,8 +1951,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _ => null
         };
 
-        var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
-        var items = _database.QueryMedia(
+        return _database.QueryMedia(
             requiredTags: ViewMode == LibraryViewMode.Tags ? ActiveTags : null,
             untaggedOnly: ViewMode == LibraryViewMode.Untagged,
             ratingFilter: ViewMode == LibraryViewMode.Rating ? ActiveRatingFilter : null,
@@ -1408,8 +1959,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             includeSubfolders: Settings.IncludeSubfoldersInFolderView,
             searchQuery: MediaSearchQuery,
             kindFilter: kind,
-            sortField: sortField,
-            sortDescending: SortDescending);
+            sortField: (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5),
+            sortDescending: SortDescending,
+            onlyPaths: onlyPaths);
+    }
+
+    /// <param name="keepView">True for a rebuild of the same view (sort, filter, search, rescan, external change): the
+    /// selection, the open lightbox and the collapsed groups carry over to the new items. False when the user navigated
+    /// to a different view: the selection is cleared and every group starts expanded.</param>
+    private void RefreshMediaGrid(bool keepView = true)
+    {
+        if (_gridRefreshSuspended) return;
+        _searchDebounceTimer.Stop();   // the grid is about to reflect the latest query anyway
+
+        // A rebuild creates brand-new item objects. Anything that still holds the old ones — the selection (and with it
+        // the inspector) and the lightbox — would keep showing stale copies, so remember what they pointed at by path.
+        var selectedPaths = keepView && SelectedMediaItems.Count > 0
+            ? SelectedMediaItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+        string? lightboxPath = IsLightboxOpen ? LightboxItem?.FilePath : null;
+        var lightboxScopePaths = IsLightboxOpen && _lightboxScopedItems is not null
+            ? _lightboxScopedItems.Select(item => item.FilePath).ToList()
+            : null;
+
+        var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
+        var items = QueryCurrentView();
 
         MediaItems.Clear();
         foreach (var model in items)
@@ -1419,11 +1993,89 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             MediaItems.Add(vm);
         }
 
-        RebuildGroupedMedia();
+        RebuildGroupedMedia(keepCollapsed: keepView);
+        RebindSelection(keepView, selectedPaths);
+        RebindLightbox(lightboxPath, lightboxScopePaths);
     }
 
-    private void RebuildGroupedMedia()
+    /// <summary>
+    /// Points the selection at the freshly built items. The grouped / geometry layouts keep the selection in the
+    /// view-model, so it is moved here. The plain card grid owns its selection and clears it when its items go, so the page
+    /// is asked to select the new items in it again (otherwise a sort change would drop the selection in that layout only).
+    /// </summary>
+    private void RebindSelection(bool keepView, HashSet<string>? selectedPaths)
     {
+        if (!UsesRepeaterSelection)
+        {
+            if (keepView && selectedPaths is { Count: > 0 })
+            {
+                var restored = MediaItems.Where(item => selectedPaths.Contains(item.FilePath)).ToList();
+                if (restored.Count > 0) CardGridSelectionRestoreRequested?.Invoke(restored);
+            }
+            return;
+        }
+        if (SelectedMediaItems.Count == 0) return;
+
+        var next = keepView && selectedPaths is { Count: > 0 }
+            ? MediaItems.Where(item => selectedPaths.Contains(item.FilePath)).ToList()
+            : new List<MediaItemViewModel>();
+
+        UpdateSelection(next);
+        InspectorPreviewInvalidated?.Invoke();
+    }
+
+    private void RebindLightbox(string? lightboxPath, IReadOnlyList<string>? scopePaths)
+    {
+        if (!IsLightboxOpen || lightboxPath is null) return;
+
+        var byPath = ToCaseInsensitiveMap(MediaItems, item => item.FilePath);
+        if (!byPath.TryGetValue(lightboxPath, out var current))
+        {
+            CloseLightbox();   // the file being viewed is gone (deleted or renamed outside the app)
+            return;
+        }
+
+        if (scopePaths is not null)
+        {
+            var scoped = scopePaths.Select(path => byPath.TryGetValue(path, out var item) ? item : null).OfType<MediaItemViewModel>().ToList();
+            _lightboxScopedItems = scoped.Count > 1 ? scoped : null;
+        }
+
+        LightboxItem = current;
+        RefreshLightboxPosition();
+    }
+
+    /// <summary>Recomputes where the lightbox item sits in the list it steps through, and the "3 / 50" counter.</summary>
+    private void RefreshLightboxPosition()
+    {
+        if (!IsLightboxOpen || LightboxItem is null) return;
+
+        var list = _lightboxScopedItems ?? GetActiveDisplayOrder();
+        int index = -1;
+        for (int position = 0; position < list.Count; position++)
+        {
+            if (ReferenceEquals(list[position], LightboxItem))
+            {
+                index = position;
+                break;
+            }
+        }
+        if (index < 0) return;   // an edit moved it out of the list being browsed; it stays on screen until the user steps
+
+        _lightboxIndex = index;
+        LightboxCounterText = _lightboxScopedItems is not null
+            ? $"{index + 1:N0} / {list.Count:N0} selected"
+            : $"{index + 1:N0} / {list.Count:N0}";
+    }
+
+    /// <param name="keepCollapsed">Re-collapse the groups the user had collapsed (matched by group key). Used after edits;
+    /// a new view or grouping mode starts with every group expanded.</param>
+    private void RebuildGroupedMedia(bool keepCollapsed = false)
+    {
+        var collapsedKeys = keepCollapsed
+            ? GroupedMediaItems.Where(group => !group.IsExpanded).Select(group => group.FolderPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
         GroupedMediaItems.Clear();
         if (!IsGrouped) return;
 
@@ -1494,9 +2146,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var group in groups)
                 {
-                    string label = group.Key > 0
-                        ? new string('★', group.Key) + new string('☆', 5 - group.Key)
-                        : "Unrated";
+                    string label = StarsGroupLabel(group.Key);
                     GroupedMediaItems.Add(new MediaGroup(label, label, "\uE734", TileSizing, group));
                 }
                 break;
@@ -1528,14 +2178,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var pair in byTag.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
                 {
-                    GroupedMediaItems.Add(new MediaGroup(pair.Key, pair.Key, "\uE8EC", TileSizing, pair.Value));
+                    GroupedMediaItems.Add(new MediaGroup(pair.Key, pair.Key, TagGroupGlyph, TileSizing, pair.Value));
                 }
 
                 if (untagged.Count > 0)
                 {
-                    GroupedMediaItems.Add(new MediaGroup("Untagged", "Untagged", "\uE8EC", TileSizing, untagged));
+                    GroupedMediaItems.Add(new MediaGroup(UntaggedGroupLabel, UntaggedGroupLabel, TagGroupGlyph, TileSizing, untagged));
                 }
                 break;
+            }
+        }
+
+        if (collapsedKeys is { Count: > 0 })
+        {
+            foreach (var group in GroupedMediaItems.Where(group => collapsedKeys.Contains(group.FolderPath)))
+            {
+                group.IsExpanded = false;
             }
         }
     }
@@ -1583,16 +2241,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private static string FormatRelativeGroupPath(string folderPath, IReadOnlyList<RootFolder> roots, bool includeRootName)
     {
-        var normalizedFolder = folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var normalizedFolder = PathNormalizer.TrimFolder(folderPath);
         foreach (var root in roots)
         {
-            var normalizedRoot = root.FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var normalizedRoot = PathNormalizer.TrimFolder(root.FolderPath);
             if (normalizedFolder.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase))
             {
                 return root.DisplayName;
             }
 
-            var prefix = normalizedRoot + Path.DirectorySeparatorChar;
+            var prefix = PathNormalizer.AsPrefix(normalizedRoot);
             if (normalizedFolder.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 var relative = normalizedFolder[prefix.Length..];
@@ -1630,10 +2288,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnExternalFilesChanged(IReadOnlyDictionary<string, long> changedFiles)
+    private void OnExternalChangesDetected(LibraryChanges changes)
     {
-        foreach (var pair in changedFiles)
+        // Folders first: a folder that was copied or moved in is synced as a whole (every file under it gets indexed),
+        // and a folder that was moved away or deleted has its files dropped from the index.
+        var syncedFolderPrefixes = new List<string>();
+        foreach (var pair in changes.Folders)
         {
+            try
+            {
+                _scanner.SyncFolder(pair.Value, pair.Key);
+                syncedFolderPrefixes.Add(PathNormalizer.AsPrefix(pair.Key));
+            }
+            catch
+            {
+                // Leave it for the next scan.
+            }
+        }
+
+        int fileChanges = 0;
+        foreach (var pair in changes.Files)
+        {
+            // Already covered by the folder sync above.
+            if (syncedFolderPrefixes.Any(prefix => pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) continue;
+
+            fileChanges++;
             try
             {
                 _scanner.ScanSingleFile(pair.Value, pair.Key);
@@ -1644,10 +2323,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        int totalChanges = fileChanges + changes.Folders.Count;
         _dispatcher.TryEnqueue(() =>
         {
             RefreshAllViews();
-            StatusMessage = $"Synced {changedFiles.Count} external file change{(changedFiles.Count == 1 ? "" : "s")}";
+            StatusMessage = $"Synced {totalChanges} external change{(totalChanges == 1 ? "" : "s")}";
         });
     }
 
@@ -1661,6 +2341,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _searchDebounceTimer.Stop();
+        FlushPendingSettingsSave();
         _scanCts?.Cancel();
         _watcher.Dispose();
         _database.Dispose();

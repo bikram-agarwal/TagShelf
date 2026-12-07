@@ -1,4 +1,5 @@
 using TagShelf.Core.Metadata;
+using TagShelf.Core.Models;
 using TagShelf.Core.Scanning;
 using TagShelf.Core.Services;
 using TagShelf.Core.Storage;
@@ -214,6 +215,393 @@ public sealed class TagShelfCoreTests : IDisposable
         Assert.False(loaded.TagsSectionExpanded);
         Assert.False(loaded.FoldersSectionExpanded);
         Assert.False(loaded.RatingsSectionExpanded);
+    }
+
+    [Fact]
+    public async Task Scan_WhenRootIsRemovedMidScan_StopsQuietlyInsteadOfThrowing()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "removed_midscan.db"));
+        var rootDir = Path.Combine(_tempDir, "MidScanRoot");
+        Directory.CreateDirectory(rootDir);
+        for (int index = 0; index < 250; index++)   // more than one 200-row batch
+        {
+            File.WriteAllBytes(Path.Combine(rootDir, $"p{index:D3}.jpg"), [1]);
+        }
+
+        var root = db.AddRootFolder(rootDir);
+        bool removed = false;
+        var metadata = new StubMetadataService
+        {
+            OnRead = _ =>
+            {
+                if (removed) return;
+                removed = true;
+                db.RemoveRootFolder(root.Id);   // the user clicks "Remove" while the scan is running
+            }
+        };
+
+        await new LibraryScanner(db, metadata).ScanRootAsync(root);   // used to throw a foreign-key SqliteException
+
+        Assert.Equal(0, db.GetLibraryCounts().TotalCount);
+        Assert.Empty(db.GetRootFolders());
+    }
+
+    [Fact]
+    public async Task Scan_LeavesOutFilesThatAreLocked_AndIndexesThemOnTheNextScan()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "locked.db"));
+        var rootDir = Path.Combine(_tempDir, "LockedRoot");
+        Directory.CreateDirectory(rootDir);
+        File.WriteAllBytes(Path.Combine(rootDir, "ok.jpg"), [1]);
+        File.WriteAllBytes(Path.Combine(rootDir, "busy.jpg"), [1]);
+        db.AddRootFolder(rootDir);
+
+        bool busy = true;
+        var metadata = new StubMetadataService
+        {
+            OnRead = path =>
+            {
+                if (busy && Path.GetFileName(path) == "busy.jpg")
+                {
+                    throw new FileInUseException(path, unchecked((int)0x80070020));
+                }
+            }
+        };
+        var scanner = new LibraryScanner(db, metadata);
+
+        await scanner.ScanAllRootsAsync();
+        Assert.Equal(["ok.jpg"], db.QueryMedia().Select(item => item.FileName).ToArray());   // not stored as a blank 0x0 entry
+
+        busy = false;
+        await scanner.ScanAllRootsAsync();
+        Assert.Equal(["busy.jpg", "ok.jpg"], db.QueryMedia().Select(item => item.FileName).ToArray());
+    }
+
+    [Fact]
+    public async Task SyncFolder_FollowsAFolderThatWasRenamed_AndIgnoresAMissingRoot()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "sync_folder.db"));
+        var rootDir = Path.Combine(_tempDir, "SyncRoot");
+        var tripDir = Path.Combine(rootDir, "trip");
+        Directory.CreateDirectory(tripDir);
+        File.WriteAllBytes(Path.Combine(tripDir, "a.jpg"), [1]);
+        File.WriteAllBytes(Path.Combine(rootDir, "keep.jpg"), [1]);
+
+        var root = db.AddRootFolder(rootDir);
+        var scanner = new LibraryScanner(db, new StubMetadataService());
+        await scanner.ScanAllRootsAsync();
+        Assert.Equal(2, db.GetLibraryCounts().TotalCount);
+
+        // Renaming a folder in Explorer raises one event for the folder and none for the files inside it.
+        var movedDir = Path.Combine(rootDir, "moved");
+        Directory.Move(tripDir, movedDir);
+        scanner.SyncFolder(root.Id, tripDir);    // old name: its rows must go
+        scanner.SyncFolder(root.Id, movedDir);   // new name: its files must appear
+
+        var paths = db.QueryMedia().Select(item => item.FilePath).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.Equal(
+            [Path.Combine(rootDir, "keep.jpg"), Path.Combine(movedDir, "a.jpg")],
+            paths,
+            StringComparer.OrdinalIgnoreCase);
+
+        // A root whose folder is missing (an unplugged drive) must never be emptied by a folder event.
+        var goneDir = rootDir + "_gone";
+        Directory.Move(rootDir, goneDir);
+        scanner.SyncFolder(root.Id, movedDir);
+        Assert.Equal(2, db.GetLibraryCounts().TotalCount);
+    }
+
+    [Fact]
+    public void DeleteMediaUnderFolder_RemovesOnlyThatFolderAndItsSubfolders()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "subtree.db"));
+        var rootDir = Path.Combine(_tempDir, "SubtreeRoot");
+        Directory.CreateDirectory(rootDir);
+        var root = db.AddRootFolder(rootDir);
+
+        db.UpsertMediaBatch(
+        [
+            NewItem(root.Id, Path.Combine(rootDir, "Photos", "a.jpg")),
+            NewItem(root.Id, Path.Combine(rootDir, "photos", "sub", "c.jpg")),
+            NewItem(root.Id, Path.Combine(rootDir, "Photos2", "b.jpg")),     // shares the prefix, is a different folder
+            NewItem(root.Id, Path.Combine(rootDir, "top.jpg"))
+        ]);
+
+        int deleted = db.DeleteMediaUnderFolder(Path.Combine(rootDir, "PHOTOS"));
+
+        Assert.Equal(2, deleted);
+        Assert.Equal(
+            ["b.jpg", "top.jpg"],
+            db.QueryMedia().Select(item => item.FileName).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    [Fact]
+    public void Tags_ThatDifferOnlyByNonAsciiCase_AreOneTagToTheApp()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "unicode_tags.db"));
+        var rootDir = Path.Combine(_tempDir, "UnicodeRoot");
+        Directory.CreateDirectory(rootDir);
+        var root = db.AddRootFolder(rootDir);
+
+        db.UpsertMediaBatch(
+        [
+            NewItem(root.Id, Path.Combine(rootDir, "one.jpg"), "Élodie"),
+            NewItem(root.Id, Path.Combine(rootDir, "two.jpg"), "élodie"),
+            NewItem(root.Id, Path.Combine(rootDir, "three.jpg"), "élodie")
+        ]);
+
+        // Premise: SQLite's NOCASE does not fold É/é, so the two spellings really are stored as separate tags.
+        var stored = db.QueryMedia().ToDictionary(item => item.FileName, item => item.Tags.Single());
+        Assert.Equal("Élodie", stored["one.jpg"]);
+        Assert.Equal("élodie", stored["two.jpg"]);
+
+        // The sidebar list used to contain both and then threw when it was turned into a case-insensitive dictionary.
+        var summary = Assert.Single(db.GetAllTagSummaries());
+        Assert.Equal("élodie", summary.Name);   // the more-used spelling
+        Assert.Equal(3, summary.FileCount);
+
+        // Filtering by either spelling finds every file.
+        Assert.Equal(3, db.QueryMedia(requiredTags: ["Élodie"]).Count);
+        Assert.Equal(3, db.QueryMedia(requiredTags: ["élodie"]).Count);
+    }
+
+    [Fact]
+    public async Task Undo_WhenNothingCouldBeReverted_KeepsTheActionAvailable()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "undo_keep.db"));
+        var rootDir = Path.Combine(_tempDir, "UndoRoot");
+        Directory.CreateDirectory(rootDir);
+        File.WriteAllBytes(Path.Combine(rootDir, "a.jpg"), [1]);
+        db.AddRootFolder(rootDir);
+
+        var metadata = new StubMetadataService();
+        await new LibraryScanner(db, metadata).ScanAllRootsAsync();
+        var editService = new TagEditService(db, metadata, () => true);
+
+        var added = await editService.AddTagAsync(db.QueryMedia(), "beach");
+        Assert.Equal(1, added.SucceededCount);
+
+        metadata.FailWrites = true;
+        var failedUndo = await editService.UndoAsync();
+        Assert.Equal(0, failedUndo.SucceededCount);
+        Assert.True(editService.CanUndo);     // used to be lost: popped and never put back
+        Assert.False(editService.CanRedo);
+
+        metadata.FailWrites = false;
+        var retried = await editService.UndoAsync();
+        Assert.Equal(1, retried.SucceededCount);
+        Assert.True(editService.CanRedo);
+    }
+
+    [Fact]
+    public void MediaOrdering_PutsItemsInTheSameOrderAsTheDatabaseQuery()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "ordering.db"));
+        var rootDir = Path.Combine(_tempDir, "OrderingRoot");
+        Directory.CreateDirectory(rootDir);
+        var root = db.AddRootFolder(rootDir);
+
+        var baseTime = new DateTime(2024, 5, 1, 12, 0, 0, DateTimeKind.Utc);
+        MediaItem Make(string name, long size, int modifiedDays, int createdDays, int width, int height, double seconds) => new()
+        {
+            RootFolderId = root.Id,
+            FilePath = Path.Combine(rootDir, name),
+            FileName = name,
+            Extension = Path.GetExtension(name),
+            Kind = MediaKind.Photo,
+            FileSizeBytes = size,
+            LastWriteTimeUtc = baseTime.AddDays(modifiedDays),
+            CreationTimeUtc = createdDays < 0 ? default : baseTime.AddDays(createdDays),   // < 0: file has no creation time
+            Width = width,
+            Height = height,
+            DurationSeconds = seconds
+        };
+
+        // Ties on every field, mixed case, and non-ASCII names (SQLite's NOCASE folds A–Z only, so É and é stay apart).
+        db.UpsertMediaBatch(
+        [
+            Make("b.jpg", 500, 3, 1, 100, 100, 0),
+            Make("A.jpg", 500, 3, -1, 200, 50, 0),
+            Make("a2.jpg", 100, 1, 2, 100, 100, 5),
+            Make("B2.jpg", 100, 9, -1, 10, 10, 5),
+            Make("_x.jpg", 900, 1, 1, 640, 480, 12.5),
+            Make("Z.jpg", 900, 9, 4, 640, 480, 12.5),
+            Make("é.jpg", 300, 5, 5, 1, 1, 1),
+            Make("É.jpg", 300, 5, 5, 1, 1, 1),
+            Make("c.jpg", 1, 0, 0, 0, 0, 0)
+        ]);
+
+        var random = new Random(7);
+        foreach (MediaSortField field in Enum.GetValues<MediaSortField>())
+        {
+            foreach (bool descending in new[] { false, true })
+            {
+                var fromDatabase = db.QueryMedia(sortField: field, sortDescending: descending).Select(item => item.FileName).ToArray();
+
+                var scrambled = db.QueryMedia().OrderBy(_ => random.Next()).ToList();
+                var inMemory = scrambled.OrderBy(item => item, MediaOrdering.CreateComparer(field, descending)).Select(item => item.FileName).ToArray();
+
+                Assert.True(fromDatabase.SequenceEqual(inMemory),
+                    $"{field} {(descending ? "descending" : "ascending")}: database gave [{string.Join(", ", fromDatabase)}] but MediaOrdering gave [{string.Join(", ", inMemory)}]");
+            }
+        }
+    }
+
+    [Fact]
+    public void ReorderInPlace_ReachesTheTargetOrder_ByMovingOnlyTheDisplacedItems()
+    {
+        // Whatever the starting order, the list ends up sorted and nothing is lost or duplicated.
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            int count = random.Next(0, 70);
+            var values = Enumerable.Range(0, count).OrderBy(_ => random.Next()).ToList();
+
+            ListOrdering.ReorderInPlace(values, value => value);
+
+            Assert.Equal(Enumerable.Range(0, count), values);
+        }
+
+        // One item whose rank changed costs one remove and one insert, however far it travels.
+        var items = new System.Collections.ObjectModel.ObservableCollection<int>(Enumerable.Range(0, 1000));
+        int events = 0;
+        items.CollectionChanged += (_, _) => events++;
+
+        ListOrdering.ReorderInPlace(items, value => value == 10 ? 5000 : value);   // 10 now belongs at the very end
+        Assert.Equal(2, events);
+        Assert.Equal(10, items[^1]);
+        Assert.Equal(11, items[10]);
+
+        ListOrdering.ReorderInPlace(items, value => value == 10 ? 5000 : value);   // already in order: no events at all
+        Assert.Equal(2, events);
+
+        // A block that all moved together is also a handful of events, not one per item.
+        var block = new System.Collections.ObjectModel.ObservableCollection<int>(Enumerable.Range(0, 1000));
+        events = 0;
+        block.CollectionChanged += (_, _) => events++;
+        ListOrdering.ReorderInPlace(block, value => value < 3 ? value + 2000 : value);   // 0,1,2 now belong at the end
+        Assert.Equal(6, events);
+        Assert.Equal([0, 1, 2], block.Skip(997).ToArray());
+
+        // Equal ranks must neither hang nor drop items.
+        var ties = new List<int> { 3, 1, 3, 2, 1, 3 };
+        ListOrdering.ReorderInPlace(ties, value => value);
+        Assert.Equal([1, 1, 2, 3, 3, 3], ties);
+    }
+
+    [Fact]
+    public async Task Edit_ReportsTheSizeAndModifiedTimeTheFileHasAfterTheWrite()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "stamp.db"));
+        var rootDir = Path.Combine(_tempDir, "StampRoot");
+        Directory.CreateDirectory(rootDir);
+        var filePath = Path.Combine(rootDir, "a.jpg");
+        File.WriteAllBytes(filePath, new byte[10]);
+        db.AddRootFolder(rootDir);
+
+        // Writing metadata grows the file (and, with "preserve date modified" off, touches it) — mimic that.
+        var metadata = new StubMetadataService
+        {
+            OnWrite = path =>
+            {
+                File.WriteAllBytes(path, new byte[250]);
+                File.SetLastWriteTimeUtc(path, new DateTime(2031, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+            }
+        };
+        await new LibraryScanner(db, metadata).ScanAllRootsAsync();
+        var editService = new TagEditService(db, metadata, () => false);
+
+        var rated = await editService.SetRatingAsync(db.QueryMedia(), 4);
+        Assert.Equal(1, rated.SucceededCount);
+
+        var stamp = Assert.Contains(filePath.ToUpperInvariant(), rated.UpdatedFiles!);   // keyed case-insensitively, like paths
+        Assert.Equal(250, stamp.SizeBytes);
+        Assert.Equal(new DateTime(2031, 1, 2, 3, 4, 5, DateTimeKind.Utc), stamp.LastWriteTimeUtc);
+
+        // ...and it is exactly what the index now holds, so a re-query would agree with the in-memory item.
+        var stored = Assert.Single(db.QueryMedia());
+        Assert.Equal(stamp.SizeBytes, stored.FileSizeBytes);
+        Assert.Equal(stamp.LastWriteTimeUtc, stored.LastWriteTimeUtc);
+
+        // Tag edits and undo report it too; a failed write reports nothing for that file.
+        var tagged = await editService.AddTagAsync(db.QueryMedia(), "beach");
+        Assert.Contains(filePath, tagged.UpdatedFiles!);
+
+        metadata.FailWrites = true;
+        var failed = await editService.UndoAsync();
+        Assert.Equal(0, failed.SucceededCount);
+        Assert.Empty(failed.UpdatedFiles!);
+    }
+
+    [Fact]
+    public async Task Edit_OfAnOnlineOnlyFile_ReportsItAsLocalAfterTheWrite_AndTheIndexAgrees()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "cloud.db"));
+        var rootDir = Path.Combine(_tempDir, "CloudRoot");
+        Directory.CreateDirectory(rootDir);
+        var filePath = Path.Combine(rootDir, "a.jpg");
+        File.WriteAllBytes(filePath, new byte[10]);
+        db.AddRootFolder(rootDir);
+
+        var metadata = new StubMetadataService();
+        await new LibraryScanner(db, metadata).ScanAllRootsAsync();
+
+        // The index says the file is an online-only placeholder (as a scan of a OneDrive "free up space" file would).
+        var indexed = Assert.Single(db.QueryMedia());
+        indexed.IsCloudOnly = true;
+        db.UpsertMediaBatch([indexed]);
+        Assert.True(Assert.Single(db.QueryMedia()).IsCloudOnly);
+
+        // Writing to the file hydrates it. The result must say so, and so must the index — not just assume it.
+        var editService = new TagEditService(db, metadata, () => true);
+        var rated = await editService.SetRatingAsync(db.QueryMedia(), 5);
+        Assert.False(Assert.Contains(filePath, rated.UpdatedFiles!).IsCloudOnly);
+        Assert.False(Assert.Single(db.QueryMedia()).IsCloudOnly);
+
+        // The flag is stored as given, in both directions.
+        db.UpdateFileRating(filePath, 2, 10, DateTime.UtcNow, isCloudOnly: true);
+        Assert.True(Assert.Single(db.QueryMedia()).IsCloudOnly);
+        db.UpdateFileTags(filePath, ["beach"], 10, DateTime.UtcNow, isCloudOnly: false);
+        Assert.False(Assert.Single(db.QueryMedia()).IsCloudOnly);
+    }
+
+    private static MediaItem NewItem(long rootId, string filePath, params string[] tags) => new()
+    {
+        RootFolderId = rootId,
+        FilePath = filePath,
+        FileName = Path.GetFileName(filePath),
+        Extension = Path.GetExtension(filePath).ToLowerInvariant(),
+        Kind = MediaKind.Photo,
+        FileSizeBytes = 1,
+        CreationTimeUtc = DateTime.UtcNow,
+        LastWriteTimeUtc = DateTime.UtcNow,
+        Tags = tags.ToList()
+    };
+
+    /// <summary>Metadata service that touches no files, so tests can script reads and failing writes.</summary>
+    private sealed class StubMetadataService : IMetadataService
+    {
+        public Action<string>? OnRead { get; set; }
+        public bool FailWrites { get; set; }
+        public Action<string>? OnWrite { get; set; }
+
+        public MediaMetadata ReadMetadata(string filePath, bool isCloudOnly)
+        {
+            OnRead?.Invoke(filePath);
+            return new MediaMetadata([], null, 16, 16, 0);
+        }
+
+        public void WriteTags(string filePath, IReadOnlyList<string> tags, bool preserveDateModified)
+        {
+            if (FailWrites) throw new IOException("write failed");
+            OnWrite?.Invoke(filePath);
+        }
+
+        public void WriteRating(string filePath, int rating, bool preserveDateModified)
+        {
+            if (FailWrites) throw new IOException("write failed");
+            OnWrite?.Invoke(filePath);
+        }
     }
 
     private static async Task CreateTestImageAsync(string path, Guid encoderId)

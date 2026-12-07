@@ -79,23 +79,42 @@ public sealed class FileOperationsService
         {
             wFunc = FoDelete,
             pFrom = doubleNullList,
-            fFlags = FofAllowUndo | FofNoConfirmation | FofSilent
+            // FOF_NOCONFIRMATION answers every shell prompt with "Yes", including "this file can't be recycled,
+            // delete it permanently?" (network shares, removable drives, files bigger than the Recycle Bin's quota).
+            // FOF_WANTNUKEWARNING takes that one prompt back out of the auto-answer, so a file that can't go to the
+            // Recycle Bin is never destroyed silently.
+            fFlags = FofAllowUndo | FofNoConfirmation | FofSilent | FofWantNukeWarning
         };
 
         int result = SHFileOperation(ref operation);
-        if (result != 0 || operation.fAnyOperationsAborted)
+
+        // Trust the disk, not the return code: the shell may have recycled some files before failing or being
+        // cancelled. Drop the index rows of every file that is really gone so no ghost tiles are left behind.
+        var gonePaths = existingPaths.Where(path => !File.Exists(path)).ToList();
+        if (gonePaths.Count > 0)
         {
-            throw new IOException($"Failed to move file(s) to Recycle Bin (Shell error code {result}).");
+            _database.DeleteMediaByPaths(gonePaths);
         }
 
-        _database.DeleteMediaByPaths(existingPaths);
-        return existingPaths.Count;
+        int remaining = existingPaths.Count - gonePaths.Count;
+        if (remaining > 0)
+        {
+            string outcome = operation.fAnyOperationsAborted && result is 0 or ShellErrorCancelled
+                ? "was cancelled"
+                : $"failed (Shell error code {result})";
+            throw new IOException(
+                $"{remaining} of {existingPaths.Count} file(s) were not moved to the Recycle Bin: the operation {outcome}.");
+        }
+
+        return gonePaths.Count;
     }
 
     private const uint FoDelete = 0x0003;
     private const ushort FofSilent = 0x0004;
     private const ushort FofNoConfirmation = 0x0010;
     private const ushort FofAllowUndo = 0x0040;
+    private const ushort FofWantNukeWarning = 0x4000;
+    private const int ShellErrorCancelled = 0x75; // DE_OPCANCELLED
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ShFileOpStruct

@@ -13,6 +13,19 @@ public enum MediaSortField
     Size = 5
 }
 
+/// <summary>One file's index update after its metadata was written. Null <paramref name="Tags"/> / <paramref name="Rating"/>
+/// leave that part alone; null size / time leave the file stamp alone.</summary>
+/// <param name="RespelledTags">Tags in <paramref name="Tags"/> whose capitalisation was changed on purpose (a rename, or
+/// its undo): the stored tag name takes this spelling.</param>
+public sealed record IndexedFileEdit(
+    string FilePath,
+    IReadOnlyList<string>? Tags,
+    int? Rating,
+    long? SizeBytes,
+    DateTime? LastWriteUtc,
+    bool IsCloudOnly,
+    IReadOnlyList<string>? RespelledTags = null);
+
 public sealed class LibraryDatabase : IDisposable
 {
     private readonly string _connectionString;
@@ -29,11 +42,15 @@ public sealed class LibraryDatabase : IDisposable
             Directory.CreateDirectory(directory);
         }
 
+        // Private cache on purpose. With a shared cache, SQLite locks per table inside the process and a reader that runs
+        // while a scan batch is being written fails at once with "database table is locked" — WAL's promise that readers
+        // never wait for the writer only holds for connections that each have their own cache. Writers are already
+        // serialised by _writeLock, so nothing else needs the sharing.
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
+            Cache = SqliteCacheMode.Private
         }.ToString();
 
         InitializeSchema();
@@ -81,7 +98,8 @@ public sealed class LibraryDatabase : IDisposable
                 );
 
                 CREATE INDEX IF NOT EXISTS IX_MediaFiles_RootFolderId ON MediaFiles(RootFolderId);
-                CREATE INDEX IF NOT EXISTS IX_MediaFiles_DateTaken ON MediaFiles(DateTakenUtc DESC, LastWriteTimeUtc DESC);
+                -- No query orders or filters by date taken; the index only made every insert and update slower.
+                DROP INDEX IF EXISTS IX_MediaFiles_DateTaken;
 
                 CREATE TABLE IF NOT EXISTS Tags (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,6 +128,17 @@ public sealed class LibraryDatabase : IDisposable
             using var indexCmd = connection.CreateCommand();
             indexCmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_MediaFiles_Rating ON MediaFiles(Rating);";
             indexCmd.ExecuteNonQuery();
+
+            // Older versions stored a library folder that is a whole drive as "D:", which Windows reads as "the current
+            // directory on D", not the drive's root. Store it as "D:\" like every other folder is stored in full.
+            // (OR IGNORE: if "D:\" is somehow registered already, the old row is simply left as it is.)
+            using var driveRootCmd = connection.CreateCommand();
+            driveRootCmd.CommandText = """
+                UPDATE OR IGNORE RootFolders
+                SET FolderPath = FolderPath || char(92)
+                WHERE length(FolderPath) = 2 AND substr(FolderPath, 2, 1) = ':';
+                """;
+            driveRootCmd.ExecuteNonQuery();
         }
     }
 
@@ -332,8 +361,8 @@ public sealed class LibraryDatabase : IDisposable
 
     public RootFolder AddRootFolder(string folderPath)
     {
-        var normalized = Path.GetFullPath(folderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var normalizedPrefix = normalized + Path.DirectorySeparatorChar;
+        var normalized = PathNormalizer.NormalizeFolder(folderPath);
+        var normalizedPrefix = PathNormalizer.AsPrefix(normalized);
 
         lock (_writeLock)
         {
@@ -355,8 +384,7 @@ public sealed class LibraryDatabase : IDisposable
 
             // If an ancestor folder is already registered, return it instead of creating a duplicate child root
             var existingAncestor = existingRoots.FirstOrDefault(root =>
-                normalized.StartsWith(root.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar,
-                    StringComparison.OrdinalIgnoreCase));
+                normalized.StartsWith(PathNormalizer.AsPrefix(root.Path), StringComparison.OrdinalIgnoreCase));
 
             string targetPath = existingAncestor.Id > 0 ? existingAncestor.Path : normalized;
 
@@ -475,6 +503,16 @@ public sealed class LibraryDatabase : IDisposable
         return list;
     }
 
+    /// <summary>The folder path of a root, or null when that root has been removed.</summary>
+    public string? GetRootFolderPath(long rootFolderId)
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT FolderPath FROM RootFolders WHERE Id = $id;";
+        command.Parameters.AddWithValue("$id", rootFolderId);
+        return command.ExecuteScalar() as string;
+    }
+
     public void UpdateRootLastScanned(long rootFolderId, DateTime utcNow)
     {
         lock (_writeLock)
@@ -507,22 +545,85 @@ public sealed class LibraryDatabase : IDisposable
         return map;
     }
 
-    public void UpsertMediaBatch(IReadOnlyList<MediaItem> items)
+    /// <summary>
+    /// Inserts or updates the items. Items whose root folder has been removed in the meantime (for example while a
+    /// scan of that folder was still running) are skipped instead of violating the foreign key.
+    /// </summary>
+    /// <returns>False when at least one item was skipped because its root folder no longer exists.</returns>
+    public bool UpsertMediaBatch(IReadOnlyList<MediaItem> items)
     {
-        if (items.Count == 0) return;
+        if (items.Count == 0) return true;
 
         lock (_writeLock)
         {
             using var connection = OpenConnection();
             using var transaction = connection.BeginTransaction();
 
+            // RemoveRootFolder takes the same lock, so a root that exists here still exists when the rows are written.
+            var rootExists = new Dictionary<long, bool>();
+            bool allRootsExist = true;
+
             foreach (var item in items)
             {
+                if (!rootExists.TryGetValue(item.RootFolderId, out bool exists))
+                {
+                    exists = RootFolderExists(connection, transaction, item.RootFolderId);
+                    rootExists[item.RootFolderId] = exists;
+                }
+
+                if (!exists)
+                {
+                    allRootsExist = false;
+                    continue;
+                }
+
                 UpsertMediaItemInternal(connection, transaction, item);
             }
 
             CleanupOrphanTags(connection, transaction);
             transaction.Commit();
+            return allRootsExist;
+        }
+    }
+
+    private static bool RootFolderExists(SqliteConnection connection, SqliteTransaction transaction, long rootFolderId)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT 1 FROM RootFolders WHERE Id = $id;";
+        command.Parameters.AddWithValue("$id", rootFolderId);
+        return command.ExecuteScalar() is not null;
+    }
+
+    /// <summary>Removes every indexed file inside <paramref name="folderPath"/> (any depth). Returns how many rows went.</summary>
+    public int DeleteMediaUnderFolder(string folderPath)
+    {
+        var prefix = PathNormalizer.AsPrefix(folderPath);
+        // Index range [prefix, prefix with its last character incremented): every path that starts with the prefix,
+        // compared with the column's own NOCASE collation, and unlike LIKE it can use the FilePath index.
+        var upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+
+            int deleted;
+            using (var delete = connection.CreateCommand())
+            {
+                delete.Transaction = transaction;
+                delete.CommandText = "DELETE FROM MediaFiles WHERE FilePath >= $lower AND FilePath < $upper;";
+                delete.Parameters.AddWithValue("$lower", prefix);
+                delete.Parameters.AddWithValue("$upper", upperBound);
+                deleted = delete.ExecuteNonQuery();
+            }
+
+            if (deleted > 0)
+            {
+                CleanupOrphanTags(connection, transaction);
+            }
+            transaction.Commit();
+            return deleted;
         }
     }
 
@@ -551,65 +652,105 @@ public sealed class LibraryDatabase : IDisposable
         }
     }
 
-    public void UpdateFileTags(string filePath, IReadOnlyList<string> tags, long? updatedFileSizeBytes = null, DateTime? updatedLastWriteUtc = null)
+    public void UpdateFileTags(string filePath, IReadOnlyList<string> tags, long? updatedFileSizeBytes = null, DateTime? updatedLastWriteUtc = null, bool isCloudOnly = false)
+        => ApplyFileEdits([new IndexedFileEdit(filePath, tags, null, updatedFileSizeBytes, updatedLastWriteUtc, isCloudOnly)]);
+
+    public void UpdateFileRating(string filePath, int rating, long? updatedFileSizeBytes = null, DateTime? updatedLastWriteUtc = null, bool isCloudOnly = false)
+        => ApplyFileEdits([new IndexedFileEdit(filePath, null, rating, updatedFileSizeBytes, updatedLastWriteUtc, isCloudOnly)]);
+
+    /// <summary>
+    /// Records what a batch of metadata writes left on disk — tags, rating, size, modified time, online-only state — in
+    /// one transaction on one connection, with one orphan-tag sweep. (Doing this per file made a 500-file edit open 500
+    /// connections and sweep the tag table 500 times.) Files that are not in the index are skipped.
+    /// </summary>
+    public void ApplyFileEdits(IReadOnlyList<IndexedFileEdit> edits)
     {
+        if (edits.Count == 0) return;
+
         lock (_writeLock)
         {
             using var connection = OpenConnection();
             using var transaction = connection.BeginTransaction();
 
-            long mediaFileId;
-            using (var find = connection.CreateCommand())
+            using var find = connection.CreateCommand();
+            find.Transaction = transaction;
+            find.CommandText = "SELECT Id FROM MediaFiles WHERE FilePath = $path;";
+            var findPath = find.Parameters.Add("$path", SqliteType.Text);
+
+            using var updateStamp = connection.CreateCommand();
+            updateStamp.Transaction = transaction;
+            updateStamp.CommandText = "UPDATE MediaFiles SET FileSizeBytes = $size, LastWriteTimeUtc = $mtime, IsCloudOnly = $cloud WHERE Id = $id;";
+            var stampSize = updateStamp.Parameters.Add("$size", SqliteType.Integer);
+            var stampMtime = updateStamp.Parameters.Add("$mtime", SqliteType.Integer);
+            var stampCloud = updateStamp.Parameters.Add("$cloud", SqliteType.Integer);
+            var stampId = updateStamp.Parameters.Add("$id", SqliteType.Integer);
+
+            using var updateRating = connection.CreateCommand();
+            updateRating.Transaction = transaction;
+            updateRating.CommandText = "UPDATE MediaFiles SET Rating = $rating WHERE Id = $id;";
+            var ratingValue = updateRating.Parameters.Add("$rating", SqliteType.Integer);
+            var ratingId = updateRating.Parameters.Add("$id", SqliteType.Integer);
+
+            bool tagsChanged = false;
+            foreach (var edit in edits)
             {
-                find.Transaction = transaction;
-                find.CommandText = "SELECT Id FROM MediaFiles WHERE FilePath = $path;";
-                find.Parameters.AddWithValue("$path", filePath);
-                var result = find.ExecuteScalar();
-                if (result is null)
+                findPath.Value = edit.FilePath;
+                var found = find.ExecuteScalar();
+                if (found is null) continue;
+                long mediaFileId = Convert.ToInt64(found);
+
+                if (edit.SizeBytes.HasValue && edit.LastWriteUtc.HasValue)
                 {
-                    transaction.Commit();
-                    return;
+                    stampSize.Value = edit.SizeBytes.Value;
+                    stampMtime.Value = edit.LastWriteUtc.Value.Ticks;
+                    stampCloud.Value = edit.IsCloudOnly ? 1 : 0;
+                    stampId.Value = mediaFileId;
+                    updateStamp.ExecuteNonQuery();
                 }
-                mediaFileId = Convert.ToInt64(result);
+
+                if (edit.Rating.HasValue)
+                {
+                    ratingValue.Value = Math.Clamp(edit.Rating.Value, 0, 5);
+                    ratingId.Value = mediaFileId;
+                    updateRating.ExecuteNonQuery();
+                }
+
+                if (edit.Tags is not null)
+                {
+                    ReplaceFileTagsInternal(connection, transaction, mediaFileId, edit.Tags);
+                    tagsChanged = true;
+
+                    if (edit.RespelledTags is { Count: > 0 })
+                    {
+                        foreach (var spelling in edit.RespelledTags)
+                        {
+                            AdoptTagSpelling(connection, transaction, spelling);
+                        }
+                    }
+                }
             }
 
-            if (updatedFileSizeBytes.HasValue && updatedLastWriteUtc.HasValue)
+            if (tagsChanged)
             {
-                using var updateFile = connection.CreateCommand();
-                updateFile.Transaction = transaction;
-                updateFile.CommandText = "UPDATE MediaFiles SET FileSizeBytes = $size, LastWriteTimeUtc = $mtime, IsCloudOnly = 0 WHERE Id = $id;";
-                updateFile.Parameters.AddWithValue("$size", updatedFileSizeBytes.Value);
-                updateFile.Parameters.AddWithValue("$mtime", updatedLastWriteUtc.Value.Ticks);
-                updateFile.Parameters.AddWithValue("$id", mediaFileId);
-                updateFile.ExecuteNonQuery();
+                CleanupOrphanTags(connection, transaction);
             }
-
-            ReplaceFileTagsInternal(connection, transaction, mediaFileId, tags);
-            CleanupOrphanTags(connection, transaction);
             transaction.Commit();
         }
     }
 
-    public void UpdateFileRating(string filePath, int rating, long? updatedFileSizeBytes = null, DateTime? updatedLastWriteUtc = null)
+    /// <summary>
+    /// A tag name is unique ignoring ASCII case, so renaming "summer" to "Summer" finds the existing row and keeps the
+    /// old spelling — the files say "Summer" but the sidebar and every rescan would keep saying "summer". An explicit
+    /// rename (or its undo) calls this so the stored spelling follows what the user chose.
+    /// </summary>
+    private static void AdoptTagSpelling(SqliteConnection connection, SqliteTransaction transaction, string spelling)
     {
-        lock (_writeLock)
-        {
-            using var connection = OpenConnection();
-            using var command = connection.CreateCommand();
-            if (updatedFileSizeBytes.HasValue && updatedLastWriteUtc.HasValue)
-            {
-                command.CommandText = "UPDATE MediaFiles SET Rating = $rating, FileSizeBytes = $size, LastWriteTimeUtc = $mtime, IsCloudOnly = 0 WHERE FilePath = $path;";
-                command.Parameters.AddWithValue("$size", updatedFileSizeBytes.Value);
-                command.Parameters.AddWithValue("$mtime", updatedLastWriteUtc.Value.Ticks);
-            }
-            else
-            {
-                command.CommandText = "UPDATE MediaFiles SET Rating = $rating WHERE FilePath = $path;";
-            }
-            command.Parameters.AddWithValue("$rating", Math.Clamp(rating, 0, 5));
-            command.Parameters.AddWithValue("$path", filePath);
-            command.ExecuteNonQuery();
-        }
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // "Name = $name" uses the column's NOCASE collation and finds the row; the BINARY comparison skips rows already spelled this way.
+        command.CommandText = "UPDATE Tags SET Name = $name WHERE Name = $name AND Name <> $name COLLATE BINARY;";
+        command.Parameters.AddWithValue("$name", spelling);
+        command.ExecuteNonQuery();
     }
 
     public void RenameMediaPath(string oldFilePath, string newFilePath, string newFileName, string newExtension)
@@ -650,18 +791,31 @@ public sealed class LibraryDatabase : IDisposable
         return list;
     }
 
-    public List<string> GetAllFilePaths()
+    /// <summary>
+    /// How many indexed files sit directly in each folder (folder path without trailing separator, drive roots as
+    /// <c>D:\</c>; case-insensitive keys). Counted in SQL, so a library of 100,000 files transfers one row per folder
+    /// instead of every path.
+    /// </summary>
+    public Dictionary<string, int> GetFolderFileCounts()
     {
-        var list = new List<string>();
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT FilePath FROM MediaFiles;";
+        // rtrim(path, path-without-backslashes) strips everything after the last backslash: the file name.
+        command.CommandText = """
+            SELECT rtrim(FilePath, replace(FilePath, char(92), '')) AS Folder, COUNT(*)
+            FROM MediaFiles
+            GROUP BY Folder;
+            """;
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            list.Add(reader.GetString(0));
+            var folder = PathNormalizer.TrimFolder(reader.GetString(0));
+            if (folder.Length == 0) continue;
+            int count = reader.GetInt32(1);
+            counts[folder] = counts.TryGetValue(folder, out var existing) ? existing + count : count;
         }
-        return list;
+        return counts;
     }
 
     public List<TagSummary> GetAllTagSummaries()
@@ -681,7 +835,60 @@ public sealed class LibraryDatabase : IDisposable
         {
             list.Add(new TagSummary(reader.GetString(0), reader.GetInt32(1)));
         }
-        return list;
+
+        // SQLite's NOCASE only folds ASCII, so "Élodie" and "élodie" are two rows here, yet everywhere else in the app
+        // (OrdinalIgnoreCase) they are one tag. Report them as one, keeping the most-used spelling, so no caller ever
+        // sees two names that compare equal.
+        return MergeTagSpellings(list);
+    }
+
+    private static List<TagSummary> MergeTagSpellings(List<TagSummary> summaries)
+    {
+        var byName = new Dictionary<string, TagSummary>(StringComparer.OrdinalIgnoreCase);
+        bool merged = false;
+        foreach (var summary in summaries)   // rows arrive most-used first, so the first spelling seen wins
+        {
+            if (byName.TryGetValue(summary.Name, out var existing))
+            {
+                byName[summary.Name] = existing with { FileCount = existing.FileCount + summary.FileCount };
+                merged = true;
+            }
+            else
+            {
+                byName[summary.Name] = summary;
+            }
+        }
+
+        if (!merged) return summaries;
+
+        return byName.Values
+            .OrderByDescending(summary => summary.FileCount)
+            .ThenBy(summary => summary.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
+    /// All stored spellings that the app treats as the same tag as <paramref name="tag"/>. For ASCII-only names the
+    /// NOCASE column already does this; names with other letters can be stored under several spellings (see
+    /// <see cref="GetAllTagSummaries"/>), and the tag filter has to match all of them.
+    /// </summary>
+    private static List<string> ResolveTagSpellings(SqliteConnection connection, string tag)
+    {
+        var spellings = new List<string> { tag };
+        if (tag.All(character => character < 128)) return spellings;
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Name FROM Tags;";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var name = reader.GetString(0);
+            if (string.Equals(name, tag, StringComparison.OrdinalIgnoreCase) && !spellings.Contains(name, StringComparer.Ordinal))
+            {
+                spellings.Add(name);
+            }
+        }
+        return spellings;
     }
 
     public (int TotalCount, int UntaggedCount) GetLibraryCounts()
@@ -713,12 +920,35 @@ public sealed class LibraryDatabase : IDisposable
         string? searchQuery = null,
         MediaKind? kindFilter = null,
         MediaSortField sortField = MediaSortField.Name,
-        bool sortDescending = false)
+        bool sortDescending = false,
+        IReadOnlyCollection<string>? onlyPaths = null)
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
 
         var whereClauses = new List<string>();
+
+        if (onlyPaths is not null)
+        {
+            // Restrict the query to these files (used to re-check just the files an edit touched against the current view).
+            // Chunked so one IN list never gets long; the chunks are ORed together.
+            if (onlyPaths.Count == 0) return [];
+
+            var chunks = new List<string>();
+            int pathIndex = 0;
+            foreach (var chunk in onlyPaths.Chunk(500))
+            {
+                var names = new List<string>(chunk.Length);
+                foreach (var path in chunk)
+                {
+                    var name = $"$path{pathIndex++}";
+                    names.Add(name);
+                    command.Parameters.AddWithValue(name, path);
+                }
+                chunks.Add($"m.FilePath IN ({string.Join(", ", names)})");
+            }
+            whereClauses.Add("(" + string.Join(" OR ", chunks) + ")");
+        }
 
         if (untaggedOnly)
         {
@@ -728,10 +958,17 @@ public sealed class LibraryDatabase : IDisposable
         {
             for (int index = 0; index < requiredTags.Count; index++)
             {
-                var paramName = $"$tag{index}";
+                var spellings = ResolveTagSpellings(connection, requiredTags[index]);
+                var paramNames = new List<string>(spellings.Count);
+                for (int spelling = 0; spelling < spellings.Count; spelling++)
+                {
+                    var paramName = $"$tag{index}_{spelling}";
+                    paramNames.Add(paramName);
+                    command.Parameters.AddWithValue(paramName, spellings[spelling]);
+                }
+
                 whereClauses.Add(
-                    $"EXISTS (SELECT 1 FROM FileTags ft INNER JOIN Tags t ON t.Id = ft.TagId WHERE ft.MediaFileId = m.Id AND t.Name = {paramName})");
-                command.Parameters.AddWithValue(paramName, requiredTags[index]);
+                    $"EXISTS (SELECT 1 FROM FileTags ft INNER JOIN Tags t ON t.Id = ft.TagId WHERE ft.MediaFileId = m.Id AND t.Name IN ({string.Join(", ", paramNames)}))");
             }
         }
 
@@ -743,8 +980,7 @@ public sealed class LibraryDatabase : IDisposable
 
         if (!string.IsNullOrWhiteSpace(folderFilter))
         {
-            var normalizedFolder = folderFilter.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var prefix = normalizedFolder + Path.DirectorySeparatorChar;
+            var prefix = PathNormalizer.AsPrefix(folderFilter);
             var escapedPrefix = prefix.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
             if (includeSubfolders)
             {

@@ -11,6 +11,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly MainPage _rootPage;
     private readonly TopFrameRowCover _topFrameRowCover;
+    private int _appliedBackdropKind = -1;
 
     public MainWindow()
     {
@@ -49,28 +50,44 @@ public sealed partial class MainWindow : Window
 
     public void ApplyAppearance(int appTheme, int backdropMode)
     {
-        SystemBackdrop = backdropMode switch
+        // Replacing the window's backdrop tears the old one down and builds a new one (the window flickers, and it is
+        // one of the ways a stray line could appear at the window's top edge), so it is only replaced when the chosen
+        // kind actually changed. Every Settings save passes through here, usually with nothing different.
+        int backdropKind = backdropMode is 1 or 2 ? backdropMode : 0;
+        if (backdropKind != _appliedBackdropKind)
         {
-            1 => new MicaBackdrop { Kind = MicaKind.BaseAlt },
-            2 => new DesktopAcrylicBackdrop(),
-            _ => new MicaBackdrop { Kind = MicaKind.Base }
-        };
+            SystemBackdrop = backdropKind switch
+            {
+                1 => new MicaBackdrop { Kind = MicaKind.BaseAlt },
+                2 => new DesktopAcrylicBackdrop(),
+                _ => new MicaBackdrop { Kind = MicaKind.Base }
+            };
+            _appliedBackdropKind = backdropKind;
+        }
 
-        _rootPage.RequestedTheme = appTheme switch
+        var requestedTheme = appTheme switch
         {
             1 => ElementTheme.Light,
             2 => ElementTheme.Dark,
             _ => ElementTheme.Default
         };
+        if (_rootPage.RequestedTheme != requestedTheme)
+        {
+            _rootPage.RequestedTheme = requestedTheme;
+        }
 
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
-            AppWindow.TitleBar.PreferredTheme = appTheme switch
+            var titleBarTheme = appTheme switch
             {
                 1 => TitleBarTheme.Light,
                 2 => TitleBarTheme.Dark,
                 _ => TitleBarTheme.UseDefaultAppMode
             };
+            if (AppWindow.TitleBar.PreferredTheme != titleBarTheme)
+            {
+                AppWindow.TitleBar.PreferredTheme = titleBarTheme;
+            }
         }
 
         Converters.ThemeBrushHelper.CurrentTheme = _rootPage.ActualTheme;

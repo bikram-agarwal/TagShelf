@@ -21,6 +21,48 @@
 
         <ThemeShadow x:Key="SharedFlyoutShadow" />
 
+        <!-- One context menu for every tile (it used to be built again, 19 items deep, for each realized tile).
+             The handlers take the clicked tile from _contextMenuTarget, set on RightTapped, not from the flyout. -->
+        <MenuFlyout x:Key="FileContextFlyout" Opening="FileContextMenu_Opening">
+            <MenuFlyoutItem Text="View" Click="ContextOpenInApp_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutSubItem Text="Open with" Tag="OpenWithSubmenu">
+                <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE7AC;" /></MenuFlyoutSubItem.Icon>
+            </MenuFlyoutSubItem>
+            <MenuFlyoutItem Text="Open file location" Click="ContextOpenLocation_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem Text="Copy file path" Click="ContextCopyPath_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem Text="Tags…" Click="ContextEditTags_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutSubItem Text="Set rating">
+                <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE734;" /></MenuFlyoutSubItem.Icon>
+                <MenuFlyoutItem Text="★★★★★ (5)" Click="ContextSetRating_Click" Tag="5" />
+                <MenuFlyoutItem Text="★★★★☆ (4)" Click="ContextSetRating_Click" Tag="4" />
+                <MenuFlyoutItem Text="★★★☆☆ (3)" Click="ContextSetRating_Click" Tag="3" />
+                <MenuFlyoutItem Text="★★☆☆☆ (2)" Click="ContextSetRating_Click" Tag="2" />
+                <MenuFlyoutItem Text="★☆☆☆☆ (1)" Click="ContextSetRating_Click" Tag="1" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="Clear rating" Click="ContextSetRating_Click" Tag="0" />
+            </MenuFlyoutSubItem>
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem Text="Rename…" Click="ContextRename_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem Text="Delete (Recycle Bin)" Click="ContextDelete_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem Text="Properties" Click="ContextProperties_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+        </MenuFlyout>
+
         <!-- Shared Media Tile Template (used by both Flat and Grouped views, dynamically zoomable via Ctrl+Scroll) -->
         <DataTemplate x:Key="MediaTileTemplate" x:DataType="vm:MediaItemViewModel">
             <Border Width="{x:Bind Sizing.Width, Mode=OneWay}" Height="{x:Bind Sizing.Height, Mode=OneWay}" Margin="4"
@@ -31,48 +73,8 @@
                     RightTapped="MediaTile_RightTapped"
                     PointerEntered="MediaTile_PointerEntered"
                     PointerExited="MediaTile_PointerExited"
-                    Tag="{x:Bind}">
-                <Border.ContextFlyout>
-                    <MenuFlyout Opening="FileContextMenu_Opening">
-                        <MenuFlyoutItem Text="View" Click="ContextOpenInApp_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSubItem Text="Open with" Tag="OpenWithSubmenu">
-                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE7AC;" /></MenuFlyoutSubItem.Icon>
-                        </MenuFlyoutSubItem>
-                        <MenuFlyoutItem Text="Open file location" Click="ContextOpenLocation_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Copy file path" Click="ContextCopyPath_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Tags…" Click="ContextEditTags_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSubItem Text="Set rating">
-                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE734;" /></MenuFlyoutSubItem.Icon>
-                            <MenuFlyoutItem Text="★★★★★ (5)" Click="ContextSetRating_Click" Tag="5" />
-                            <MenuFlyoutItem Text="★★★★☆ (4)" Click="ContextSetRating_Click" Tag="4" />
-                            <MenuFlyoutItem Text="★★★☆☆ (3)" Click="ContextSetRating_Click" Tag="3" />
-                            <MenuFlyoutItem Text="★★☆☆☆ (2)" Click="ContextSetRating_Click" Tag="2" />
-                            <MenuFlyoutItem Text="★☆☆☆☆ (1)" Click="ContextSetRating_Click" Tag="1" />
-                            <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="Clear rating" Click="ContextSetRating_Click" Tag="0" />
-                        </MenuFlyoutSubItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Rename…" Click="ContextRename_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Delete (Recycle Bin)" Click="ContextDelete_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Properties" Click="ContextProperties_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                    </MenuFlyout>
-                </Border.ContextFlyout>
+                    Tag="{x:Bind}"
+                    ContextFlyout="{StaticResource FileContextFlyout}">
 
                 <Grid>
                     <Grid.RowDefinitions>
@@ -119,17 +121,17 @@
                                            MaxLines="1" TextTrimming="CharacterEllipsis" />
                             </Border>
 
-                            <Border Visibility="{x:Bind HasRating, Converter={StaticResource BoolToVisibility}}"
+                            <Border Visibility="{x:Bind HasRating, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                     Background="#AA000000" CornerRadius="4" Padding="5,2"
                                     HorizontalAlignment="Left">
-                                <TextBlock Text="{x:Bind RatingStarsText}" FontSize="10" Foreground="#F0F0F0"
+                                <TextBlock Text="{x:Bind RatingStarsText, Mode=OneWay}" FontSize="10" Foreground="#F0F0F0"
                                            LineHeight="11" LineStackingStrategy="BlockLineHeight"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
                             </Border>
                         </StackPanel>
 
                         <!-- OneDrive cloud-only badge -->
-                        <Border Visibility="{x:Bind IsCloudOnly, Converter={StaticResource BoolToVisibility}}"
+                        <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                 Background="#AA000000" CornerRadius="4" Padding="4,2"
                                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
                                 ToolTipService.ToolTip="OneDrive online-only file">
@@ -171,48 +173,8 @@
                     RightTapped="MediaTile_RightTapped"
                     PointerEntered="MediaTile_PointerEntered"
                     PointerExited="MediaTile_PointerExited"
-                    Tag="{x:Bind}">
-                <Border.ContextFlyout>
-                    <MenuFlyout Opening="FileContextMenu_Opening">
-                        <MenuFlyoutItem Text="View" Click="ContextOpenInApp_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSubItem Text="Open with" Tag="OpenWithSubmenu">
-                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE7AC;" /></MenuFlyoutSubItem.Icon>
-                        </MenuFlyoutSubItem>
-                        <MenuFlyoutItem Text="Open file location" Click="ContextOpenLocation_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Copy file path" Click="ContextCopyPath_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Tags…" Click="ContextEditTags_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSubItem Text="Set rating">
-                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE734;" /></MenuFlyoutSubItem.Icon>
-                            <MenuFlyoutItem Text="★★★★★ (5)" Click="ContextSetRating_Click" Tag="5" />
-                            <MenuFlyoutItem Text="★★★★☆ (4)" Click="ContextSetRating_Click" Tag="4" />
-                            <MenuFlyoutItem Text="★★★☆☆ (3)" Click="ContextSetRating_Click" Tag="3" />
-                            <MenuFlyoutItem Text="★★☆☆☆ (2)" Click="ContextSetRating_Click" Tag="2" />
-                            <MenuFlyoutItem Text="★☆☆☆☆ (1)" Click="ContextSetRating_Click" Tag="1" />
-                            <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="Clear rating" Click="ContextSetRating_Click" Tag="0" />
-                        </MenuFlyoutSubItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Rename…" Click="ContextRename_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Delete (Recycle Bin)" Click="ContextDelete_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Properties" Click="ContextProperties_Click">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                    </MenuFlyout>
-                </Border.ContextFlyout>
+                    Tag="{x:Bind}"
+                    ContextFlyout="{StaticResource FileContextFlyout}">
 
                 <Grid>
                     <FontIcon Glyph="&#xEB9F;" FontSize="28" Opacity="0.25" HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -246,17 +208,17 @@
                                        MaxLines="1" TextTrimming="CharacterEllipsis" />
                         </Border>
 
-                        <Border Visibility="{x:Bind HasRating, Converter={StaticResource BoolToVisibility}}"
+                        <Border Visibility="{x:Bind HasRating, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                 Background="#AA000000" CornerRadius="4" Padding="5,2"
                                 HorizontalAlignment="Left">
-                            <TextBlock Text="{x:Bind RatingStarsText}" FontSize="10" Foreground="#F0F0F0"
+                            <TextBlock Text="{x:Bind RatingStarsText, Mode=OneWay}" FontSize="10" Foreground="#F0F0F0"
                                        LineHeight="11" LineStackingStrategy="BlockLineHeight"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
                         </Border>
                     </StackPanel>
 
                     <!-- OneDrive cloud-only badge -->
-                    <Border Visibility="{x:Bind IsCloudOnly, Converter={StaticResource BoolToVisibility}}"
+                    <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                             Background="#AA000000" CornerRadius="4" Padding="4,2"
                             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
                             ToolTipService.ToolTip="OneDrive online-only file">
@@ -683,6 +645,7 @@
                     </Grid.ColumnDefinitions>
 
                     <TextBox Grid.Column="0" PlaceholderText="Search filenames or tags…"
+                             KeyDown="MediaSearchBox_KeyDown"
                              Text="{x:Bind ViewModel.MediaSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
@@ -772,10 +735,12 @@
                             Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" />
                 </StackPanel>
 
-                <!-- Flat Virtualized Uniform Grid (Card & Tile views) -->
+                <!-- Flat Virtualized Uniform Grid (Card & Tile views).
+                     ItemsSource is assigned in code (SyncFlatItemsSources), here and on FlatGeometryRepeater below: only the
+                     flat view that is showing is bound to MediaItems, so the hidden one neither reacts to every change
+                     nor keeps its tiles (and their thumbnails) alive. -->
                 <GridView x:Name="MediaGridView" Grid.Row="2" Padding="10,4,10,12"
                           Background="Transparent"
-                          ItemsSource="{x:Bind ViewModel.MediaItems, Mode=OneWay}"
                           ItemTemplate="{StaticResource MediaTileTemplate}"
                           SelectionMode="Extended"
                           Loaded="MediaGridView_Loaded"
@@ -827,9 +792,8 @@
                               Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsFlatGeometryGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater x:Name="FlatGeometryRepeater"
-                                   ItemsSource="{x:Bind ViewModel.MediaItems, Mode=OneWay}"
                                    ItemTemplate="{StaticResource GeometryMediaTileTemplate}"
-                                   ElementPrepared="GroupItemsRepeater_ElementPrepared">
+                                   ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing">
                         <ItemsRepeater.Layout>
                             <shell:MediaGalleryLayout x:Name="FlatGeometryLayout"
                                                       LayoutMode="{x:Bind ViewModel.LayoutStyle, Mode=OneWay}"
@@ -866,14 +830,14 @@
                                                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                                                            FontSize="11" FontWeight="SemiBold" LineHeight="13" LineStackingStrategy="BlockLineHeight" />
                                             </Border>
-                                            <TextBlock Text="{x:Bind HeaderText}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind HeaderText, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
 
                                     <Grid Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                         <ItemsRepeater ItemsSource="{x:Bind Items}"
                                                        ItemTemplate="{StaticResource MediaTileTemplate}"
-                                                       ElementPrepared="GroupItemsRepeater_ElementPrepared"
+                                                       ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
                                                        Visibility="{x:Bind Sizing.IsUniformLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                             <ItemsRepeater.Layout>
                                                 <UniformGridLayout MinItemWidth="{x:Bind Sizing.CellWidth, Mode=OneWay}"
@@ -885,7 +849,7 @@
 
                                         <ItemsRepeater ItemsSource="{x:Bind Items}"
                                                        ItemTemplate="{StaticResource GeometryMediaTileTemplate}"
-                                                       ElementPrepared="GroupItemsRepeater_ElementPrepared"
+                                                       ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
                                                        Margin="4,4,4,4"
                                                        Visibility="{x:Bind Sizing.IsGeometryLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                             <ItemsRepeater.Layout>

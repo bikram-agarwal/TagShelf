@@ -28,6 +28,9 @@ public sealed class WindowsPropertyMetadataService : IMetadataService
     private const uint GpsFastPropertiesOnly = 0x8;
     private const uint GpsBestEffort = 0x40;
 
+    private const int HResultSharingViolation = unchecked((int)0x80070020); // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
+    private const int HResultLockViolation = unchecked((int)0x80070021);    // HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION)
+
     private const uint ShcneUpdateItem = 0x00002000;
     private const uint ShcnfPathW = 0x0005;
 
@@ -40,6 +43,12 @@ public sealed class WindowsPropertyMetadataService : IMetadataService
         int hresult = SHGetPropertyStoreFromParsingName(filePath, IntPtr.Zero, flags, IidPropertyStore, out var store);
         if (hresult < 0 || store is null)
         {
+            // A locked file is a temporary condition; don't let it be recorded as "no tags, 0x0" (see FileInUseException).
+            if (hresult is HResultSharingViolation or HResultLockViolation)
+            {
+                throw new FileInUseException(filePath, hresult);
+            }
+
             return new MediaMetadata([], null, 0, 0, 0);
         }
 

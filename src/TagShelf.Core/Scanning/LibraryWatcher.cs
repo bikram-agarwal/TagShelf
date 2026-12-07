@@ -1,8 +1,22 @@
 using System.Collections.Concurrent;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
+using TagShelf.Core.Storage;
 
 namespace TagShelf.Core.Scanning;
+
+/// <summary>
+/// What the watcher noticed since the last batch. Both maps are path -> id of the root folder it belongs to.
+/// </summary>
+/// <param name="Files">Media files that were added, changed, renamed or deleted.</param>
+/// <param name="Folders">
+/// Folders (or whole roots, after the watcher lost events) whose contents must be re-synced. Moving, renaming or
+/// deleting a folder is reported by the OS as one event for the folder, never as events for the files inside it.
+/// Nested folders are already folded into their outermost parent.
+/// </param>
+public sealed record LibraryChanges(
+    IReadOnlyDictionary<string, long> Files,
+    IReadOnlyDictionary<string, long> Folders);
 
 /// <summary>
 /// Watches all configured root folders for external additions, modifications, renames, and deletions,
@@ -10,12 +24,20 @@ namespace TagShelf.Core.Scanning;
 /// </summary>
 public sealed class LibraryWatcher : IDisposable
 {
+    // The default 8 KB buffer overflows (and silently drops events) when a few hundred files land at once.
+    private const int WatcherBufferBytes = 64 * 1024;
+    private const int DebounceMilliseconds = 600;
+
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly ConcurrentDictionary<string, DateTime> _suppressedPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, long> _pendingChanges = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _pendingFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _pendingFolders = new(StringComparer.OrdinalIgnoreCase);
     private readonly Timer _debounceTimer;
+    private int _flushing;
+    private volatile bool _disposed;
+    private string? _watchedSignature;
 
-    public event Action<IReadOnlyDictionary<string, long>>? FilesChanged;
+    public event Action<LibraryChanges>? ChangesDetected;
 
     public LibraryWatcher()
     {
@@ -29,7 +51,19 @@ public sealed class LibraryWatcher : IDisposable
 
     public void UpdateRoots(IReadOnlyList<RootFolder> roots, bool enabled)
     {
+        // Called after every scan and every settings save. Tearing down and recreating every watcher for an unchanged
+        // list loses events in the gap and costs a handle per folder, so only act when what to watch actually changed
+        // (including a folder that has appeared or vanished, e.g. a drive being plugged in).
+        var signature = enabled
+            ? string.Join('|', roots.Select(root => $"{root.Id}:{root.FolderPath}:{(Directory.Exists(root.FolderPath) ? 1 : 0)}"))
+            : null;
+        if (string.Equals(signature, _watchedSignature, StringComparison.Ordinal) && (!enabled || _watchers.Count > 0 || roots.Count == 0))
+        {
+            return;
+        }
+
         StopAll();
+        _watchedSignature = signature;   // after StopAll, which clears it
         if (!enabled) return;
 
         foreach (var root in roots)
@@ -41,19 +75,25 @@ public sealed class LibraryWatcher : IDisposable
                 var watcher = new FileSystemWatcher(root.FolderPath)
                 {
                     IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    // DirectoryName is what makes moving, renaming or deleting a folder visible at all.
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    InternalBufferSize = WatcherBufferBytes,
                     EnableRaisingEvents = true
                 };
 
                 long rootId = root.Id;
-                watcher.Created += (_, args) => QueueChange(args.FullPath, rootId);
-                watcher.Changed += (_, args) => QueueChange(args.FullPath, rootId);
-                watcher.Deleted += (_, args) => QueueChange(args.FullPath, rootId);
+                string rootPath = root.FolderPath;
+                watcher.Created += (_, args) => QueueChange(args.FullPath, rootId, mayBeFolder: true);
+                watcher.Changed += (_, args) => QueueChange(args.FullPath, rootId, mayBeFolder: false);
+                watcher.Deleted += (_, args) => QueueChange(args.FullPath, rootId, mayBeFolder: true);
                 watcher.Renamed += (_, args) =>
                 {
-                    QueueChange(args.OldFullPath, rootId);
-                    QueueChange(args.FullPath, rootId);
+                    QueueChange(args.OldFullPath, rootId, mayBeFolder: true);
+                    QueueChange(args.FullPath, rootId, mayBeFolder: true);
                 };
+                // Buffer overflow (or a dropped network connection): events were lost, so the only safe recovery is to
+                // look at the whole root again.
+                watcher.Error += (_, _) => QueueFolder(rootPath, rootId);
 
                 _watchers.Add(watcher);
             }
@@ -64,37 +104,126 @@ public sealed class LibraryWatcher : IDisposable
         }
     }
 
-    private void QueueChange(string fullPath, long rootId)
+    private void QueueChange(string fullPath, long rootId, bool mayBeFolder)
     {
-        if (!SupportedMediaFormats.IsSupported(Path.GetExtension(fullPath))) return;
+        if (_disposed) return;
 
-        if (_suppressedPaths.TryGetValue(fullPath, out var expiresUtc))
+        if (SupportedMediaFormats.IsSupported(Path.GetExtension(fullPath)))
         {
-            if (DateTime.UtcNow <= expiresUtc) return;
-            _suppressedPaths.TryRemove(fullPath, out _);
+            if (_suppressedPaths.TryGetValue(fullPath, out var expiresUtc))
+            {
+                if (DateTime.UtcNow <= expiresUtc) return;
+                _suppressedPaths.TryRemove(fullPath, out _);
+            }
+
+            _pendingFiles[fullPath] = rootId;
+            ArmTimer();
+            return;
         }
 
-        _pendingChanges[fullPath] = rootId;
-        _debounceTimer.Change(600, Timeout.Infinite);
+        // Not a media file, so it might be a folder that was created, renamed, moved in/out or deleted. A path without
+        // an extension is treated as one, and so is anything that exists as a directory. (A deleted or renamed-away
+        // folder whose name contains a dot can't be told from a file any more; it is picked up by the next scan.)
+        // "Changed" is ignored for folders: it fires for every file added inside, which would rescan constantly.
+        if (mayBeFolder && (!Path.HasExtension(fullPath) || Directory.Exists(fullPath)))
+        {
+            QueueFolder(fullPath, rootId);
+        }
+    }
+
+    private void QueueFolder(string folderPath, long rootId)
+    {
+        if (_disposed) return;
+        _pendingFolders[folderPath] = rootId;
+        ArmTimer();
+    }
+
+    private void ArmTimer()
+    {
+        try
+        {
+            _debounceTimer.Change(DebounceMilliseconds, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Shutting down; nobody is listening any more.
+        }
     }
 
     private void FlushPendingChanges(object? state)
     {
-        if (_pendingChanges.IsEmpty) return;
+        if (_disposed) return;
 
-        var snapshot = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in _pendingChanges)
+        // A batch can take a while to process (a folder sync reads metadata). Don't run two at once;
+        // come back once the running one is done.
+        if (Interlocked.Exchange(ref _flushing, 1) == 1)
         {
-            if (_pendingChanges.TryRemove(pair.Key, out var rootId))
+            ArmTimer();
+            return;
+        }
+
+        try
+        {
+            if (_pendingFiles.IsEmpty && _pendingFolders.IsEmpty) return;
+
+            var folders = CollapseNestedFolders(DrainPending(_pendingFolders));
+            var files = DrainPending(_pendingFiles);
+
+            if (files.Count > 0 || folders.Count > 0)
+            {
+                try
+                {
+                    ChangesDetected?.Invoke(new LibraryChanges(files, folders));
+                }
+                catch
+                {
+                    // This runs on a timer thread, where an escaping exception would take the whole process down.
+                    // A failed sync is picked up again by the next scan.
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _flushing, 0);
+        }
+    }
+
+    private static Dictionary<string, long> DrainPending(ConcurrentDictionary<string, long> pending)
+    {
+        var snapshot = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in pending)
+        {
+            if (pending.TryRemove(pair.Key, out var rootId))
             {
                 snapshot[pair.Key] = rootId;
             }
         }
+        return snapshot;
+    }
 
-        if (snapshot.Count > 0)
+    /// <summary>
+    /// Drops every folder that lies inside another folder of the same batch: syncing the outer folder already covers it,
+    /// and a copied folder tree otherwise produces one event (and one sync) per subfolder.
+    /// </summary>
+    private static Dictionary<string, long> CollapseNestedFolders(Dictionary<string, long> folders)
+    {
+        if (folders.Count < 2) return folders;
+
+        var kept = new List<string>();
+        var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+
+        // Shortest paths first, so a parent is always seen before anything inside it.
+        foreach (var path in folders.Keys.OrderBy(path => path.Length))
         {
-            FilesChanged?.Invoke(snapshot);
+            var withSeparator = PathNormalizer.AsPrefix(path);
+            bool covered = kept.Any(parent => withSeparator.StartsWith(parent, StringComparison.OrdinalIgnoreCase));
+            if (covered) continue;
+
+            kept.Add(withSeparator);
+            result[path] = folders[path];
         }
+
+        return result;
     }
 
     public void StopAll()
@@ -105,11 +234,14 @@ public sealed class LibraryWatcher : IDisposable
             watcher.Dispose();
         }
         _watchers.Clear();
+        _watchedSignature = null;
     }
 
     public void Dispose()
     {
-        _debounceTimer.Dispose();
+        // Stop the event sources first; only then is it safe to dispose the timer they arm.
+        _disposed = true;
         StopAll();
+        _debounceTimer.Dispose();
     }
 }

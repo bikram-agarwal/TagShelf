@@ -62,6 +62,7 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
     private sealed class LayoutState
     {
         public Rect[] Boxes { get; set; } = [];
+        public double[]? Ratios { get; set; }
         public double ContainerHeight { get; set; }
         public double LastWidth { get; set; } = -1;
         public int LastItemCount { get; set; } = -1;
@@ -123,11 +124,19 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
 
         if (needsRecompute)
         {
-            var ratios = new double[itemCount];
-            for (int idx = 0; idx < itemCount; idx++)
+            // The aspect ratios only change with the items. A width, size or mode change (dragging the window edge or the
+            // sidebar splitter fires one per frame) re-places the boxes from the ratios already read, instead of asking
+            // the repeater for every item again.
+            if (state.IsDirty || state.Ratios is null || state.Ratios.Length != itemCount)
             {
-                ratios[idx] = GetAspectRatio(context.GetItemAt(idx));
+                var read = new double[itemCount];
+                for (int idx = 0; idx < itemCount; idx++)
+                {
+                    read[idx] = GetAspectRatio(context.GetItemAt(idx));
+                }
+                state.Ratios = read;
             }
+            var ratios = state.Ratios;
 
             if (mode == 3)
             {

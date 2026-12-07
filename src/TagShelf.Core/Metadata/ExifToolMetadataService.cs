@@ -8,11 +8,66 @@ namespace TagShelf.Core.Metadata;
 /// </summary>
 public sealed class ExifToolMetadataService
 {
-    private readonly Func<string?> _customPathResolver;
+    /// <summary>How long one ExifTool run may take before it is killed. ExifTool writes to a temporary file and swaps it in
+    /// at the end, so stopping it half way leaves the original untouched.</summary>
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(3);
 
-    public ExifToolMetadataService(Func<string?> customPathResolver)
+    private readonly Func<string?> _customPathResolver;
+    private readonly TimeSpan _timeout;
+
+    public ExifToolMetadataService(Func<string?> customPathResolver, TimeSpan? timeout = null)
     {
         _customPathResolver = customPathResolver;
+        _timeout = timeout ?? DefaultTimeout;
+    }
+
+    private static ProcessStartInfo CreateStartInfo(string exifToolPath, bool preserveDateModified)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = exifToolPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        startInfo.ArgumentList.Add("-overwrite_original");
+        if (preserveDateModified)
+        {
+            startInfo.ArgumentList.Add("-P");
+        }
+        return startInfo;
+    }
+
+    /// <summary>
+    /// Runs ExifTool to completion. Its output is drained as it runs (a full pipe would otherwise stall it for good), and
+    /// a run that outlasts the timeout — a file another program holds, a cloud file that never finishes downloading —
+    /// is killed together with anything it started, instead of leaving the edit hanging forever.
+    /// </summary>
+    private void Run(ProcessStartInfo startInfo)
+    {
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start exiftool.exe.");
+
+        var stdOut = process.StandardOutput.ReadToEndAsync();
+        var stdErr = process.StandardError.ReadToEndAsync();
+
+        if (!process.WaitForExit(_timeout))
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* it may have just exited */ }
+            process.WaitForExit();
+            throw new TimeoutException($"ExifTool did not finish within {_timeout.TotalSeconds:0} seconds and was stopped; the file was not changed.");
+        }
+
+        process.WaitForExit();   // lets the output readers finish
+        stdOut.GetAwaiter().GetResult();
+        var errorText = stdErr.GetAwaiter().GetResult();
+
+        if (process.ExitCode != 0)
+        {
+            throw new IOException($"ExifTool failed (exit {process.ExitCode}): {errorText.Trim()}");
+        }
     }
 
     public string? FindExecutablePath()
@@ -53,20 +108,7 @@ public sealed class ExifToolMetadataService
                 "Install ExifTool or configure its path in Settings to edit tags on this format.");
 
         var normalized = WindowsPropertyMetadataService.NormalizeTags(tags);
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = exifToolPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        startInfo.ArgumentList.Add("-overwrite_original");
-        if (preserveDateModified)
-        {
-            startInfo.ArgumentList.Add("-P");
-        }
+        var startInfo = CreateStartInfo(exifToolPath, preserveDateModified);
 
         startInfo.ArgumentList.Add("-XMP-dc:Subject=");
         startInfo.ArgumentList.Add("-IPTC:Keywords=");
@@ -85,15 +127,7 @@ public sealed class ExifToolMetadataService
 
         startInfo.ArgumentList.Add(filePath);
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start exiftool.exe.");
-        var stdErr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        if (process.ExitCode != 0)
-        {
-            throw new IOException($"ExifTool failed (exit {process.ExitCode}): {stdErr.Trim()}");
-        }
+        Run(startInfo);
     }
 
     public void WriteRating(string filePath, int rating, bool preserveDateModified)
@@ -103,33 +137,12 @@ public sealed class ExifToolMetadataService
                 $"Windows cannot write ratings natively to '{Path.GetExtension(filePath)}' files, and exiftool.exe was not found.");
 
         int clamped = Math.Clamp(rating, 0, 5);
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = exifToolPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        startInfo.ArgumentList.Add("-overwrite_original");
-        if (preserveDateModified)
-        {
-            startInfo.ArgumentList.Add("-P");
-        }
+        var startInfo = CreateStartInfo(exifToolPath, preserveDateModified);
 
         startInfo.ArgumentList.Add(clamped == 0 ? "-XMP:Rating=" : $"-XMP:Rating={clamped}");
         startInfo.ArgumentList.Add(filePath);
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start exiftool.exe.");
-        var stdErr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        if (process.ExitCode != 0)
-        {
-            throw new IOException($"ExifTool failed (exit {process.ExitCode}): {stdErr.Trim()}");
-        }
+        Run(startInfo);
     }
 }
 

@@ -124,6 +124,8 @@ public sealed partial class MediaItemViewModel : ObservableObject
 {
     private readonly ShellThumbnailService _thumbnailService;
     private int _thumbnailLoadStarted;
+    private int _thumbnailGeneration;
+    private DispatcherQueue? _dispatcher;
     private TagShelf.Core.Storage.MediaSortField _activeSortField;
 
     public MediaItem Model { get; }
@@ -268,6 +270,8 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public void EnsureThumbnailLoaded(DispatcherQueue dispatcher)
     {
         if (Interlocked.Exchange(ref _thumbnailLoadStarted, 1) == 1) return;
+        _dispatcher = dispatcher;
+        int generation = Volatile.Read(ref _thumbnailGeneration);
 
         // For local (non-cloud) photos, decode directly via WinUI BitmapImage (WIC) at 256px width.
         // This guarantees real photo thumbnails and avoids Windows Shell returning generic document icons.
@@ -283,30 +287,97 @@ public sealed partial class MediaItemViewModel : ObservableObject
                         DecodePixelType = DecodePixelType.Logical,
                         UriSource = new Uri(Model.FilePath)
                     };
-                    Thumbnail = bitmap;
+                    if (generation == Volatile.Read(ref _thumbnailGeneration)) Thumbnail = bitmap;
                 }
                 catch
                 {
                     // Fall back to Shell thumbnail if WIC cannot decode this format directly
-                    LoadViaShellThumbnail(dispatcher);
+                    LoadViaShellThumbnail(dispatcher, generation);
                 }
             });
             return;
         }
 
-        LoadViaShellThumbnail(dispatcher);
+        LoadViaShellThumbnail(dispatcher, generation);
     }
 
-    private void LoadViaShellThumbnail(DispatcherQueue dispatcher)
+    private void LoadViaShellThumbnail(DispatcherQueue dispatcher, int generation)
     {
+        bool isCloudOnly = Model.IsCloudOnly;
         _ = Task.Run(async () =>
         {
-            var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, 256, Model.IsCloudOnly, dispatcher);
-            if (bitmap is not null)
+            var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, 256, isCloudOnly, dispatcher);
+            // A newer load (the file just stopped being online-only) supersedes this one, even if it finishes later.
+            if (bitmap is not null && generation == Volatile.Read(ref _thumbnailGeneration))
             {
-                dispatcher.TryEnqueue(() => Thumbnail = bitmap);
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (generation == Volatile.Read(ref _thumbnailGeneration)) Thumbnail = bitmap;
+                });
             }
         });
+    }
+
+    // How many realized tiles currently show this item (UI thread only). A refresh can prepare an item's new tile before
+    // the old one is cleared, so "a tile was cleared" alone doesn't mean nothing shows the item any more.
+    private int _liveTiles;
+
+    public void NoteTileShown() => _liveTiles++;
+
+    public void NoteTileGone()
+    {
+        if (_liveTiles > 0) _liveTiles--;
+    }
+
+    /// <summary>
+    /// Lets go of the decoded thumbnail of an item that is no longer on screen, so scrolling through a big library doesn't
+    /// keep a bitmap for every tile ever shown. The next time the tile is shown it is loaded again (it is a small decode).
+    /// A load still in flight is discarded rather than put back.
+    /// </summary>
+    public void ReleaseThumbnail()
+    {
+        if (_liveTiles > 0) return;   // a tile showing this item exists (again) after all
+        if (Volatile.Read(ref _thumbnailLoadStarted) == 0) return;
+        Interlocked.Increment(ref _thumbnailGeneration);
+        Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
+        Thumbnail = null;
+    }
+
+    /// <summary>Loads the thumbnail again the way a freshly created item would, keeping the current one on screen until then.</summary>
+    private void ReloadThumbnail()
+    {
+        if (_dispatcher is null) return;   // never shown yet: its first load will already see the new state
+        Interlocked.Increment(ref _thumbnailGeneration);
+        Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
+        EnsureThumbnailLoaded(_dispatcher);
+    }
+
+    /// <summary>
+    /// Takes over the size, modified time and online-only state the file has after a metadata write, so the card labels,
+    /// the inspector, the sort badge and the OneDrive badge stop showing the old ones. (Re-sorting the grid is the
+    /// caller's job.) Returns true when the file just stopped being (or became) online-only.
+    /// </summary>
+    public bool ApplyFileStamp(long sizeBytes, DateTime lastWriteTimeUtc, bool isCloudOnly)
+    {
+        bool cloudStateChanged = Model.IsCloudOnly != isCloudOnly;
+        Model.FileSizeBytes = sizeBytes;
+        Model.LastWriteTimeUtc = lastWriteTimeUtc;
+        Model.IsCloudOnly = isCloudOnly;
+
+        OnPropertyChanged(nameof(FileSizeText));
+        OnPropertyChanged(nameof(ModifiedDisplayText));
+        OnPropertyChanged(nameof(CreatedDisplayText));   // files without a creation time show the modified time here
+        UpdateSortValue(_activeSortField);
+        UpdateCardLabels(Sizing.CardPrimaryLabel, Sizing.CardSecondaryLabel, Sizing.HoverLabel);
+
+        if (cloudStateChanged)
+        {
+            OnPropertyChanged(nameof(IsCloudOnly));
+            // Online-only files get their thumbnail from the shell; local ones are decoded from the file itself.
+            ReloadThumbnail();
+        }
+
+        return cloudStateChanged;
     }
 
     public void NotifyMetadataChanged()
@@ -397,6 +468,13 @@ public sealed class MediaGroup : ObservableObject
         BadgeText = badgeText;
         Sizing = sizing;
         Items = new ObservableCollection<MediaItemViewModel>(items);
+
+        // Items move in and out of a group after rating/tag edits; keep the "Title (count)" header in step.
+        Items.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(TotalCount));
+            OnPropertyChanged(nameof(HeaderText));
+        };
     }
 
     public void ToggleExpanded() => IsExpanded = !IsExpanded;

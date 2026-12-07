@@ -9,7 +9,14 @@ namespace TagShelf.Core.Metadata;
 /// Pure-.NET zero-dependency XMP metadata reader/writer for formats where the Windows Property System
 /// has no native writer (.png, .webp, .heic, .avif, .mov, .mp4, .m4v).
 /// Losslessly embeds standard Adobe XMP packets (dc:subject + xmp:Rating + MicrosoftPhoto tags/rating)
-/// without re-encoding media or shifting ISO-BMFF mdat chunk offsets.
+/// without re-encoding media.
+/// <list type="bullet">
+/// <item>PNG / WebP: a chunk, written to a temporary copy that replaces the file.</item>
+/// <item>HEIC / HEIF / AVIF: the standard XMP item (see <see cref="HeifXmp"/>); the item tables are rewritten and the
+/// offsets behind them shifted, so this is a full copy as well.</item>
+/// <item>MP4 / MOV / M4V: an Adobe XMP <c>uuid</c> box at the very end of the file, edited in place — only the tail is
+/// touched, so rating a multi-gigabyte video no longer copies all of it.</item>
+/// </list>
 /// </summary>
 public sealed class NativeXmpMetadataService
 {
@@ -22,12 +29,9 @@ public sealed class NativeXmpMetadataService
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly byte[] PngXmpKeyword = Encoding.ASCII.GetBytes("XML:com.adobe.xmp\0");
 
-    // Adobe XMP Specification Part 3 UUID for ISO Base Media File Format (MP4 / MOV / HEIC / AVIF)
-    private static readonly byte[] IsoBmffXmpUuid =
-    [
-        0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8,
-        0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC
-    ];
+    // Adobe XMP Specification Part 3 UUID for MP4 / MOV (HEIC / AVIF use the HEIF XMP item instead; older versions of
+    // this app wrote this box into them, so it is still read there)
+    private static readonly byte[] IsoBmffXmpUuid = HeifXmp.XmpUuid;
 
     private static readonly uint[] Crc32Table = BuildCrc32Table();
 
@@ -51,7 +55,8 @@ public sealed class NativeXmpMetadataService
             {
                 ".png" => ReadPngXmp(filePath),
                 ".webp" => ReadWebpXmp(filePath),
-                ".heic" or ".heif" or ".avif" or ".mov" or ".mp4" or ".m4v" => ReadIsoBmffXmp(filePath),
+                ".heic" or ".heif" or ".avif" => HeifXmp.Read(filePath) ?? ReadIsoBmffXmp(filePath),
+                ".mov" or ".mp4" or ".m4v" => ReadIsoBmffXmp(filePath),
                 _ => null
             };
 
@@ -99,21 +104,25 @@ public sealed class NativeXmpMetadataService
             {
                 case ".png":
                     WritePngXmp(filePath, tempPath, transformXmp);
+                    File.Move(tempPath, filePath, overwrite: true);
                     break;
                 case ".webp":
                     WriteWebpXmp(filePath, tempPath, transformXmp);
+                    File.Move(tempPath, filePath, overwrite: true);
                     break;
                 case ".heic":
                 case ".heif":
                 case ".avif":
+                    HeifXmp.Write(filePath, tempPath, transformXmp);
+                    File.Move(tempPath, filePath, overwrite: true);
+                    break;
                 case ".mov":
                 case ".mp4":
                 case ".m4v":
-                    WriteIsoBmffXmp(filePath, tempPath, transformXmp);
+                    // Edited where it lies: nothing but the last few kilobytes is touched, however large the video is.
+                    WriteIsoBmffXmpInPlace(filePath, transformXmp);
                     break;
             }
-
-            File.Move(tempPath, filePath, overwrite: true);
 
             if (preserveDateModified)
             {
@@ -669,113 +678,114 @@ public sealed class NativeXmpMetadataService
         return null;
     }
 
-    private static void WriteIsoBmffXmp(string sourcePath, string destPath, Func<byte[]?, byte[]> transformXmp)
+    /// <summary>
+    /// Replaces the Adobe XMP <c>uuid</c> box of an MP4 / MOV / M4V without copying the file. Our own box sits at the very
+    /// end, so it is overwritten there and the file is cut to the new length; if there is none yet (or someone else's sits
+    /// in the middle) the new box is appended and the old one turned into a blank 'free' box of the same size, so no
+    /// offset in the file moves. Nothing but the tail is ever written.
+    /// </summary>
+    private static void WriteIsoBmffXmpInPlace(string filePath, Func<byte[]?, byte[]> transformXmp)
     {
-        byte[]? existingXmp = ReadIsoBmffXmp(sourcePath);
-        byte[] newXmp = transformXmp(existingXmp);
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        long fileLength = stream.Length;
 
-        using var input = File.OpenRead(sourcePath);
-        using var output = File.Create(destPath);
+        var xmpBoxes = new List<(long Start, long Size, long HeaderLength)>();
+        byte[]? existingXmp = null;
+        long lastBoxStart = -1, lastBoxSize = 0;
+        bool lastBoxToEnd = false;
 
-        long fileLength = input.Length;
-        Span<byte> header = stackalloc byte[8];
-        Span<byte> extSizeBuf = stackalloc byte[8];
-        Span<byte> uuidBuf = stackalloc byte[16];
-        Span<byte> freeHeader = stackalloc byte[8];
-
-        // Copy all top-level boxes preserving exact offsets before mdat.
-        // Any old XMP uuid box before EOF is neutrally converted to a same-size 'free' box;
-        // any old XMP uuid box at EOF is dropped and replaced cleanly.
-        while (input.Position + 8 <= fileLength)
+        Span<byte> header = stackalloc byte[16];
+        Span<byte> uuid = stackalloc byte[16];
+        long position = 0;
+        while (position < fileLength)
         {
-            long boxStart = input.Position;
-            input.ReadExactly(header);
-            uint size32 = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
+            if (fileLength - position < 8) throw new NotSupportedException("Unexpected bytes after the last box of this video.");
+
+            stream.Position = position;
+            stream.ReadExactly(header[..8]);
+            uint size32 = BinaryPrimitives.ReadUInt32BigEndian(header);
             string boxType = Encoding.ASCII.GetString(header[4..8]);
 
             long boxSize = size32;
-            long headerLen = 8;
+            long headerLength = 8;
+            bool toEnd = false;
             if (size32 == 1)
             {
-                input.ReadExactly(extSizeBuf);
-                boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian(extSizeBuf);
-                headerLen = 16;
+                if (fileLength - position < 16) throw new NotSupportedException("Truncated box header.");
+                stream.ReadExactly(header[8..16]);
+                boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian(header[8..16]);
+                headerLength = 16;
             }
             else if (size32 == 0)
             {
-                boxSize = fileLength - boxStart;
+                boxSize = fileLength - position;
+                toEnd = true;
             }
 
-            if (boxSize < headerLen || boxStart + boxSize > fileLength)
-            {
-                // Copy remaining trailing bytes verbatim
-                input.Position = boxStart;
-                input.CopyTo(output);
-                break;
-            }
+            if (boxSize < headerLength || position + boxSize > fileLength) throw new NotSupportedException("A box of this video runs past the end of the file.");
 
-            bool isXmpUuid = false;
-            if (boxType == "uuid" && boxSize >= headerLen + 16)
+            if (boxType == "uuid" && !toEnd && boxSize >= headerLength + 16)
             {
-                input.ReadExactly(uuidBuf);
-                isXmpUuid = uuidBuf.SequenceEqual(IsoBmffXmpUuid);
-            }
-
-            bool isLastBox = boxStart + boxSize == fileLength;
-            if (isXmpUuid)
-            {
-                if (!isLastBox)
+                stream.ReadExactly(uuid);
+                if (uuid.SequenceEqual(IsoBmffXmpUuid))
                 {
-                    // Replace in-place with an identically sized 'free' box so mdat offsets never shift
-                    header[..4].CopyTo(freeHeader[..4]);
-                    Encoding.ASCII.GetBytes("free").CopyTo(freeHeader[4..8]);
-                    output.Write(freeHeader);
-                    if (headerLen == 16) output.Write(extSizeBuf);
-                    WriteZeroBytes(output, boxSize - headerLen);
+                    xmpBoxes.Add((position, boxSize, headerLength));
+                    long payloadLength = boxSize - headerLength - 16;
+                    if (existingXmp is null && payloadLength > 0 && payloadLength < 16 * 1024 * 1024)
+                    {
+                        existingXmp = new byte[payloadLength];
+                        stream.ReadExactly(existingXmp);
+                    }
                 }
-                input.Position = boxStart + boxSize;
             }
-            else
-            {
-                input.Position = boxStart;
-                CopyExactBytes(input, output, boxSize);
-            }
+
+            lastBoxStart = position;
+            lastBoxSize = boxSize;
+            lastBoxToEnd = toEnd;
+            position += boxSize;
         }
 
-        // Append new Adobe XMP uuid box at EOF
+        byte[] newXmp = transformXmp(existingXmp);
         long newBoxSize = 8 + 16 + newXmp.Length;
-        Span<byte> newBoxHeader = stackalloc byte[8];
-        BinaryPrimitives.WriteUInt32BigEndian(newBoxHeader[..4], (uint)newBoxSize);
-        Encoding.ASCII.GetBytes("uuid").CopyTo(newBoxHeader[4..8]);
-        output.Write(newBoxHeader);
-        output.Write(IsoBmffXmpUuid);
-        output.Write(newXmp);
-    }
+        if (newBoxSize > uint.MaxValue) throw new NotSupportedException("XMP packet too large.");
+        var newBox = new byte[newBoxSize];
+        BinaryPrimitives.WriteUInt32BigEndian(newBox, (uint)newBoxSize);
+        "uuid"u8.CopyTo(newBox.AsSpan(4, 4));
+        IsoBmffXmpUuid.CopyTo(newBox.AsSpan(8, 16));
+        newXmp.CopyTo(newBox.AsSpan(24));
 
-    private static void CopyExactBytes(Stream source, Stream destination, long count)
-    {
-        var buffer = new byte[Math.Min(count, 81920)];
-        long remaining = count;
-        while (remaining > 0)
+        // The one at the very end is overwritten below; any other becomes a blank 'free' box (it stays the same size).
+        bool replaceLast = xmpBoxes.Count > 0 && xmpBoxes[^1].Start + xmpBoxes[^1].Size == fileLength;
+        foreach (var (start, size, headerLength) in xmpBoxes)
         {
-            int toRead = (int)Math.Min(buffer.Length, remaining);
-            int read = source.Read(buffer, 0, toRead);
-            if (read == 0) break;
-            destination.Write(buffer, 0, read);
-            remaining -= read;
+            if (replaceLast && start == xmpBoxes[^1].Start) continue;
+            stream.Position = start + 4;
+            stream.Write("free"u8);
+            stream.Position = start + headerLength;
+            stream.Write(new byte[size - headerLength]);
         }
-    }
 
-    private static void WriteZeroBytes(Stream destination, long count)
-    {
-        var zeros = new byte[Math.Min(count, 8192)];
-        long remaining = count;
-        while (remaining > 0)
+        if (replaceLast)
         {
-            int toWrite = (int)Math.Min(zeros.Length, remaining);
-            destination.Write(zeros, 0, toWrite);
-            remaining -= toWrite;
+            // Overwrite our own box at the end, then cut off whatever is left of a longer old one.
+            stream.Position = xmpBoxes[^1].Start;
+            stream.Write(newBox);
+            stream.SetLength(stream.Position);
+            return;
         }
+
+        if (lastBoxToEnd)
+        {
+            // "Runs to the end of the file" would swallow the new box: give that last box its real size first.
+            if (lastBoxSize > uint.MaxValue) throw new NotSupportedException("Last box too large to resize.");
+            stream.Position = lastBoxStart;
+            Span<byte> sizeBytes = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(sizeBytes, (uint)lastBoxSize);
+            stream.Write(sizeBytes);
+        }
+
+        stream.Position = fileLength;
+        stream.Write(newBox);
     }
 
     // ───────────────────────────── CRC32 & Shell Notify ─────────────────────────────

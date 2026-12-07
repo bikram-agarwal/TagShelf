@@ -104,8 +104,20 @@ public sealed partial class MainPage : Page
             {
                 ShowStatusToast(ViewModel.StatusMessage);
             }
+            else if (propArgs.PropertyName is nameof(MainViewModel.IsFlatUniformGridVisible) or nameof(MainViewModel.IsFlatGeometryGridVisible))
+            {
+                SyncFlatItemsSources();
+            }
         };
+        SyncFlatItemsSources();
+        ViewModel.FilteredTags.CollectionChanged += (_, _) => QueueTagsFitCapCheck();
+        ViewModel.FolderTreeRebuilt += UpdateFoldersFitCap;
+        // The node's IsExpanded is updated after these events fire (it is bound two-way), so the count is taken a moment later.
+        FolderTreeView.Expanding += (_, _) => DispatcherQueue.TryEnqueue(UpdateFoldersFitCap);
+        FolderTreeView.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(UpdateFoldersFitCap);
         ViewModel.FolderTreeRebuilt += SyncFolderTreeSelection;
+        ViewModel.InspectorPreviewInvalidated += OnInspectorPreviewInvalidated;
+        ViewModel.CardGridSelectionRestoreRequested += RestoreCardGridSelection;
 
         LoadCustomPanCursors();
         ApplySavedSidebarLayout();
@@ -120,7 +132,15 @@ public sealed partial class MainPage : Page
         {
             Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
             AutoHideScrollBarHelper.AttachRecursive(RootGrid, DispatcherQueue);
-            await ViewModel.InitializeAsync();
+            try
+            {
+                await ViewModel.InitializeAsync();
+            }
+            catch (Exception ex)
+            {
+                // An async-void lambda: an exception escaping here would end the app on every launch.
+                ViewModel.StatusMessage = $"Couldn't finish loading the library: {ex.Message}";
+            }
         };
         ActualThemeChanged += (_, _) =>
         {
@@ -181,7 +201,8 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        var targetPath = ViewModel.ActiveFolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // TrimFolder keeps a drive root as "D:\" (a plain TrimEnd would turn it into "D:", the current folder on D).
+        var targetPath = TagShelf.Core.Storage.PathNormalizer.TrimFolder(ViewModel.ActiveFolderPath);
         var pathChain = new List<FolderTreeNode>();
         foreach (var rootNode in ViewModel.FolderTreeRoots)
         {
@@ -197,7 +218,8 @@ public sealed partial class MainPage : Page
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (ViewModel.ViewMode == LibraryViewMode.Folder &&
-                        string.Equals(ViewModel.ActiveFolderPath?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), targetPath, StringComparison.OrdinalIgnoreCase))
+                        ViewModel.ActiveFolderPath is { } activeFolder &&
+                        string.Equals(TagShelf.Core.Storage.PathNormalizer.TrimFolder(activeFolder), targetPath, StringComparison.OrdinalIgnoreCase))
                     {
                         FolderTreeView.SelectedItem = matchedNode;
                     }
@@ -227,10 +249,62 @@ public sealed partial class MainPage : Page
         return false;
     }
 
+    // "Fit" lets a sidebar panel grow to show all of its rows, which means every row is realized at once: a list can't be
+    // virtualized when its height is defined by all of its items. That is fine for a few dozen rows and a stall for
+    // thousands (each row is a dozen elements with bindings). Past this many rows a Fit panel keeps its Fixed height and
+    // scrolls inside, like Fixed does, until the list is shorter again.
+    private const int AutoFitRowLimit = 400;
+    private bool _tagsFitCapped;
+    private bool _foldersFitCapped;
+
+    private bool _tagsFitCapCheckQueued;
+
+    // Runs from FilteredTags.CollectionChanged. The list view hears about the same change only after this handler, so
+    // touching it right now (changing its scroll mode makes it re-read its items) would ask it for rows its own count
+    // doesn't include yet and throw. The check waits until the change has been delivered to everyone, and one check
+    // covers however many items were added or removed in the meantime.
+    private void QueueTagsFitCapCheck()
+    {
+        if (_tagsFitCapCheckQueued) return;
+        _tagsFitCapCheckQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _tagsFitCapCheckQueued = false;
+            UpdateTagsFitCap();
+        });
+    }
+
+    private void UpdateTagsFitCap()
+    {
+        bool tagsCapped = ViewModel.FilteredTags.Count > AutoFitRowLimit;
+        if (tagsCapped != _tagsFitCapped)
+        {
+            _tagsFitCapped = tagsCapped;
+            ApplyTagsPanelSizing();
+        }
+    }
+
+    private void UpdateFoldersFitCap()
+    {
+        bool foldersCapped = CountVisibleFolderRows() > AutoFitRowLimit;
+        if (foldersCapped != _foldersFitCapped)
+        {
+            _foldersFitCapped = foldersCapped;
+            ApplyFoldersPanelSizing();
+        }
+    }
+
+    private int CountVisibleFolderRows()
+    {
+        static int Count(FolderTreeNode node) =>
+            1 + (node.IsExpanded ? node.Children.Sum(Count) : 0);
+        return ViewModel.FolderTreeRoots.Sum(Count);
+    }
+
     private void ApplyTagsPanelSizing()
     {
-        bool autoFit = ViewModel.Settings.TagsPanelAutoFit;
-        TagsFitLabel.Text = autoFit ? "Fit" : "Fixed";
+        bool autoFit = ViewModel.Settings.TagsPanelAutoFit && !_tagsFitCapped;
+        TagsFitLabel.Text = ViewModel.Settings.TagsPanelAutoFit ? "Fit" : "Fixed";
 
         if (!_tagsSectionExpanded)
         {
@@ -246,8 +320,8 @@ public sealed partial class MainPage : Page
 
     private void ApplyFoldersPanelSizing()
     {
-        bool autoFit = ViewModel.Settings.FoldersPanelAutoFit;
-        FoldersFitLabel.Text = autoFit ? "Fit" : "Fixed";
+        bool autoFit = ViewModel.Settings.FoldersPanelAutoFit && !_foldersFitCapped;
+        FoldersFitLabel.Text = ViewModel.Settings.FoldersPanelAutoFit ? "Fit" : "Fixed";
 
         if (!_foldersSectionExpanded)
         {
@@ -295,6 +369,9 @@ public sealed partial class MainPage : Page
 
     private async Task<ContentDialogResult> ShowDialogWithScrimAsync(ContentDialog dialog)
     {
+        // A ContentDialog opens in its own popup root, so it doesn't inherit the page's RequestedTheme: with the app forced
+        // to Light or Dark while Windows is set the other way, every dialog would come up in the system theme.
+        dialog.RequestedTheme = RequestedTheme;
         DialogBackdropScrim.Visibility = Visibility.Visible;
         DialogBackdropScrim.Opacity = 1.0;
         try
@@ -650,8 +727,11 @@ public sealed partial class MainPage : Page
             }
             else if (args.Key == VirtualKey.Z)
             {
+                // Ctrl+Shift+Z is the other common spelling of Redo (Ctrl+Y); plain Ctrl+Z is Undo.
+                bool shiftDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
                 args.Handled = true;
-                await ViewModel.UndoAsync();
+                if (shiftDown) await ViewModel.RedoAsync();
+                else await ViewModel.UndoAsync();
                 return;
             }
             else if (args.Key == VirtualKey.Y)
@@ -662,9 +742,11 @@ public sealed partial class MainPage : Page
             }
         }
 
-        // Center-panel keyboard navigation (Left/Right/Up/Down + Enter to open)
+        // Center-panel keyboard navigation (Left/Right/Up/Down + Enter to open). Not while the lightbox is up: the grid is
+        // hidden behind it, so Enter would open the file again (or launch the default app) instead of activating the
+        // focused lightbox button, and the arrow keys would move a selection nobody can see.
         bool inOtherControl = focused is TextBox or AutoSuggestBox or ComboBox or ComboBoxItem or TreeViewItem or ListViewItem;
-        if (!ctrlDown && !inOtherControl && ViewModel.PrimarySelectedItem is { } selectedItem)
+        if (!ctrlDown && !inOtherControl && !ViewModel.IsLightboxOpen && ViewModel.PrimarySelectedItem is { } selectedItem)
         {
             if (args.Key == VirtualKey.Enter)
             {
@@ -1083,8 +1165,13 @@ public sealed partial class MainPage : Page
     // Grid virtualization & selection
     private void MediaGridView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (!args.InRecycleQueue && args.Item is MediaItemViewModel itemVm)
+        if (args.InRecycleQueue)
         {
+            NoteTileGone(args.Item as MediaItemViewModel ?? (args.ItemContainer as ContentControl)?.Content as MediaItemViewModel);
+        }
+        else if (args.Item is MediaItemViewModel itemVm)
+        {
+            NoteTileShown(itemVm);
             itemVm.EnsureThumbnailLoaded(DispatcherQueue);
         }
     }
@@ -1093,15 +1180,125 @@ public sealed partial class MainPage : Page
     {
         if (sender.ItemsSource is IList<MediaItemViewModel> list && args.Index >= 0 && args.Index < list.Count)
         {
+            NoteTileShown(list[args.Index]);
             list[args.Index].EnsureThumbnailLoaded(DispatcherQueue);
         }
         else if (args.Element is FrameworkElement { Tag: MediaItemViewModel taggedVm })
         {
+            NoteTileShown(taggedVm);
             taggedVm.EnsureThumbnailLoaded(DispatcherQueue);
         }
     }
 
+    private void GroupItemsRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is FrameworkElement { Tag: MediaItemViewModel item })
+        {
+            NoteTileGone(item);
+        }
+    }
+
+    // Thumbnails of tiles that have left the screen are released, but not at the instant the tile is recycled: a refresh
+    // (an edit, a re-sort) clears and re-prepares the tiles of the very same items within the same layout pass, and
+    // letting go of their thumbnails then would blank the whole grid until they are decoded again.
+    private readonly HashSet<MediaItemViewModel> _thumbnailReleaseCandidates = new();
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _thumbnailReleaseTimer;
+
+    private void NoteTileGone(MediaItemViewModel? item)
+    {
+        if (item is null) return;
+        item.NoteTileGone();
+        _thumbnailReleaseCandidates.Add(item);
+        if (_thumbnailReleaseTimer is null)
+        {
+            _thumbnailReleaseTimer = DispatcherQueue.CreateTimer();
+            _thumbnailReleaseTimer.Interval = TimeSpan.FromSeconds(2);
+            _thumbnailReleaseTimer.IsRepeating = false;
+            _thumbnailReleaseTimer.Tick += (_, _) =>
+            {
+                var gone = _thumbnailReleaseCandidates.ToList();
+                _thumbnailReleaseCandidates.Clear();
+                foreach (var candidate in gone) candidate.ReleaseThumbnail();
+            };
+        }
+        if (!_thumbnailReleaseTimer.IsRunning) _thumbnailReleaseTimer.Start();
+    }
+
+    // A tile that is shown again before the pause is over is not released: the item counts its live tiles, and
+    // ReleaseThumbnail leaves an item alone while any is left.
+    private void NoteTileShown(MediaItemViewModel item) => item.NoteTileShown();
+
     private void MediaGridView_Loaded(object sender, RoutedEventArgs args) => SyncFlatGridItemSize();
+
+    // The grid follows what is typed after a short pause; Enter says "now".
+    private void MediaSearchBox_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Enter)
+        {
+            ViewModel.ApplyPendingSearch();
+        }
+    }
+
+    private bool _syncingFlatItemsSources;
+
+    /// <summary>
+    /// Selects, in the card grid, the items a rebuild of the same view created in place of the ones that were selected. The
+    /// grid reports one selection-changed event per item added, so they are muted and the view-model is told once at the end.
+    /// </summary>
+    private void RestoreCardGridSelection(IReadOnlyList<MediaItemViewModel> items)
+    {
+        if (MediaGridView.ItemsSource is null) return;   // another layout is showing; the view-model holds that selection
+        _syncingFlatItemsSources = true;
+        try
+        {
+            MediaGridView.SelectedItems.Clear();
+            foreach (var item in items) MediaGridView.SelectedItems.Add(item);
+        }
+        finally
+        {
+            _syncingFlatItemsSources = false;
+        }
+        SyncSelectionFromGrid(MediaGridView);
+    }
+
+    /// <summary>
+    /// Binds <see cref="MainViewModel.MediaItems"/> to the flat view that is showing and to nothing else. Both flat views
+    /// used to be bound to it all the time, so the hidden one reacted to every change in the collection and kept its tiles
+    /// (with their decoded thumbnails) alive. A GridView that is bound again starts with no selection, so the current one
+    /// is put back into it; the selection-changed event this causes is not the user's and is ignored.
+    /// </summary>
+    private void SyncFlatItemsSources()
+    {
+        bool gridWanted = ViewModel.IsFlatUniformGridVisible;
+        bool geometryWanted = ViewModel.IsFlatGeometryGridVisible;
+
+        if (gridWanted != (MediaGridView.ItemsSource is not null))
+        {
+            _syncingFlatItemsSources = true;
+            try
+            {
+                MediaGridView.ItemsSource = gridWanted ? ViewModel.MediaItems : null;
+                if (gridWanted && ViewModel.SelectedMediaItems.Count > 0)
+                {
+                    var present = new HashSet<MediaItemViewModel>(ViewModel.MediaItems);
+                    foreach (var selected in ViewModel.SelectedMediaItems)
+                    {
+                        if (present.Contains(selected)) MediaGridView.SelectedItems.Add(selected);
+                    }
+                }
+            }
+            finally
+            {
+                _syncingFlatItemsSources = false;
+            }
+            if (gridWanted) SyncFlatGridItemSize();
+        }
+
+        if (geometryWanted != (FlatGeometryRepeater.ItemsSource is not null))
+        {
+            FlatGeometryRepeater.ItemsSource = geometryWanted ? ViewModel.MediaItems : null;
+        }
+    }
 
     private void SyncFlatGridItemSize()
     {
@@ -1182,6 +1379,22 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private static void ThumbContainer_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (sender is FrameworkElement { Clip: not null } container)
+        {
+            container.Clip = new RectangleGeometry { Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };
+        }
+    }
+
+    private static void TileHoverImage_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (sender is Image image)
+        {
+            image.CenterPoint = new Vector3((float)(args.NewSize.Width / 2.0), (float)(args.NewSize.Height / 2.0), 0f);
+        }
+    }
+
     private static void SetTileHoverState(DependencyObject parent, bool isHovered)
     {
         float scale = isHovered ? 1.06f : 1.0f;
@@ -1198,11 +1411,17 @@ public sealed partial class MainPage : Page
                     {
                         Rect = new Rect(0, 0, thumbContainer.ActualWidth, thumbContainer.ActualHeight)
                     };
+                    // The tile can be resized after this (Ctrl+wheel zoom, the size slider): a clip fixed at the size it
+                    // had on hover would then cut the thumbnail off, and stay that way after the pointer left.
+                    thumbContainer.SizeChanged -= ThumbContainer_SizeChanged;
+                    thumbContainer.SizeChanged += ThumbContainer_SizeChanged;
                 }
                 hoverImage.CenterPoint = new Vector3(
                     (float)(hoverImage.ActualWidth / 2.0),
                     (float)(hoverImage.ActualHeight / 2.0),
                     0f);
+                hoverImage.SizeChanged -= TileHoverImage_SizeChanged;
+                hoverImage.SizeChanged += TileHoverImage_SizeChanged;
                 hoverImage.Scale = new Vector3(scale, scale, 1f);
             }
             else if (child is FrameworkElement { Tag: "TileHoverLabel" } hoverLabel)
@@ -1297,6 +1516,9 @@ public sealed partial class MainPage : Page
 
     private void MediaGridView_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
+        // Not while the grid is being (un)bound, and not when it isn't the active view: then it only reports its selection
+        // being emptied by the unbinding, which says nothing about what the user has selected.
+        if (_syncingFlatItemsSources || MediaGridView.ItemsSource is null) return;
         SyncSelectionFromGrid(MediaGridView);
     }
 
@@ -1425,13 +1647,21 @@ public sealed partial class MainPage : Page
         return null;
     }
 
+    /// <summary>
+    /// Device pixels per layout unit (1.5 on a 150 % display). Layout is in device-independent units, an image's width in
+    /// pixels is not: "100 %" and "never enlarge past 100 %" must compare against pixels / scale, or a 1000 px photo is
+    /// drawn 1500 device pixels wide and called 100 %.
+    /// </summary>
+    private double DevicePixelScale => XamlRoot is { RasterizationScale: > 0 } root ? root.RasterizationScale : 1.0;
+
     private Rect ComputeLightboxFitRect(MediaItemViewModel item)
     {
         double hostWidth = Math.Max(320, RootGrid.ActualWidth - 16);
         double hostHeight = Math.Max(240, RootGrid.ActualHeight - 16);
 
-        double imageWidth = item.Model.Width > 0 ? item.Model.Width : hostWidth;
-        double imageHeight = item.Model.Height > 0 ? item.Model.Height : hostHeight;
+        double pixelScale = DevicePixelScale;
+        double imageWidth = item.Model.Width > 0 ? item.Model.Width / pixelScale : hostWidth;
+        double imageHeight = item.Model.Height > 0 ? item.Model.Height / pixelScale : hostHeight;
 
         double fitScale = Math.Min(hostWidth / imageWidth, hostHeight / imageHeight);
         if (!ViewModel.Settings.LightboxFitSmallImages)
@@ -1454,8 +1684,9 @@ public sealed partial class MainPage : Page
         }
 
         // 100% original pixel size inside the ScrollViewer
-        double imageWidth = item.Model.Width > 0 ? item.Model.Width : Math.Max(320, RootGrid.ActualWidth - 16);
-        double imageHeight = item.Model.Height > 0 ? item.Model.Height : Math.Max(240, RootGrid.ActualHeight - 16);
+        double pixelScale = DevicePixelScale;
+        double imageWidth = item.Model.Width > 0 ? item.Model.Width / pixelScale : Math.Max(320, RootGrid.ActualWidth - 16);
+        double imageHeight = item.Model.Height > 0 ? item.Model.Height / pixelScale : Math.Max(240, RootGrid.ActualHeight - 16);
         double left = imageWidth <= RootGrid.ActualWidth ? (RootGrid.ActualWidth - imageWidth) / 2.0 : 0;
         double top = imageHeight <= RootGrid.ActualHeight ? (RootGrid.ActualHeight - imageHeight) / 2.0 : 0;
         return new Rect(left, top, imageWidth, imageHeight);
@@ -1517,11 +1748,7 @@ public sealed partial class MainPage : Page
 
     private void OpenLightboxViewer(MediaItemViewModel item, IReadOnlyList<MediaItemViewModel>? scopeItems = null)
     {
-        StopLightboxSlideAnimation();
-        InspectorVideoPlayer.Source = null;
-        _lightboxFitToWindow = ViewModel.Settings.LightboxFitToWindow;
-        _hostWindow?.SetTitleBar(null);
-
+        // The tile's position is read before the view model opens anything: opening can expand a collapsed group.
         UIElement? sourceElem = !item.IsVideo ? FindTileImageElement(item) : null;
         Rect? sourceRect = null;
         if (sourceElem is FrameworkElement fe && fe.ActualWidth > 10 && fe.ActualHeight > 10)
@@ -1529,7 +1756,18 @@ public sealed partial class MainPage : Page
             sourceRect = fe.TransformToVisual(RootGrid).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight));
         }
 
-        ViewModel.OpenLightbox(item, scopeItems);
+        // The file may be gone from the grid already (removed a moment ago). Then there is nothing to show: stop before
+        // anything else changes, instead of raising an empty black overlay with no way to tell why.
+        if (!ViewModel.OpenLightbox(item, scopeItems))
+        {
+            ViewModel.StatusMessage = $"'{item.FileName}' is no longer in this view";
+            return;
+        }
+
+        StopLightboxSlideAnimation();
+        InspectorVideoPlayer.Source = null;
+        _lightboxFitToWindow = ViewModel.Settings.LightboxFitToWindow;
+        _hostWindow?.SetTitleBar(null);
         LoadLightboxContent();
 
         LightboxOverlay.Visibility = Visibility.Visible;
@@ -1621,7 +1859,16 @@ public sealed partial class MainPage : Page
         {
             if (File.Exists(item.FilePath))
             {
-                LightboxImage.Source = new BitmapImage(new Uri(item.FilePath));
+                var bitmap = new BitmapImage(new Uri(item.FilePath));
+                // The decoded size isn't known until the image opens; 100% mode sizes the picture from it.
+                bitmap.ImageOpened += (_, _) =>
+                {
+                    if (ReferenceEquals(LightboxImage.Source, bitmap) && !_lightboxFitToWindow)
+                    {
+                        ApplyLightboxViewMode(resetScroll: false);
+                    }
+                };
+                LightboxImage.Source = bitmap;
             }
             else
             {
@@ -1630,6 +1877,16 @@ public sealed partial class MainPage : Page
             LightboxZoomViewer.Visibility = Visibility.Visible;
             ApplyLightboxViewMode(resetScroll: true);
         }
+    }
+
+    /// <summary>The shown image's size in pixels: what the decoder produced if it has by now, else what the index recorded.</summary>
+    private (int Width, int Height) GetLightboxImagePixelSize()
+    {
+        if (LightboxImage.Source is BitmapImage { PixelWidth: > 0, PixelHeight: > 0 } bitmap)
+        {
+            return (bitmap.PixelWidth, bitmap.PixelHeight);
+        }
+        return ViewModel.LightboxItem is { } item ? (item.Model.Width, item.Model.Height) : (0, 0);
     }
 
     private void ApplyLightboxViewMode(bool resetScroll)
@@ -1661,12 +1918,25 @@ public sealed partial class MainPage : Page
         }
         else
         {
-            // Original 100% (1:1 pixel size)
-            LightboxImage.Width = double.NaN;
-            LightboxImage.Height = double.NaN;
+            // Original 100%: one image pixel per device pixel. The size is spelled out (pixels / scale) because an image
+            // left to its natural size is drawn at its pixel count in layout units, i.e. 150% too big on a 150% display.
             LightboxImage.MaxWidth = double.PositiveInfinity;
             LightboxImage.MaxHeight = double.PositiveInfinity;
-            LightboxImage.Stretch = Microsoft.UI.Xaml.Media.Stretch.None;
+            var (pixelWidth, pixelHeight) = GetLightboxImagePixelSize();
+            if (pixelWidth > 0 && pixelHeight > 0)
+            {
+                double pixelScale = DevicePixelScale;
+                LightboxImage.Width = pixelWidth / pixelScale;
+                LightboxImage.Height = pixelHeight / pixelScale;
+                LightboxImage.Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform;
+            }
+            else
+            {
+                // Size not known yet (the image is still opening; LoadLightboxContent re-applies this when it has).
+                LightboxImage.Width = double.NaN;
+                LightboxImage.Height = double.NaN;
+                LightboxImage.Stretch = Microsoft.UI.Xaml.Media.Stretch.None;
+            }
             if (resetScroll)
             {
                 LightboxZoomViewer.ChangeView(0, 0, 1.0f, disableAnimation: true);
@@ -2107,7 +2377,17 @@ public sealed partial class MainPage : Page
 
             foreach (var path in filePaths)
             {
-                OpenWithHelper.LaunchWithHandler(path, chosen);
+                try
+                {
+                    OpenWithHelper.LaunchWithHandler(path, chosen);
+                }
+                catch (Exception ex)
+                {
+                    // No association for the type, or the file is gone: report it and stop, as every further file would
+                    // fail the same way (an escaping exception here would end the app).
+                    ShowStatusToast($"Couldn't open {Path.GetFileName(path)}: {ex.Message}");
+                    return;
+                }
             }
         }
 
@@ -2203,9 +2483,7 @@ public sealed partial class MainPage : Page
         var targets = GetContextTargets();
         if (targets.Count == 0) return;
 
-        var package = new DataPackage();
-        package.SetText(string.Join(Environment.NewLine, targets.Select(t => t.FilePath)));
-        Clipboard.SetContent(package);
+        if (!TryCopyToClipboard(string.Join(Environment.NewLine, targets.Select(t => t.FilePath)))) return;
         ViewModel.StatusMessage = targets.Count == 1 ? "Copied file path" : $"Copied {targets.Count} file paths";
     }
 
@@ -2326,6 +2604,16 @@ public sealed partial class MainPage : Page
 
         if (await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary)
         {
+            // A new tag that was typed but never confirmed with Enter / "+ Add" would otherwise vanish on Save. Text that
+            // matches existing tags is a filter (the user may have typed it to find a tag and uncheck it), so it is left
+            // alone; only text no existing tag contains is a new tag.
+            var pendingText = filterOrNewBox.Text.Trim();
+            if (pendingText.Length > 0 &&
+                !currentState.Keys.Any(name => name.Contains(pendingText, StringComparison.OrdinalIgnoreCase)))
+            {
+                AddNewTagFromBox();
+            }
+
             var toAdd = new List<string>();
             var toRemove = new List<string>();
 
@@ -2442,7 +2730,7 @@ public sealed partial class MainPage : Page
         {
             string baseName = batchInputBox.Text.Trim();
             int counter = 1;
-            int renamedCount = 0;
+            var plannedRenames = new List<(MediaItemViewModel Item, string NewFileName)>(rotated.Count);
 
             foreach (var item in rotated)
             {
@@ -2460,11 +2748,12 @@ public sealed partial class MainPage : Page
                 }
                 while (File.Exists(candidatePath) && !candidatePath.Equals(item.FilePath, StringComparison.OrdinalIgnoreCase));
 
-                ViewModel.RenameFile(item, candidateName);
-                renamedCount++;
+                plannedRenames.Add((item, candidateName));
             }
 
-            ShowStatusToast($"Renamed {renamedCount} files");
+            // One call renames them all, rebuilds the views once and reports the real outcome in the status toast
+            // (including how many failed and why), instead of a rebuild per file and a blanket "Renamed N files".
+            ViewModel.RenameFiles(plannedRenames);
         }
     }
 
@@ -2518,47 +2807,156 @@ public sealed partial class MainPage : Page
     }
 
     // Inspector preview, rating, and tags
-    private void UpdateInspectorPreview()
+    /// <summary>
+    /// The selected items were replaced by fresh copies (the grid was rebuilt) or one of them just became a local file.
+    /// Keep the shift-click anchor on the new copy of the same item, and show the preview of what is selected now.
+    /// </summary>
+    private void OnInspectorPreviewInvalidated()
+    {
+        var anchorPath = _selectionAnchorItem?.FilePath;
+        _selectionAnchorItem = anchorPath is null
+            ? null
+            : ViewModel.SelectedMediaItems.FirstOrDefault(item => item.FilePath.Equals(anchorPath, StringComparison.OrdinalIgnoreCase))
+              ?? ViewModel.SelectedMediaItems.FirstOrDefault();
+        UpdateInspectorPreview();
+    }
+
+    private int _inspectorPreviewVersion;
+
+    private void ResetInspectorPreview()
     {
         InspectorVideoPlayer.Source = null;
         InspectorVideoPlayer.Visibility = Visibility.Collapsed;
         InspectorPreviewImage.Source = null;
         InspectorPreviewImage.Visibility = Visibility.Collapsed;
+    }
 
+    private void UpdateInspectorPreview()
+    {
+        int version = ++_inspectorPreviewVersion;
         var item = ViewModel.PrimarySelectedItem;
-        if (!ViewModel.IsSingleSelection || item is null) return;
 
+        if (!ViewModel.IsSingleSelection || item is null)
+        {
+            ResetInspectorPreview();
+            return;
+        }
+
+        if (item.IsCloudOnly)
+        {
+            // Not on this PC: the shell thumbnail is all there is to show (and nothing is read from the file).
+            ResetInspectorPreview();
+            ShowInspectorThumbnail(item);
+            return;
+        }
+
+        _ = ShowLocalInspectorPreviewAsync(item, version);
+    }
+
+    private void ShowInspectorThumbnail(MediaItemViewModel item)
+    {
+        if (item.IsVideo && item.Thumbnail is null) return;
+        InspectorPreviewImage.Source = item.Thumbnail;
+        InspectorPreviewImage.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Shows the preview of a local file. Whether the file is still there is looked up off the UI thread (on a network
+    /// share that lookup can take seconds, and this runs on every selection change, including arrow-key stepping); the
+    /// previous preview stays up for that moment instead of collapsing and re-expanding the panel, and a result that
+    /// arrives after the selection has moved on is dropped.
+    /// </summary>
+    private async Task ShowLocalInspectorPreviewAsync(MediaItemViewModel item, int version)
+    {
+        bool exists;
+        try
+        {
+            string path = item.FilePath;
+            exists = await Task.Run(() => File.Exists(path));
+        }
+        catch
+        {
+            exists = false;
+        }
+        if (version != _inspectorPreviewVersion) return;
+
+        ResetInspectorPreview();
         if (item.IsVideo)
         {
-            if (!item.IsCloudOnly && File.Exists(item.FilePath))
+            if (exists)
             {
                 UpdateInspectorVideoHeight();
                 InspectorVideoPlayer.Source = MediaSource.CreateFromUri(new Uri(item.FilePath));
                 InspectorVideoPlayer.Visibility = Visibility.Visible;
             }
-            else if (item.Thumbnail is not null)
+            else
             {
-                InspectorPreviewImage.Source = item.Thumbnail;
-                InspectorPreviewImage.Visibility = Visibility.Visible;
+                ShowInspectorThumbnail(item);
             }
+            return;
+        }
+
+        if (exists)
+        {
+            InspectorPreviewImage.Source = CreateInspectorBitmap(item);
+            InspectorPreviewImage.Visibility = Visibility.Visible;
         }
         else
         {
-            if (!item.IsCloudOnly && File.Exists(item.FilePath))
-            {
-                InspectorPreviewImage.Source = new BitmapImage(new Uri(item.FilePath));
-            }
-            else
-            {
-                InspectorPreviewImage.Source = item.Thumbnail;
-            }
-            InspectorPreviewImage.Visibility = Visibility.Visible;
+            ShowInspectorThumbnail(item);
         }
+    }
+
+    /// <summary>
+    /// The picture for the inspector, decoded no wider than the panel can show it. Without a decode width a 60-megapixel
+    /// photo is decoded in full (about 240 MB) just to fill a 300-pixel-wide preview.
+    /// </summary>
+    private BitmapImage CreateInspectorBitmap(MediaItemViewModel item)
+    {
+        var bitmap = new BitmapImage { DecodePixelType = DecodePixelType.Logical };
+
+        double previewWidth = Math.Max(InspectorPreviewImage.ActualWidth, ViewModel.Settings.RightInspectorWidth);
+        int decodeWidth = (int)Math.Clamp(previewWidth, 320, 1600);
+        if (item.Model.Width <= 0 || item.Model.Width > decodeWidth * DevicePixelScale)
+        {
+            bitmap.DecodePixelWidth = decodeWidth;   // only ever shrinks: a small photo is left at its own size
+        }
+
+        // The file can vanish between the existence check and the decode.
+        bitmap.ImageFailed += (_, _) =>
+        {
+            if (ReferenceEquals(InspectorPreviewImage.Source, bitmap)) InspectorPreviewImage.Source = item.Thumbnail;
+        };
+        bitmap.UriSource = new Uri(item.FilePath);
+        return bitmap;
     }
 
     private async void InspectorRatingControl_ValueChanged(RatingControl sender, object args)
     {
         if (_suppressRatingEvent || ViewModel.SelectedMediaItems.Count == 0) return;
+
+        // The control is bound to InspectorRatingValue, so every change the view-model makes itself (undo/redo, or an
+        // edit made from the context menu) also arrives here as a ValueChanged. Only a value that differs from what the
+        // view-model reports was set by the user. Without this, undoing a rating on a mixed selection (value -1, "no
+        // single rating") was read as "clear all ratings" and wiped the files that undo had just restored.
+        if (Math.Abs(sender.Value - ViewModel.InspectorRatingValue) < 0.001) return;
+
+        if (ViewModel.IsWriting)
+        {
+            // An earlier edit is still being written; put the control back instead of starting a second one.
+            _suppressRatingEvent = true;
+            try
+            {
+                sender.Value = ViewModel.InspectorRatingValue;
+            }
+            finally
+            {
+                _suppressRatingEvent = false;
+            }
+            ShowStatusToast("Still saving the previous change — try again in a moment");
+            return;
+        }
+
         var targets = ViewModel.SelectedMediaItems.ToList();
         int stars = sender.Value < 0 ? 0 : (int)Math.Round(sender.Value);
         string actionSummary = stars == 0 ? "clear the star rating" : $"set rating to {stars}★";
@@ -2627,9 +3025,7 @@ public sealed partial class MainPage : Page
     {
         var name = ViewModel.PrimarySelectedItem?.FileName;
         if (string.IsNullOrEmpty(name)) return;
-        var package = new DataPackage();
-        package.SetText(name);
-        Clipboard.SetContent(package);
+        if (!TryCopyToClipboard(name)) return;
         ShowStatusToast("Copied filename");
     }
 
@@ -2637,9 +3033,7 @@ public sealed partial class MainPage : Page
     {
         var path = ViewModel.PrimarySelectedItem?.FilePath;
         if (string.IsNullOrEmpty(path)) return;
-        var package = new DataPackage();
-        package.SetText(path);
-        Clipboard.SetContent(package);
+        if (!TryCopyToClipboard(path)) return;
         ShowStatusToast("Copied file path");
     }
 
@@ -2699,15 +3093,48 @@ public sealed partial class MainPage : Page
 
         foreach (var item in targets)
         {
-            LaunchDefaultApp(item.FilePath);
+            // A failure (no app for the type, file gone) is reported once; don't repeat it for every file.
+            if (!LaunchDefaultApp(item.FilePath)) break;
         }
     }
 
     private static void OpenInExplorer(string path) =>
         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
 
-    private static void LaunchDefaultApp(string path) =>
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    /// <summary>
+    /// Opens a file in its default app. Windows throws when the type has no association (.mov, .heic and .avif on some
+    /// machines) or the file is gone; from a click handler that would end the app, so report it instead.
+    /// </summary>
+    private bool LaunchDefaultApp(string path)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowStatusToast($"Couldn't open {Path.GetFileName(path)}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Copies text to the clipboard; false (with a message) when another app has the clipboard locked.</summary>
+    private bool TryCopyToClipboard(string text)
+    {
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowStatusToast($"Couldn't copy to the clipboard: {ex.Message}");
+            return false;
+        }
+    }
 
     private async void AddFolderQuick_Click(object sender, RoutedEventArgs args)
     {
@@ -3955,7 +4382,7 @@ public sealed partial class MainPage : Page
         return rootGrid;
     }
 
-    private static UIElement BuildAboutTabContent()
+    private UIElement BuildAboutTabContent()
     {
         var assemblyVersion = typeof(MainPage).Assembly.GetName().Version;
         string versionLabel = assemblyVersion is not null
@@ -4115,7 +4542,7 @@ public sealed partial class MainPage : Page
         return rootStack;
     }
 
-    private static Button BuildAboutAppCard(string appName, string tagline, string iconUri, string url)
+    private Button BuildAboutAppCard(string appName, string tagline, string iconUri, string url)
     {
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -4179,8 +4606,18 @@ public sealed partial class MainPage : Page
         return cardButton;
     }
 
-    private static void OpenUrl(string url) =>
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    private void OpenUrl(string url)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            // No default browser configured, or the shell refused: report it instead of ending the app.
+            ShowStatusToast($"Couldn't open the link: {ex.Message}");
+        }
+    }
 
     private async Task<string?> PickFolderAsync()
     {

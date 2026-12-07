@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using TagShelf.App.Shell;
 #if FRAMEWORK_DEPENDENT
 using Microsoft.Windows.ApplicationModel.DynamicDependency;
 #endif
@@ -16,6 +17,13 @@ public static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // A second launch on the same library only brings the running window forward. This needs no WinUI, so it runs
+        // before the runtime is even loaded and a repeat launch is instant.
+        if (!SingleInstanceGuard.TryBecomePrimary())
+        {
+            return;
+        }
+
 #if FRAMEWORK_DEPENDENT
         bool bootstrapInitialized = false;
         try

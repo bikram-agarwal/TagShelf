@@ -11,6 +11,19 @@ public sealed record MediaMetadata(
     string? Subject = null,
     string? Comments = null);
 
+/// <summary>
+/// The file can't be read right now because another process has it open (a sync client, antivirus, an export that is
+/// still writing). Callers should leave the file out of the index for now and look at it again later, rather than
+/// recording it as a file without tags or dimensions.
+/// </summary>
+public sealed class FileInUseException : IOException
+{
+    public FileInUseException(string filePath, int hresult)
+        : base($"'{Path.GetFileName(filePath)}' is in use by another process.", hresult)
+    {
+    }
+}
+
 public interface IMetadataService
 {
     MediaMetadata ReadMetadata(string filePath, bool isCloudOnly);
