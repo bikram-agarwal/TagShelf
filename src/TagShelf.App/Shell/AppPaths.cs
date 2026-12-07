@@ -10,6 +10,16 @@ public static class AppPaths
 {
     private const string PortableMarkerFileName = ".portable";
     private static string? _resolvedDataDir;
+    private static bool? _isPortable;
+
+    public static bool IsPortableMode()
+    {
+        if (_isPortable is null)
+        {
+            GetDataDirectory();
+        }
+        return _isPortable ?? false;
+    }
 
     public static string GetDataDirectory()
     {
@@ -34,6 +44,7 @@ public static class AppPaths
                 "TagShelf");
 
         Directory.CreateDirectory(targetDir);
+        _isPortable = isPortable;
         _resolvedDataDir = targetDir;
         return _resolvedDataDir;
     }

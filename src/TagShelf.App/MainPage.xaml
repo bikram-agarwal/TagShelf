@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:TagShelf.Core.Models"
+    xmlns:res="using:TagShelf.App.Resources"
     xmlns:shell="using:TagShelf.App.Shell"
     xmlns:vm="using:TagShelf.App.ViewModels"
     Background="Transparent">
@@ -13,9 +14,18 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#EDEDED" />
+                    <SolidColorBrush x:Key="SidePaneBackgroundBrush" Color="#80FFFFFF" />
+                    <SolidColorBrush x:Key="CenterPaneBackgroundBrush" Color="#FFFFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#0FFFFFFF" />
+                    <SolidColorBrush x:Key="SidePaneBackgroundBrush" Color="#D9161616" />
+                    <SolidColorBrush x:Key="CenterPaneBackgroundBrush" Color="#E6121212" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="MediaTileBackgroundBrush" Color="#0FFFFFFF" />
+                    <SolidColorBrush x:Key="SidePaneBackgroundBrush" Color="#D9161616" />
+                    <SolidColorBrush x:Key="CenterPaneBackgroundBrush" Color="#E6121212" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -24,41 +34,41 @@
         <!-- One context menu for every tile (it used to be built again, 19 items deep, for each realized tile).
              The handlers take the clicked tile from _contextMenuTarget, set on RightTapped, not from the flyout. -->
         <MenuFlyout x:Key="FileContextFlyout" Opening="FileContextMenu_Opening">
-            <MenuFlyoutItem Text="View" Click="ContextOpenInApp_Click">
+            <MenuFlyoutItem x:Name="ContextViewMenuItem" Click="ContextOpenInApp_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
-            <MenuFlyoutSubItem Text="Open with" Tag="OpenWithSubmenu">
+            <MenuFlyoutSubItem x:Name="ContextOpenWithMenuItem" Tag="OpenWithSubmenu">
                 <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE7AC;" /></MenuFlyoutSubItem.Icon>
             </MenuFlyoutSubItem>
-            <MenuFlyoutItem Text="Open file location" Click="ContextOpenLocation_Click">
+            <MenuFlyoutItem x:Name="ContextOpenLocationMenuItem" Click="ContextOpenLocation_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="Copy file path" Click="ContextCopyPath_Click">
+            <MenuFlyoutItem x:Name="ContextCopyPathMenuItem" Click="ContextCopyPath_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutSeparator />
-            <MenuFlyoutItem Text="Tags…" Click="ContextEditTags_Click">
+            <MenuFlyoutItem x:Name="ContextEditTagsMenuItem" Click="ContextEditTags_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
-            <MenuFlyoutSubItem Text="Set rating">
+            <MenuFlyoutSubItem x:Name="ContextSetRatingMenuItem">
                 <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE734;" /></MenuFlyoutSubItem.Icon>
-                <MenuFlyoutItem Text="★★★★★ (5)" Click="ContextSetRating_Click" Tag="5" />
-                <MenuFlyoutItem Text="★★★★☆ (4)" Click="ContextSetRating_Click" Tag="4" />
-                <MenuFlyoutItem Text="★★★☆☆ (3)" Click="ContextSetRating_Click" Tag="3" />
-                <MenuFlyoutItem Text="★★☆☆☆ (2)" Click="ContextSetRating_Click" Tag="2" />
-                <MenuFlyoutItem Text="★☆☆☆☆ (1)" Click="ContextSetRating_Click" Tag="1" />
+                <MenuFlyoutItem x:Name="ContextRating5MenuItem" Click="ContextSetRating_Click" Tag="5" />
+                <MenuFlyoutItem x:Name="ContextRating4MenuItem" Click="ContextSetRating_Click" Tag="4" />
+                <MenuFlyoutItem x:Name="ContextRating3MenuItem" Click="ContextSetRating_Click" Tag="3" />
+                <MenuFlyoutItem x:Name="ContextRating2MenuItem" Click="ContextSetRating_Click" Tag="2" />
+                <MenuFlyoutItem x:Name="ContextRating1MenuItem" Click="ContextSetRating_Click" Tag="1" />
                 <MenuFlyoutSeparator />
-                <MenuFlyoutItem Text="Clear rating" Click="ContextSetRating_Click" Tag="0" />
+                <MenuFlyoutItem x:Name="ContextClearRatingMenuItem" Click="ContextSetRating_Click" Tag="0" />
             </MenuFlyoutSubItem>
             <MenuFlyoutSeparator />
-            <MenuFlyoutItem Text="Rename…" Click="ContextRename_Click">
+            <MenuFlyoutItem x:Name="ContextRenameMenuItem" Click="ContextRename_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="Delete (Recycle Bin)" Click="ContextDelete_Click">
+            <MenuFlyoutItem x:Name="ContextDeleteMenuItem" Click="ContextDelete_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutSeparator />
-            <MenuFlyoutItem Text="Properties" Click="ContextProperties_Click">
+            <MenuFlyoutItem x:Name="ContextPropertiesMenuItem" Click="ContextProperties_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
         </MenuFlyout>
@@ -134,7 +144,7 @@
                         <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                 Background="#AA000000" CornerRadius="4" Padding="4,2"
                                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
-                                ToolTipService.ToolTip="OneDrive online-only file">
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipOneDriveOnlineOnly}">
                             <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
                         </Border>
 
@@ -221,7 +231,7 @@
                     <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                             Background="#AA000000" CornerRadius="4" Padding="4,2"
                             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
-                            ToolTipService.ToolTip="OneDrive online-only file">
+                            ToolTipService.ToolTip="{res:Loc Key=TooltipOneDriveOnlineOnly}">
                         <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
                     </Border>
 
@@ -259,7 +269,7 @@
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Image Source="ms-appx:///Assets/AppIcon.png" Width="24" Height="24" />
-                <TextBlock Text="TagShelf" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock Text="{res:Loc Key=AppName}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
 
             <!-- Scan progress pill -->
@@ -274,24 +284,24 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <Button Click="UndoButton_Click" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}"
                         IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Undo (Ctrl+Z)"
+                        ToolTipService.ToolTip="{res:Loc Key=TooltipUndo}"
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE7A7;" FontSize="14" />
                 </Button>
                 <Button Click="RedoButton_Click" IsEnabled="{x:Bind ViewModel.CanRedo, Mode=OneWay}"
                         IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Redo (Ctrl+Y)"
+                        ToolTipService.ToolTip="{res:Loc Key=TooltipRedo}"
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE7A6;" FontSize="14" />
                 </Button>
                 <Button x:Name="AppearanceButton" Click="AppearanceButton_Click"
                         IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Appearance &amp; Layout"
+                        ToolTipService.ToolTip="{res:Loc Key=TooltipAppearanceAndLayout}"
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE790;" FontSize="14" />
                 </Button>
                 <Button Click="SettingsButton_Click" IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="Settings, Library, Help &amp; About"
+                        ToolTipService.ToolTip="{res:Loc Key=TooltipSettingsDialog}"
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
@@ -310,7 +320,7 @@
 
             <!-- LEFT PANE: Rounded Fluent 2 card -->
             <Border Grid.Column="0" Margin="6,0,0,6" CornerRadius="8"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    Background="{ThemeResource SidePaneBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <ScrollViewer x:Name="LeftSidebarScrollViewer" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="LeftSidebarStack" Padding="8,10" Spacing="4">
@@ -327,7 +337,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
                                         <FontIcon Glyph="&#xE8B9;" FontSize="15" />
-                                        <TextBlock Text="All Media" Style="{StaticResource BodyTextBlockStyle}" />
+                                        <TextBlock Text="{res:Loc Key=SidebarAllMedia}" Style="{StaticResource BodyTextBlockStyle}" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.TotalMediaCount, Mode=OneWay}"
                                                VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.85" />
@@ -345,7 +355,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
                                         <FontIcon Glyph="&#xE8EC;" FontSize="15" Opacity="0.75" />
-                                        <TextBlock Text="Untagged" Style="{StaticResource BodyTextBlockStyle}" />
+                                        <TextBlock Text="{res:Loc Key=SidebarUntagged}" Style="{StaticResource BodyTextBlockStyle}" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.UntaggedCount, Mode=OneWay}"
                                                VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.85" />
@@ -369,18 +379,18 @@
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon x:Name="TagsSectionChevron" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
                                             <FontIcon Glyph="&#xE8EC;" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                                            <TextBlock Text="Tags" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{res:Loc Key=SidebarTags}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
                                         <Button x:Name="TagsFitButton" Click="TagsFitButton_Click"
                                                 Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
-                                                ToolTipService.ToolTip="Switch panel sizing (Fit / Fixed)">
-                                            <TextBlock x:Name="TagsFitLabel" Text="Fixed" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                ToolTipService.ToolTip="{res:Loc Key=TooltipSwitchPanelSizing}">
+                                            <TextBlock x:Name="TagsFitLabel" Text="{res:Loc Key=CommonFixed}" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Button>
                                         <Button Click="ToggleTagSort_Click"
                                                 Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
-                                                ToolTipService.ToolTip="Switch tag sort (Count / A–Z)">
+                                                ToolTipService.ToolTip="{res:Loc Key=TooltipSwitchTagSort}">
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <FontIcon Glyph="&#xE8CB;" FontSize="11" />
                                                 <TextBlock Text="{x:Bind ViewModel.TagSortLabel, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
@@ -389,7 +399,7 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <TextBox x:Name="TagsFilterBox" Grid.Row="1" PlaceholderText="Filter tags…"
+                                <TextBox x:Name="TagsFilterBox" Grid.Row="1" PlaceholderText="{res:Loc Key=PlaceholderFilterTags}"
                                          Text="{x:Bind ViewModel.TagSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
                                 <ListView x:Name="TagsListView" Grid.Row="2"
@@ -413,14 +423,14 @@
                                                 <Grid ColumnSpacing="6">
                                                     <Grid.ContextFlyout>
                                                         <MenuFlyout>
-                                                            <MenuFlyoutItem Text="Add to active filter (AND)" Click="AddTagToFilterMenu_Click" Tag="{x:Bind Name}">
+                                                            <MenuFlyoutItem Text="{x:Bind res:Strings.TagMenuAddToFilter}" Click="AddTagToFilterMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                             <MenuFlyoutSeparator />
-                                                            <MenuFlyoutItem Text="Rename tag globally…" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
+                                                            <MenuFlyoutItem Text="{x:Bind res:Strings.TagMenuRenameGlobally}" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
-                                                            <MenuFlyoutItem Text="Delete tag from all files" Click="DeleteTagMenu_Click" Tag="{x:Bind Name}">
+                                                            <MenuFlyoutItem Text="{x:Bind res:Strings.TagMenuDeleteAllFiles}" Click="DeleteTagMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                         </MenuFlyout>
@@ -441,7 +451,7 @@
                                                             Style="{StaticResource SubtleButtonStyle}"
                                                             Padding="4,2" MinWidth="0" MinHeight="0" VerticalAlignment="Center"
                                                             Visibility="Collapsed"
-                                                            ToolTipService.ToolTip="Tag options">
+                                                            ToolTipService.ToolTip="{res:Loc Key=TooltipTagOptions}">
                                                         <FontIcon Glyph="&#xE712;" FontSize="12"
                                                                   Foreground="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}" />
                                                     </Button>
@@ -465,7 +475,7 @@
                               PointerMoved="SidebarResizeHandle_PointerMoved"
                               PointerReleased="SidebarResizeHandle_PointerReleased"
                               PointerCaptureLost="SidebarResizeHandle_PointerCaptureLost"
-                              ToolTipService.ToolTip="Drag to resize Tags panel">
+                              ToolTipService.ToolTip="{res:Loc Key=TooltipResizeTagsPanel}">
                             <Border x:Name="TagsResizeHandlePill" Height="3" Width="40" CornerRadius="2"
                                     Background="{ThemeResource TextFillColorSecondaryBrush}" Opacity="0"
                                     HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -490,18 +500,18 @@
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon x:Name="FoldersSectionChevron" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
                                             <FontIcon Glyph="&#xE8B7;" FontSize="13" VerticalAlignment="Center" />
-                                            <TextBlock Text="Folders" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{res:Loc Key=SidebarFolders}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
                                         <Button x:Name="FoldersFitButton" Click="FoldersFitButton_Click"
                                                 Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
-                                                ToolTipService.ToolTip="Switch panel sizing (Fit / Fixed)">
-                                            <TextBlock x:Name="FoldersFitLabel" Text="Fit" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                ToolTipService.ToolTip="{res:Loc Key=TooltipSwitchPanelSizing}">
+                                            <TextBlock x:Name="FoldersFitLabel" Text="{res:Loc Key=CommonFit}" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Button>
                                         <Button Click="AddFolderQuick_Click"
                                                 Style="{StaticResource SubtleButtonStyle}" Padding="6,2"
-                                                ToolTipService.ToolTip="Add folder to library">
+                                                ToolTipService.ToolTip="{res:Loc Key=TooltipAddFolderToLibrary}">
                                             <FontIcon Glyph="&#xE710;" FontSize="11" />
                                         </Button>
                                     </StackPanel>
@@ -542,7 +552,7 @@
                               PointerMoved="SidebarResizeHandle_PointerMoved"
                               PointerReleased="SidebarResizeHandle_PointerReleased"
                               PointerCaptureLost="SidebarResizeHandle_PointerCaptureLost"
-                              ToolTipService.ToolTip="Drag to resize Folders panel">
+                              ToolTipService.ToolTip="{res:Loc Key=TooltipResizeFoldersPanel}">
                             <Border x:Name="FoldersResizeHandlePill" Height="3" Width="40" CornerRadius="2"
                                     Background="{ThemeResource TextFillColorSecondaryBrush}" Opacity="0"
                                     HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -561,7 +571,7 @@
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon x:Name="RatingsSectionChevron" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
                                         <FontIcon Glyph="&#xE734;" FontSize="13" VerticalAlignment="Center" />
-                                        <TextBlock Text="Ratings" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{res:Loc Key=SidebarRatings}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
 
@@ -623,7 +633,7 @@
 
             <!-- CENTER PANE: Rounded Fluent 2 surface with soft contrast against side panels -->
             <Border Grid.Column="2" Margin="0,0,0,6" CornerRadius="8"
-                    Background="{ThemeResource LayerFillColorAltBrush}"
+                    Background="{ThemeResource CenterPaneBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Grid x:Name="CenterPaneGrid">
                 <Grid.RowDefinitions>
@@ -644,7 +654,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBox Grid.Column="0" PlaceholderText="Search filenames or tags…"
+                    <TextBox Grid.Column="0" PlaceholderText="{res:Loc Key=PlaceholderSearchMedia}"
                              KeyDown="MediaSearchBox_KeyDown"
                              Text="{x:Bind ViewModel.MediaSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
@@ -658,36 +668,36 @@
                         <Slider x:Name="ThumbnailSizeSlider"
                                 Minimum="112" Maximum="320" StepFrequency="1" Width="96"
                                 VerticalAlignment="Center" IsThumbToolTipEnabled="False"
-                                ToolTipService.ToolTip="Thumbnail size (Ctrl+Scroll)"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipThumbnailSize}"
                                 Value="{x:Bind ViewModel.TileSizing.Width, Mode=OneWay}"
                                 ValueChanged="ThumbnailSizeSlider_ValueChanged" />
                     </StackPanel>
 
                     <ComboBox Grid.Column="2" SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}" MinWidth="106">
-                        <ComboBoxItem Content="All types" />
-                        <ComboBoxItem Content="Photos" />
-                        <ComboBoxItem Content="Videos" />
+                        <ComboBoxItem Content="{res:Loc Key=FilterAllTypes}" />
+                        <ComboBoxItem Content="{res:Loc Key=FilterPhotos}" />
+                        <ComboBoxItem Content="{res:Loc Key=FilterVideos}" />
                     </ComboBox>
 
                     <ComboBox Grid.Column="3" SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}" MinWidth="172"
-                              ToolTipService.ToolTip="Group files by">
-                        <ComboBoxItem Content="No grouping" />
-                        <ComboBoxItem Content="Group: Dimension" />
-                        <ComboBoxItem Content="Group: Format" />
-                        <ComboBoxItem Content="Group: Orientation" />
-                        <ComboBoxItem Content="Group: Path" />
-                        <ComboBoxItem Content="Group: Stars" />
-                        <ComboBoxItem Content="Group: Tag" />
+                              ToolTipService.ToolTip="{res:Loc Key=TooltipGroupBy}">
+                        <ComboBoxItem Content="{res:Loc Key=GroupNone}" />
+                        <ComboBoxItem Content="{res:Loc Key=GroupDimension}" />
+                        <ComboBoxItem Content="{res:Loc Key=GroupFormat}" />
+                        <ComboBoxItem Content="{res:Loc Key=GroupOrientation}" />
+                        <ComboBoxItem Content="{res:Loc Key=GroupPath}" />
+                        <ComboBoxItem Content="{res:Loc Key=GroupStars}" />
+                        <ComboBoxItem Content="{res:Loc Key=GroupTag}" />
                     </ComboBox>
 
                     <ComboBox Grid.Column="4" SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}" MinWidth="122"
-                              ToolTipService.ToolTip="Sort files by">
-                        <ComboBoxItem Content="Name" />
-                        <ComboBoxItem Content="Created" />
-                        <ComboBoxItem Content="Modified" />
-                        <ComboBoxItem Content="Dimension" />
-                        <ComboBoxItem Content="Duration" Visibility="{x:Bind ViewModel.IsVideosFilterActive, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
-                        <ComboBoxItem Content="Size" />
+                              ToolTipService.ToolTip="{res:Loc Key=TooltipSortBy}">
+                        <ComboBoxItem Content="{res:Loc Key=SortName}" />
+                        <ComboBoxItem Content="{res:Loc Key=SortCreated}" />
+                        <ComboBoxItem Content="{res:Loc Key=SortModified}" />
+                        <ComboBoxItem Content="{res:Loc Key=SortDimension}" />
+                        <ComboBoxItem Content="{res:Loc Key=SortDuration}" Visibility="{x:Bind ViewModel.IsVideosFilterActive, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                        <ComboBoxItem Content="{res:Loc Key=SortSize}" />
                     </ComboBox>
 
                     <Button Grid.Column="5" Click="ToggleSortDirection_Click"
@@ -696,7 +706,7 @@
                     </Button>
 
                     <Button Grid.Column="6" Click="RescanButton_Click" IsEnabled="{x:Bind ViewModel.IsNotScanning, Mode=OneWay}"
-                            ToolTipService.ToolTip="Rescan folders">
+                            ToolTipService.ToolTip="{res:Loc Key=TooltipRescanFolders}">
                         <FontIcon Glyph="&#xE72C;" FontSize="14" />
                     </Button>
                 </Grid>
@@ -728,10 +738,10 @@
                 <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="360"
                             Visibility="{x:Bind ViewModel.HasRoots, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
                     <FontIcon Glyph="&#xE8B9;" FontSize="48" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="Welcome to TagShelf" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
-                    <TextBlock Text="Add one or more photo/video folders to browse and edit embedded tags &amp; ratings."
+                    <TextBlock Text="{res:Loc Key=WelcomeTitle}" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{res:Loc Key=WelcomeSubtitle}"
                                TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <Button Content="Add Media Folder…" Click="AddFolderQuick_Click"
+                    <Button Content="{res:Loc Key=WelcomeAddMediaFolder}" Click="AddFolderQuick_Click"
                             Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" />
                 </StackPanel>
 
@@ -885,15 +895,15 @@
 
             <!-- RIGHT PANE: Rounded Fluent 2 card -->
             <Border Grid.Column="4" Margin="0,0,6,6" CornerRadius="8"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    Background="{ThemeResource SidePaneBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Grid Padding="14,12">
                     <!-- No selection state -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8"
                                 Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
                         <FontIcon Glyph="&#xE8EC;" FontSize="32" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock Text="Select photo(s) or video(s)" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
-                        <TextBlock Text="View preview, set star ratings, and edit tags. Changes save directly into each file."
+                        <TextBlock Text="{res:Loc Key=InspectorEmptyTitle}" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
+                        <TextBlock Text="{res:Loc Key=InspectorEmptySubtitle}"
                                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    TextWrapping="Wrap" TextAlignment="Center" />
                     </StackPanel>
@@ -919,7 +929,7 @@
                                     <TextBlock Text="{x:Bind ViewModel.SelectedSummaryHeaderText, Mode=OneWay}"
                                                Style="{StaticResource BodyStrongTextBlockStyle}"
                                                TextWrapping="Wrap" />
-                                    <TextBlock Text="Tags and ratings edited below apply to all selected files."
+                                    <TextBlock Text="{res:Loc Key=InspectorMultiSelectHint}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
@@ -927,15 +937,15 @@
 
                             <!-- Quick file actions (works on both single and multi-select, matching context menu rules) -->
                             <shell:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
-                                <Button Click="OpenInAppFromInspector_Click" Content="View" />
-                                <Button Click="OpenExternal_Click" Content="Default App" />
-                                <Button Click="ShowInExplorer_Click" Content="Show in Explorer" />
-                                <Button Click="ShowProperties_Click" Content="Properties" />
+                                <Button Click="OpenInAppFromInspector_Click" Content="{res:Loc Key=ContextView}" />
+                                <Button Click="OpenExternal_Click" Content="{res:Loc Key=InspectorDefaultApp}" />
+                                <Button Click="ShowInExplorer_Click" Content="{res:Loc Key=InspectorShowInExplorer}" />
+                                <Button Click="ShowProperties_Click" Content="{res:Loc Key=ContextProperties}" />
                             </shell:WrapPanel>
 
                             <!-- RATING EDITOR (Explorer-synced System.Rating) -->
                             <StackPanel Spacing="4">
-                                <TextBlock Text="Rating" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="{res:Loc Key=InspectorRating}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <RatingControl x:Name="InspectorRatingControl"
                                                    IsClearEnabled="True"
@@ -958,7 +968,7 @@
                                             </ResourceDictionary>
                                         </RatingControl.Resources>
                                     </RatingControl>
-                                    <Button Content="Clear" Click="ClearRatingButton_Click"
+                                    <Button Content="{res:Loc Key=CommonClear}" Click="ClearRatingButton_Click"
                                             Style="{StaticResource SubtleButtonStyle}" Padding="6,2" />
                                 </StackPanel>
                             </StackPanel>
@@ -967,13 +977,13 @@
                             <StackPanel Spacing="8">
                                 <Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBlock Text="Tags" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{res:Loc Key=SidebarTags}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <ProgressRing Width="14" Height="14" IsActive="{x:Bind ViewModel.IsWriting, Mode=OneWay}"
                                                       Visibility="{x:Bind ViewModel.IsWriting, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                     </StackPanel>
                                     <Button Click="InspectorPickTags_Click" HorizontalAlignment="Right"
                                             Style="{StaticResource SubtleButtonStyle}" Padding="6,4"
-                                            ToolTipService.ToolTip="Edit tags">
+                                            ToolTipService.ToolTip="{res:Loc Key=TooltipEditTags}">
                                         <FontIcon Glyph="&#xE70F;" FontSize="13" />
                                     </Button>
                                 </Grid>
@@ -993,7 +1003,7 @@
                                                     <TextBlock Text="{x:Bind DisplayLabel}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                                     <Button Click="RemoveInspectorTag_Click" Tag="{x:Bind Name}"
                                                             Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0"
-                                                            ToolTipService.ToolTip="Remove tag">
+                                                            ToolTipService.ToolTip="{res:Loc Key=TooltipRemoveTag}">
                                                         <FontIcon Glyph="&#xE711;" FontSize="10" />
                                                     </Button>
                                                 </StackPanel>
@@ -1009,7 +1019,7 @@
                             <!-- File Details (single selection: click Filename or Path to copy) -->
                             <StackPanel Spacing="6"
                                         Visibility="{x:Bind ViewModel.IsSingleSelection, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="Details" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="{res:Loc Key=InspectorDetails}" Style="{StaticResource BodyStrongTextBlockStyle}" />
 
                                 <Grid ColumnSpacing="8" RowSpacing="6">
                                     <Grid.Resources>
@@ -1032,37 +1042,37 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Filename" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{res:Loc Key=InspectorFilename}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                     <Button Grid.Row="0" Grid.Column="1" Click="CopyFilename_Click" Style="{StaticResource SubtleButtonStyle}"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="4,2"
-                                            ToolTipService.ToolTip="Click to copy filename">
+                                            ToolTipService.ToolTip="{res:Loc Key=TooltipCopyFilename}">
                                         <TextBlock Text="{x:Bind ViewModel.PrimarySelectedItem.FileName, Mode=OneWay}"
                                                    Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                                     </Button>
 
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Path" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Top" Margin="0,3,0,0" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{res:Loc Key=InspectorPath}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Top" Margin="0,3,0,0" />
                                     <Button Grid.Row="1" Grid.Column="1" Click="CopyFilePath_Click" Style="{StaticResource SubtleButtonStyle}"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="4,2"
-                                            ToolTipService.ToolTip="Click to copy full path">
+                                            ToolTipService.ToolTip="{res:Loc Key=TooltipCopyFullPath}">
                                         <TextBlock Text="{x:Bind ViewModel.PrimarySelectedItem.FilePath, Mode=OneWay}"
                                                    Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                                     </Button>
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Dimensions" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="{res:Loc Key=InspectorDimensions}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.PrimarySelectedItem.DimensionsText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Padding="4,0" />
 
-                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Size" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="{res:Loc Key=SortSize}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.PrimarySelectedItem.FileSizeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Padding="4,0" />
 
-                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Duration" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="{res:Loc Key=SortDuration}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
                                                Visibility="{x:Bind ViewModel.PrimarySelectedItem.HasDuration, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                     <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.PrimarySelectedItem.DurationText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Padding="4,0"
                                                Visibility="{x:Bind ViewModel.PrimarySelectedItem.HasDuration, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
 
-                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Created" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="{res:Loc Key=SortCreated}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.PrimarySelectedItem.CreatedDisplayText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Padding="4,0" />
 
-                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Modified" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="{res:Loc Key=SortModified}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     <TextBlock Grid.Row="6" Grid.Column="1" Text="{x:Bind ViewModel.PrimarySelectedItem.ModifiedDisplayText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Padding="4,0" />
                                 </Grid>
                             </StackPanel>
@@ -1071,7 +1081,7 @@
                             <StackPanel Spacing="6"
                                         Visibility="{x:Bind ViewModel.HasAnyMiscMetadata, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                 <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2,0,6" />
-                                <TextBlock Text="Misc" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="{res:Loc Key=InspectorMisc}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <Grid ColumnSpacing="8" RowSpacing="6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="78" />
@@ -1083,17 +1093,17 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Title" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{res:Loc Key=InspectorTitle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
                                                Visibility="{x:Bind ViewModel.HasMiscTitle, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                     <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.MiscTitle, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Padding="4,0" IsTextSelectionEnabled="True"
                                                Visibility="{x:Bind ViewModel.HasMiscTitle, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
 
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Subject" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{res:Loc Key=InspectorSubject}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
                                                Visibility="{x:Bind ViewModel.HasMiscSubject, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                     <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.MiscSubject, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Padding="4,0" IsTextSelectionEnabled="True"
                                                Visibility="{x:Bind ViewModel.HasMiscSubject, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Comments" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="{res:Loc Key=InspectorComments}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"
                                                Visibility="{x:Bind ViewModel.HasMiscComments, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                     <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.MiscComments, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Padding="4,0" IsTextSelectionEnabled="True"
                                                Visibility="{x:Bind ViewModel.HasMiscComments, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
@@ -1196,7 +1206,7 @@
                     <TextBlock Text="{x:Bind ViewModel.LightboxCounterText, Mode=OneWay}"
                                Foreground="#B0FFFFFF" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                     <Border Background="#38FFFFFF" CornerRadius="4" Padding="7,1" VerticalAlignment="Center">
-                        <TextBlock x:Name="LightboxZoomBadgeText" Text="Fit" Foreground="White"
+                        <TextBlock x:Name="LightboxZoomBadgeText" Text="{res:Loc Key=CommonFit}" Foreground="White"
                                    Style="{StaticResource CaptionTextBlockStyle}" />
                     </Border>
                 </StackPanel>
@@ -1206,17 +1216,17 @@
             <Border x:Name="LightboxControlsHud" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,20"
                     Background="#CC161616" CornerRadius="10" Padding="8,6">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <ToggleButton x:Name="LightboxFitButton" IsChecked="True" Click="LightboxFit_Click" Content="Fit" RequestedTheme="Dark" ToolTipService.ToolTip="Fit image to window" />
-                    <ToggleButton x:Name="LightboxOriginalButton" IsChecked="False" Click="LightboxOriginal_Click" Content="100%" RequestedTheme="Dark" ToolTipService.ToolTip="Original 1:1 size (drag to pan)" />
-                    <Button Click="LightboxZoomOut_Click" RequestedTheme="Dark" ToolTipService.ToolTip="Zoom out" Padding="8,6">
+                    <ToggleButton x:Name="LightboxFitButton" IsChecked="True" Click="LightboxFit_Click" Content="{res:Loc Key=CommonFit}" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxFit}" />
+                    <ToggleButton x:Name="LightboxOriginalButton" IsChecked="False" Click="LightboxOriginal_Click" Content="{res:Loc Key=LightboxOriginalPercent}" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxOriginal}" />
+                    <Button Click="LightboxZoomOut_Click" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxZoomOut}" Padding="8,6">
                         <FontIcon Glyph="&#xE71F;" FontSize="13" />
                     </Button>
-                    <Button Click="LightboxZoomIn_Click" RequestedTheme="Dark" ToolTipService.ToolTip="Zoom in" Padding="8,6">
+                    <Button Click="LightboxZoomIn_Click" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxZoomIn}" Padding="8,6">
                         <FontIcon Glyph="&#xE8A3;" FontSize="13" />
                     </Button>
-                    <Button Click="LightboxOpenDefault_Click" Content="Default App" RequestedTheme="Dark" Margin="4,0,0,0" />
+                    <Button Click="LightboxOpenDefault_Click" Content="{res:Loc Key=InspectorDefaultApp}" RequestedTheme="Dark" Margin="4,0,0,0" />
                     <Button x:Name="LightboxCloseButton" Click="LightboxClose_Click" RequestedTheme="Dark"
-                            UseSystemFocusVisuals="False" ToolTipService.ToolTip="Close (Esc)" Padding="10,6">
+                            UseSystemFocusVisuals="False" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxClose}" Padding="10,6">
                         <FontIcon Glyph="&#xE711;" FontSize="14" />
                     </Button>
                 </StackPanel>
@@ -1225,12 +1235,12 @@
             <!-- Previous / Next Navigation Buttons -->
             <Button Click="LightboxPrev_Click" HorizontalAlignment="Left" VerticalAlignment="Center"
                     Margin="16,0,0,0" Padding="12,20" Background="#80000000" RequestedTheme="Dark"
-                    ToolTipService.ToolTip="Previous (Left arrow)">
+                    ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxPrev}">
                 <FontIcon Glyph="&#xE76B;" FontSize="18" />
             </Button>
             <Button Click="LightboxNext_Click" HorizontalAlignment="Right" VerticalAlignment="Center"
                     Margin="0,0,16,0" Padding="12,20" Background="#80000000" RequestedTheme="Dark"
-                    ToolTipService.ToolTip="Next (Right arrow)">
+                    ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxNext}">
                 <FontIcon Glyph="&#xE76C;" FontSize="18" />
             </Button>
         </Grid>
@@ -1242,6 +1252,21 @@
                 <ScalarTransition Duration="0:0:0.18" />
             </Border.OpacityTransition>
         </Border>
+
+        <!-- Startup Crash Recovery Banner (shown when previous session terminated unexpectedly) -->
+        <InfoBar x:Name="CrashRecoveryInfoBar" Grid.Row="1"
+                 VerticalAlignment="Top" HorizontalAlignment="Center"
+                 MaxWidth="720" Margin="16,10,16,0" Canvas.ZIndex="20"
+                 Severity="Warning" IsOpen="False" IsClosable="True"
+                 Title="{res:Loc Key=CrashBannerTitle}"
+                 Message="{res:Loc Key=CrashBannerMessage}">
+            <InfoBar.Content>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                    <Button Content="{res:Loc Key=CrashBannerSaveLogs}" Click="CrashBannerSaveLogs_Click" Style="{StaticResource AccentButtonStyle}" />
+                    <Button Content="{res:Loc Key=CrashBannerReportBug}" Click="CrashBannerReportBug_Click" />
+                </StackPanel>
+            </InfoBar.Content>
+        </InfoBar>
 
         <!-- Smooth GPU Fly/Morph Transition Layer (thumbnail <-> fullscreen photo) -->
         <Canvas x:Name="LightboxMorphLayer" Grid.Row="0" Grid.RowSpan="2"
