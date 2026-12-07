@@ -50,6 +50,11 @@ public static class AutoHideScrollBarHelper
             }
         };
 
+        bool CanScroll(ScrollBar bar) =>
+            bar.Orientation == Orientation.Vertical
+                ? viewer.ScrollableHeight > 0.5
+                : viewer.ScrollableWidth > 0.5;
+
         void EnsureScrollBarsDiscovered()
         {
             if (scrollBars.Count > 0) return;
@@ -59,6 +64,7 @@ public static class AutoHideScrollBarHelper
                 bar.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(400) };
                 bar.PointerEntered += (_, _) =>
                 {
+                    if (!CanScroll(bar)) return;
                     pointerOverBar = true;
                     hideTimer.Stop();
                     bar.Opacity = 1.0;
@@ -75,12 +81,24 @@ public static class AutoHideScrollBarHelper
         void ShowAndResetTimer()
         {
             EnsureScrollBarsDiscovered();
+            bool anyVisible = false;
             foreach (var bar in scrollBars)
             {
-                bar.Opacity = 1.0;
+                if (CanScroll(bar))
+                {
+                    bar.Opacity = 1.0;
+                    anyVisible = true;
+                }
+                else
+                {
+                    bar.Opacity = 0.0;
+                }
             }
             hideTimer.Stop();
-            hideTimer.Start();
+            if (anyVisible)
+            {
+                hideTimer.Start();
+            }
         }
 
         viewer.ViewChanged += (_, _) => ShowAndResetTimer();

@@ -60,6 +60,8 @@ public sealed partial class MainPage : Page
     private bool _tagsSectionExpanded = true;
     private bool _foldersSectionExpanded = true;
     private bool _ratingsSectionExpanded = true;
+    private string? _draggingTagName;
+    private List<MediaItemViewModel>? _draggingMediaItems;
 
     public MainViewModel ViewModel { get; }
     public UIElement TitleBarElement => AppTitleBar;
@@ -120,7 +122,10 @@ public sealed partial class MainPage : Page
         FolderTreeView.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(UpdateFoldersFitCap);
         ViewModel.FolderTreeRebuilt += SyncFolderTreeSelection;
         ViewModel.InspectorPreviewInvalidated += OnInspectorPreviewInvalidated;
+        ViewModel.FileHandlesReleaseRequested += ReleaseActiveVideoHandles;
         ViewModel.CardGridSelectionRestoreRequested += RestoreCardGridSelection;
+        ViewModel.MediaItemsRebuilding += NoteCardGridScrollPosition;
+        ViewModel.MediaItemsRebuilt += RestoreCardGridScrollPosition;
 
         LoadCustomPanCursors();
         ApplySavedSidebarLayout();
@@ -162,10 +167,16 @@ public sealed partial class MainPage : Page
 
     private bool _contextMenuLocalized;
 
+    // The one file context menu lives in Page.Resources, which does not keep it alive: only its items were held (by the x:Name
+    // fields), the menu itself was not. After the first garbage collection with no tile on screen to hold it - which a big
+    // library causes while it loads - the menu was gone, and the one the framework made again on demand had no items: every
+    // right-click then showed an empty box. Holding it here keeps the menu, with its items, for as long as the page lives.
+    private MenuFlyout? _fileContextFlyout;
+
     private void ApplyLocalizedContextMenuText()
     {
         if (_contextMenuLocalized) return;
-        _ = Resources.TryGetValue("FileContextFlyout", out _);
+        if (Resources.TryGetValue("FileContextFlyout", out var sharedFlyout)) _fileContextFlyout = sharedFlyout as MenuFlyout;
         if (ContextViewMenuItem is null) return;
 
         ContextViewMenuItem.Text = Strings.ContextView;
@@ -341,7 +352,7 @@ public sealed partial class MainPage : Page
     private void ApplyTagsPanelSizing()
     {
         bool autoFit = ViewModel.Settings.TagsPanelAutoFit && !_tagsFitCapped;
-        TagsFitLabel.Text = ViewModel.Settings.TagsPanelAutoFit ? "Fit" : "Fixed";
+        TagsFitLabel.Text = ViewModel.Settings.TagsPanelAutoFit ? Strings.CommonFit : Strings.CommonFixed;
 
         if (!_tagsSectionExpanded)
         {
@@ -358,7 +369,7 @@ public sealed partial class MainPage : Page
     private void ApplyFoldersPanelSizing()
     {
         bool autoFit = ViewModel.Settings.FoldersPanelAutoFit && !_foldersFitCapped;
-        FoldersFitLabel.Text = ViewModel.Settings.FoldersPanelAutoFit ? "Fit" : "Fixed";
+        FoldersFitLabel.Text = ViewModel.Settings.FoldersPanelAutoFit ? Strings.CommonFit : Strings.CommonFixed;
 
         if (!_foldersSectionExpanded)
         {
@@ -490,7 +501,7 @@ public sealed partial class MainPage : Page
 
     private void ShowStatusToast(string message)
     {
-        if (string.IsNullOrWhiteSpace(message) || message == "Ready") return;
+        if (string.IsNullOrWhiteSpace(message) || message == Strings.CommonReady) return;
         StatusToastText.Text = message;
         StatusToastPill.Opacity = 1.0;
         _toastTimer.Stop();
@@ -508,8 +519,8 @@ public sealed partial class MainPage : Page
             FreeLibrary(_cursorModuleHandle);
             _cursorModuleHandle = IntPtr.Zero;
         }
-        InspectorVideoPlayer.Source = null;
-        LightboxVideoPlayer.Source = null;
+        ReleaseVideoPlayerSource(InspectorVideoPlayer);
+        ReleaseVideoPlayerSource(LightboxVideoPlayer);
         ViewModel.Dispose();
     }
 
@@ -1281,6 +1292,16 @@ public sealed partial class MainPage : Page
 
     private void GroupItemsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
     {
+        // The card / tile tiles of the grouped view come from the template the plain grid uses, where the GridView itself starts
+        // a drag (CanDragItems). Nothing does here, so a file could not be dragged onto a tag in that layout at all. Make these
+        // tiles drag sources like the justified / masonry tiles, which declare CanDrag and the handlers in XAML (and so are skipped).
+        if (args.Element is Border { CanDrag: false } dragTile)
+        {
+            dragTile.CanDrag = true;
+            dragTile.DragStarting += MediaTile_DragStarting;
+            dragTile.DropCompleted += MediaTile_DropCompleted;
+        }
+
         if (sender.ItemsSource is IList<MediaItemViewModel> list && args.Index >= 0 && args.Index < list.Count)
         {
             NoteTileShown(list[args.Index]);
@@ -1343,6 +1364,31 @@ public sealed partial class MainPage : Page
     }
 
     private bool _syncingFlatItemsSources;
+    private double? _cardGridOffsetBeforeRebuild;
+    private ScrollViewer? _cardGridScrollViewer;
+
+    /// <summary>
+    /// A GridView whose items are replaced goes back to the top, wherever the user had scrolled to — which is what a delete,
+    /// a rename or a rescan did to the card grid. The view-model says when such a refresh starts and ends; the position is
+    /// noted before and put back after the new items are laid out. (The other layouts keep their position by themselves.)
+    /// </summary>
+    private void NoteCardGridScrollPosition()
+    {
+        _cardGridOffsetBeforeRebuild = MediaGridView.ItemsSource is not null ? CardGridScrollViewer()?.VerticalOffset : null;
+    }
+
+    private void RestoreCardGridScrollPosition()
+    {
+        if (_cardGridOffsetBeforeRebuild is not { } offset) return;
+        _cardGridOffsetBeforeRebuild = null;
+        if (offset <= 0 || MediaGridView.ItemsSource is null || CardGridScrollViewer() is not { } viewer) return;
+
+        MediaGridView.UpdateLayout();   // the scroll extent has to know the new items before the offset can be put back
+        viewer.ChangeView(null, offset, null, disableAnimation: true);
+        MediaGridView.UpdateLayout();   // and the change is applied now, not in a later frame that would show the top first
+    }
+
+    private ScrollViewer? CardGridScrollViewer() => _cardGridScrollViewer ??= FindFirstDescendant<ScrollViewer>(MediaGridView);
 
     /// <summary>
     /// Selects, in the card grid, the items a rebuild of the same view created in place of the ones that were selected. The
@@ -1868,7 +1914,8 @@ public sealed partial class MainPage : Page
         }
 
         StopLightboxSlideAnimation();
-        InspectorVideoPlayer.Source = null;
+        ReleaseVideoPlayerSource(InspectorVideoPlayer);
+        InspectorVideoPlayer.Visibility = Visibility.Collapsed;
         _lightboxFitToWindow = ViewModel.Settings.LightboxFitToWindow;
         _hostWindow?.SetTitleBar(null);
         LoadLightboxContent();
@@ -1936,7 +1983,7 @@ public sealed partial class MainPage : Page
 
     private void LoadLightboxContent()
     {
-        LightboxVideoPlayer.Source = null;
+        ReleaseVideoPlayerSource(LightboxVideoPlayer);
         LightboxVideoPlayer.Visibility = Visibility.Collapsed;
         LightboxImage.Source = null;
         LightboxZoomViewer.Visibility = Visibility.Collapsed;
@@ -2453,7 +2500,7 @@ public sealed partial class MainPage : Page
         if (targets.Count > maxOpenWithFiles)
         {
             submenu.IsEnabled = false;
-            ToolTipService.SetToolTip(submenu, $"Open with supports up to {maxOpenWithFiles} files at once");
+            ToolTipService.SetToolTip(submenu, Strings.Format(Strings.TooltipOpenWithLimitFormat, maxOpenWithFiles));
             return;
         }
 
@@ -2927,18 +2974,86 @@ public sealed partial class MainPage : Page
 
     private int _inspectorPreviewVersion;
 
+    private static void ReleaseVideoPlayerSource(MediaPlayerElement player)
+    {
+        var existingSource = player.Source;
+        try
+        {
+            player.MediaPlayer?.Pause();
+        }
+        catch
+        {
+        }
+        player.Source = null;
+        if (existingSource is IDisposable disposable)
+        {
+            try
+            {
+                disposable.Dispose();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void ReleaseActiveVideoHandles()
+    {
+        bool hadInspectorVideo = InspectorVideoPlayer.Source is not null;
+        if (hadInspectorVideo)
+        {
+            ReleaseVideoPlayerSource(InspectorVideoPlayer);
+            InspectorVideoPlayer.Visibility = Visibility.Collapsed;
+            var item = ViewModel.PrimarySelectedItem;
+            if (ViewModel.IsSingleSelection && item is not null && item.IsVideo)
+            {
+                ShowInspectorThumbnail(item);
+                if (!item.IsCloudOnly)
+                {
+                    InspectorVideoPlayOverlay.Visibility = Visibility.Visible;
+                }
+            }
+        }
+
+        if (LightboxVideoPlayer.Source is not null)
+        {
+            ReleaseVideoPlayerSource(LightboxVideoPlayer);
+            LightboxVideoPlayer.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void ResetInspectorPreview()
     {
-        InspectorVideoPlayer.Source = null;
+        ReleaseVideoPlayerSource(InspectorVideoPlayer);
         InspectorVideoPlayer.Visibility = Visibility.Collapsed;
+        InspectorVideoPlayOverlay.Visibility = Visibility.Collapsed;
         InspectorPreviewImage.Source = null;
         InspectorPreviewImage.Visibility = Visibility.Collapsed;
+        InspectorPreviewBox.MinHeight = 0;
+    }
+
+    private void InspectorVideoPlay_Click(object sender, RoutedEventArgs args)
+    {
+        var item = ViewModel.PrimarySelectedItem;
+        if (item is null || !item.IsVideo || item.IsCloudOnly || !File.Exists(item.FilePath)) return;
+
+        ReleaseVideoPlayerSource(InspectorVideoPlayer);
+        InspectorPreviewImage.Source = null;
+        InspectorPreviewImage.Visibility = Visibility.Collapsed;
+        InspectorVideoPlayOverlay.Visibility = Visibility.Collapsed;
+        InspectorPreviewBox.MinHeight = 0;
+
+        UpdateInspectorVideoHeight();
+        InspectorVideoPlayer.Source = MediaSource.CreateFromUri(new Uri(item.FilePath));
+        InspectorVideoPlayer.Visibility = Visibility.Visible;
+        InspectorVideoPlayer.MediaPlayer?.Play();
     }
 
     private void UpdateInspectorPreview()
     {
         int version = ++_inspectorPreviewVersion;
         var item = ViewModel.PrimarySelectedItem;
+        WatchInspectorThumbnail(null);   // whatever was waiting for a thumbnail belongs to the previous selection
 
         if (!ViewModel.IsSingleSelection || item is null)
         {
@@ -2959,9 +3074,39 @@ public sealed partial class MainPage : Page
 
     private void ShowInspectorThumbnail(MediaItemViewModel item)
     {
+        if (item.Thumbnail is null)
+        {
+            // Not decoded yet: the item was just rebuilt (after an edit, a sort or a rescan) or its tile has not been shown.
+            // A video preview is only this thumbnail until Play is pressed, so ask for it and fill the preview in the moment
+            // it arrives — otherwise the panel stays an empty box with a Play button until the next selection.
+            item.EnsureThumbnailLoaded(DispatcherQueue);
+            WatchInspectorThumbnail(item);
+        }
         if (item.IsVideo && item.Thumbnail is null) return;
         InspectorPreviewImage.Source = item.Thumbnail;
         InspectorPreviewImage.Visibility = Visibility.Visible;
+    }
+
+    private MediaItemViewModel? _inspectorThumbnailWatch;
+
+    private void WatchInspectorThumbnail(MediaItemViewModel? item)
+    {
+        if (ReferenceEquals(_inspectorThumbnailWatch, item)) return;
+        if (_inspectorThumbnailWatch is not null) _inspectorThumbnailWatch.PropertyChanged -= OnInspectorWatchedItemChanged;
+        _inspectorThumbnailWatch = item;
+        if (item is not null) item.PropertyChanged += OnInspectorWatchedItemChanged;
+    }
+
+    private void OnInspectorWatchedItemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName != nameof(MediaItemViewModel.Thumbnail) || sender is not MediaItemViewModel item) return;
+        if (item.Thumbnail is null || !ReferenceEquals(item, ViewModel.PrimarySelectedItem) || !ViewModel.IsSingleSelection) return;
+
+        // Only an empty preview is filled in: not one that is playing the video, nor one already showing the picture itself.
+        if (InspectorVideoPlayer.Source is not null || InspectorPreviewImage.Source is not null) return;
+        InspectorPreviewImage.Source = item.Thumbnail;
+        InspectorPreviewImage.Visibility = Visibility.Visible;
+        InspectorPreviewBox.MinHeight = 0;
     }
 
     /// <summary>
@@ -2987,15 +3132,16 @@ public sealed partial class MainPage : Page
         ResetInspectorPreview();
         if (item.IsVideo)
         {
+            // Keep video preview as a static thumbnail + Play button until clicked, so selecting or tagging/rating
+            // a video never holds an open Media Foundation file handle on disk.
+            ShowInspectorThumbnail(item);
             if (exists)
             {
-                UpdateInspectorVideoHeight();
-                InspectorVideoPlayer.Source = MediaSource.CreateFromUri(new Uri(item.FilePath));
-                InspectorVideoPlayer.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                ShowInspectorThumbnail(item);
+                if (item.Thumbnail is null)
+                {
+                    InspectorPreviewBox.MinHeight = 180;
+                }
+                InspectorVideoPlayOverlay.Visibility = Visibility.Visible;
             }
             return;
         }
@@ -5181,6 +5327,7 @@ public sealed partial class MainPage : Page
 
             string exportPath = Path.Combine(logsDir, $"tagshelf-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             string report = await Task.Run(() => ViewModel.BuildDiagnosticReport());
+            DiagnosticLog.DeleteExportedReports();   // each one holds the whole log: keep only the one being made now
             await File.WriteAllTextAsync(exportPath, report, System.Text.Encoding.UTF8);
 
             // Highlight the newly generated log file in Explorer so the user can drag & drop it straight into GitHub.
@@ -5225,6 +5372,219 @@ public sealed partial class MainPage : Page
         if (bytes < 1024) return $"{bytes} B";
         if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} KB";
         return $"{bytes / (1024.0 * 1024.0):0.00} MB";
+    }
+
+    private static string FormatDragAddTagCaption(string tagName, IReadOnlyList<MediaItemViewModel> targets) =>
+        targets.Count == 1
+            ? Strings.Format(Strings.DragAddTagSingleFileFormat, tagName, targets[0].FileName)
+            : Strings.Format(Strings.DragAddTagMultipleFilesFormat, tagName, targets.Count);
+
+    private IReadOnlyList<MediaItemViewModel> ResolveTileDropTargets(MediaItemViewModel tileItem) =>
+        ViewModel.SelectedMediaItems.Contains(tileItem)
+            ? ViewModel.SelectedMediaItems
+            : [tileItem];
+
+    private void TagsListView_DragItemsStarting(object sender, DragItemsStartingEventArgs args)
+    {
+        var tagVm = args.Items.OfType<TagSummaryViewModel>().FirstOrDefault();
+        if (tagVm is null || string.IsNullOrWhiteSpace(tagVm.Name))
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        _draggingTagName = tagVm.Name;
+        _draggingMediaItems = null;
+        args.Data.RequestedOperation = DataPackageOperation.Copy;
+        args.Data.Properties["TagShelf.TagName"] = tagVm.Name;
+    }
+
+    private void TagsListView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        _draggingTagName = null;
+    }
+
+    private void MediaGridView_DragItemsStarting(object sender, DragItemsStartingEventArgs args)
+    {
+        var dragged = args.Items.OfType<MediaItemViewModel>().ToList();
+        if (dragged.Count == 0)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        _draggingMediaItems = dragged.Count == 1 && ViewModel.SelectedMediaItems.Contains(dragged[0])
+            ? ViewModel.SelectedMediaItems.ToList()
+            : dragged;
+        _draggingTagName = null;
+        args.Data.RequestedOperation = DataPackageOperation.Copy;
+        args.Data.Properties["TagShelf.MediaCount"] = _draggingMediaItems.Count;
+    }
+
+    private void MediaGridView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        _draggingMediaItems = null;
+    }
+
+    private void TagRow_DragOver(object sender, DragEventArgs args)
+    {
+        if (_draggingMediaItems is not { Count: > 0 } draggedItems ||
+            sender is not Border { DataContext: TagSummaryViewModel tagVm } border)
+        {
+            return;
+        }
+
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = FormatDragAddTagCaption(tagVm.Name, draggedItems);
+        args.DragUIOverride.IsCaptionVisible = true;
+        args.DragUIOverride.IsGlyphVisible = true;
+        args.DragUIOverride.IsContentVisible = false;
+        border.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+        args.Handled = true;
+    }
+
+    private void TagRow_DragLeave(object sender, DragEventArgs args)
+    {
+        if (sender is Border border)
+        {
+            border.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+    }
+
+    private async void TagRow_Drop(object sender, DragEventArgs args)
+    {
+        if (sender is Border border)
+        {
+            border.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+
+        if (_draggingMediaItems is not { Count: > 0 } draggedItems ||
+            sender is not FrameworkElement { DataContext: TagSummaryViewModel tagVm })
+        {
+            return;
+        }
+
+        var targets = draggedItems.ToList();
+        string tagName = tagVm.Name;
+        _draggingMediaItems = null;
+        args.Handled = true;
+
+        if (!await ConfirmLargeBatchEditAsync(targets, Strings.Format(Strings.DragBatchActionAddTagFormat, tagName))) return;
+        await ViewModel.AddTagToItemsAsync(targets, tagName);
+    }
+
+    private void MediaTile_DragStarting(UIElement sender, DragStartingEventArgs args)
+    {
+        if (sender is not FrameworkElement { Tag: MediaItemViewModel tileItem })
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        _draggingMediaItems = ViewModel.SelectedMediaItems.Contains(tileItem)
+            ? ViewModel.SelectedMediaItems.ToList()
+            : [tileItem];
+        _draggingTagName = null;
+        args.Data.RequestedOperation = DataPackageOperation.Copy;
+        args.Data.Properties["TagShelf.MediaCount"] = _draggingMediaItems.Count;
+    }
+
+    private void MediaTile_DropCompleted(UIElement sender, DropCompletedEventArgs args)
+    {
+        _draggingMediaItems = null;
+    }
+
+    private void MediaTile_DragOver(object sender, DragEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(_draggingTagName) ||
+            sender is not Border { Tag: MediaItemViewModel tileItem } border)
+        {
+            return;
+        }
+
+        var targets = ResolveTileDropTargets(tileItem);
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = FormatDragAddTagCaption(_draggingTagName, targets);
+        args.DragUIOverride.IsCaptionVisible = true;
+        args.DragUIOverride.IsGlyphVisible = true;
+        args.DragUIOverride.IsContentVisible = false;
+        border.BorderThickness = new Thickness(2);
+        border.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+        args.Handled = true;
+    }
+
+    private void MediaTile_DragLeave(object sender, DragEventArgs args)
+    {
+        if (sender is Border border)
+        {
+            border.BorderThickness = new Thickness(0);
+            border.BorderBrush = null;
+        }
+    }
+
+    private async void MediaTile_Drop(object sender, DragEventArgs args)
+    {
+        if (sender is Border border)
+        {
+            border.BorderThickness = new Thickness(0);
+            border.BorderBrush = null;
+        }
+
+        if (string.IsNullOrWhiteSpace(_draggingTagName) ||
+            sender is not FrameworkElement { Tag: MediaItemViewModel tileItem })
+        {
+            return;
+        }
+
+        string tagName = _draggingTagName;
+        var targets = ResolveTileDropTargets(tileItem).ToList();
+        _draggingTagName = null;
+        args.Handled = true;
+
+        if (!await ConfirmLargeBatchEditAsync(targets, Strings.Format(Strings.DragBatchActionAddTagFormat, tagName))) return;
+        await ViewModel.AddTagToItemsAsync(targets, tagName);
+    }
+
+    private void RightInspector_DragOver(object sender, DragEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(_draggingTagName) || ViewModel.SelectedMediaItems.Count == 0)
+        {
+            return;
+        }
+
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = FormatDragAddTagCaption(_draggingTagName, ViewModel.SelectedMediaItems);
+        args.DragUIOverride.IsCaptionVisible = true;
+        args.DragUIOverride.IsGlyphVisible = true;
+        args.DragUIOverride.IsContentVisible = false;
+        RightInspectorBorder.BorderThickness = new Thickness(2);
+        RightInspectorBorder.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+        args.Handled = true;
+    }
+
+    private void RightInspector_DragLeave(object sender, DragEventArgs args)
+    {
+        RightInspectorBorder.BorderThickness = new Thickness(1);
+        RightInspectorBorder.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+    }
+
+    private async void RightInspector_Drop(object sender, DragEventArgs args)
+    {
+        RightInspectorBorder.BorderThickness = new Thickness(1);
+        RightInspectorBorder.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+
+        if (string.IsNullOrWhiteSpace(_draggingTagName) || ViewModel.SelectedMediaItems.Count == 0)
+        {
+            return;
+        }
+
+        string tagName = _draggingTagName;
+        var targets = ViewModel.SelectedMediaItems.ToList();
+        _draggingTagName = null;
+        args.Handled = true;
+
+        if (!await ConfirmLargeBatchEditAsync(targets, Strings.Format(Strings.DragBatchActionAddTagFormat, tagName))) return;
+        await ViewModel.AddTagToItemsAsync(targets, tagName);
     }
 
     private void OpenUrl(string url)

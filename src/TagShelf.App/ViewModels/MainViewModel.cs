@@ -64,9 +64,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// objects, or an edit made an online-only file local), so the page must re-read the preview and its selection anchor.</summary>
     public event Action? InspectorPreviewInvalidated;
 
+    /// <summary>Fired right before a metadata write, rename, delete, or undo/redo so the view can close and dispose
+    /// any active MediaPlayerElement file handle that would otherwise lock the target video on disk.</summary>
+    public event Action? FileHandlesReleaseRequested;
+
     /// <summary>A rebuild of the same view created new item objects while the plain card grid (which keeps its own selection
     /// and loses it when its items are replaced) was showing, so the page must select these items in it again.</summary>
     public event Action<IReadOnlyList<MediaItemViewModel>>? CardGridSelectionRestoreRequested;
+
+    /// <summary>Raised right before, and right after, a refresh that keeps the user where they are (delete, rename, rescan,
+    /// external change) replaces the grid's items. The plain card grid jumps back to the top when its items are replaced, so
+    /// the page notes its scroll position on the first and puts it back on the second.</summary>
+    public event Action? MediaItemsRebuilding;
+    public event Action? MediaItemsRebuilt;
 
     public ObservableCollection<RootFolder> RootFolders { get; } = [];
     public ObservableCollection<TagSummaryViewModel> FilteredTags { get; } = [];
@@ -945,17 +955,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         IsWriting = true;
+        FileHandlesReleaseRequested?.Invoke();
         return true;
     }
 
-    public async Task AddTagToSelectionAsync(string tagName)
+    public Task AddTagToSelectionAsync(string tagName) =>
+        AddTagToItemsAsync(SelectedMediaItems.ToList(), tagName);
+
+    public async Task AddTagToItemsAsync(IReadOnlyList<MediaItemViewModel> targets, string tagName)
     {
-        if (SelectedMediaItems.Count == 0 || string.IsNullOrWhiteSpace(tagName)) return;
+        if (targets.Count == 0 || string.IsNullOrWhiteSpace(tagName)) return;
 
         if (!TryBeginWrite()) return;
         try
         {
-            var models = SelectedMediaItems.Select(item => item.Model).ToList();
+            var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.AddTagAsync(models, tagName);
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedAddedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
@@ -1074,6 +1088,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public RenameResult RenameFiles(IReadOnlyList<(MediaItemViewModel Item, string NewFileName)> renames)
     {
+        FileHandlesReleaseRequested?.Invoke();
         var renamedPaths = new List<string>();
         var failures = new List<(string FileName, string Error)>();
 
@@ -1125,6 +1140,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void DeleteFilesToRecycleBin(IReadOnlyList<MediaItemViewModel> targets)
     {
         if (targets.Count == 0) return;
+        FileHandlesReleaseRequested?.Invoke();
 
         try
         {
@@ -1160,6 +1176,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!_editService.CanUndo || IsWriting) return;
 
         IsWriting = true;
+        FileHandlesReleaseRequested?.Invoke();
         try
         {
             var label = _editService.NextUndoDescription ?? Strings.StatusLastChangeFallback;
@@ -1177,6 +1194,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!_editService.CanRedo || IsWriting) return;
 
         IsWriting = true;
+        FileHandlesReleaseRequested?.Invoke();
         try
         {
             var label = _editService.NextRedoDescription ?? Strings.StatusChangeFallback;
@@ -1744,7 +1762,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// no longer match the view leave, files that now match and are not shown come in (at the place the sort puts them).
     /// Everything else is left alone, so thumbnails, scroll position and collapsed groups survive.
     /// </summary>
-    /// <returns>True when files entered or left (the groups were rebuilt in that case); false when nothing changed.</returns>
+    /// <returns>True when files entered or left (the groups were brought in line in that case); false when nothing changed.</returns>
     private bool ReconcileEditedMembership(TagWriteResult result, IReadOnlyDictionary<string, MediaItemViewModel> byPath)
     {
         if (!ViewMembershipDependsOnEdits) return false;
@@ -1756,7 +1774,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (edited.Count > MaxEditedFilesToPatch)
         {
-            RefreshMediaGrid();   // a query with that many paths is no cheaper than rebuilding the view
+            RefreshMediaGrid(keepScroll: true);   // a query with that many paths is no cheaper than rebuilding the view
             return true;
         }
 
@@ -1807,7 +1825,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (IsGrouped)
         {
-            RebuildGroupedMedia(keepCollapsed: true);
+            SyncGroupedMedia();
         }
         return true;
     }
@@ -1860,7 +1878,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SyncRatingSummaries();
 
         RebuildFolderTree();
-        RefreshMediaGrid();
+        RefreshMediaGrid(keepScroll: true);
     }
 
     private void SyncRatingSummaries()
@@ -2092,7 +2110,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <param name="keepView">True for a rebuild of the same view (sort, filter, search, rescan, external change): the
     /// selection, the open lightbox and the collapsed groups carry over to the new items. False when the user navigated
     /// to a different view: the selection is cleared and every group starts expanded.</param>
-    private void RefreshMediaGrid(bool keepView = true)
+    /// <param name="keepScroll">True when what is shown is the same files as before, give or take a few (delete, rename, rescan,
+    /// external change): the groups are kept and the page keeps its scroll position. False when the content is a new result
+    /// (sort, filter, search), which starts at the top.</param>
+    private void RefreshMediaGrid(bool keepView = true, bool keepScroll = false)
     {
         if (_gridRefreshSuspended) return;
         _searchDebounceTimer.Stop();   // the grid is about to reflect the latest query anyway
@@ -2110,6 +2131,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
         var items = QueryCurrentView();
 
+        if (keepScroll) MediaItemsRebuilding?.Invoke();
         MediaItems.Clear();
         foreach (var model in items)
         {
@@ -2118,9 +2140,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             MediaItems.Add(vm);
         }
 
-        RebuildGroupedMedia(keepCollapsed: keepView);
+        if (keepScroll && IsGrouped)
+        {
+            SyncGroupedMedia();   // same files, new items: keep the groups so the page keeps its scroll position
+        }
+        else
+        {
+            RebuildGroupedMedia(keepCollapsed: keepView);
+        }
         RebindSelection(keepView, selectedPaths);
         RebindLightbox(lightboxPath, lightboxScopePaths);
+        if (keepScroll) MediaItemsRebuilt?.Invoke();
     }
 
     /// <summary>
@@ -2202,8 +2232,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : null;
 
         GroupedMediaItems.Clear();
-        if (!IsGrouped) return;
+        foreach (var group in BuildGroups())
+        {
+            GroupedMediaItems.Add(group);
+        }
+        if (collapsedKeys is { Count: > 0 })
+        {
+            foreach (var group in GroupedMediaItems.Where(group => collapsedKeys.Contains(group.FolderPath)))
+            {
+                group.IsExpanded = false;
+            }
+        }
+    }
 
+    /// <summary>The groups the current grouping mode makes of <see cref="MediaItems"/>: new objects, in display order. None when not grouped.</summary>
+    private List<MediaGroup> BuildGroups()
+    {
+        var built = new List<MediaGroup>();
+        if (!IsGrouped) return built;
         switch (GroupByMode)
         {
             case 1: // Dimension (4K desktop scale with XL / L / M / S badges)
@@ -2214,7 +2260,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var group in groups)
                 {
-                    GroupedMediaItems.Add(new MediaGroup(group.Key.Label, group.Key.Label, string.Empty, TileSizing, group, group.Key.Badge));
+                    built.Add(new MediaGroup(group.Key.Label, group.Key.Label, string.Empty, TileSizing, group, group.Key.Badge));
                 }
                 break;
             }
@@ -2226,7 +2272,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var group in groups)
                 {
-                    GroupedMediaItems.Add(new MediaGroup(group.Key.Label, group.Key.Label, string.Empty, TileSizing, group, group.Key.Badge));
+                    built.Add(new MediaGroup(group.Key.Label, group.Key.Label, string.Empty, TileSizing, group, group.Key.Badge));
                 }
                 break;
             }
@@ -2238,7 +2284,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var group in groups)
                 {
-                    GroupedMediaItems.Add(new MediaGroup(group.Key.Label, group.Key.Label, group.Key.Glyph, TileSizing, group));
+                    built.Add(new MediaGroup(group.Key.Label, group.Key.Label, group.Key.Glyph, TileSizing, group));
                 }
                 break;
             }
@@ -2259,7 +2305,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var entry in groups)
                 {
-                    GroupedMediaItems.Add(new MediaGroup(entry.FullPath, entry.DisplayPath, "\uE8B7", TileSizing, entry.Items));
+                    built.Add(new MediaGroup(entry.FullPath, entry.DisplayPath, "\uE8B7", TileSizing, entry.Items));
                 }
                 break;
             }
@@ -2272,7 +2318,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var group in groups)
                 {
                     string label = StarsGroupLabel(group.Key);
-                    GroupedMediaItems.Add(new MediaGroup(label, label, "\uE734", TileSizing, group));
+                    built.Add(new MediaGroup(label, label, "\uE734", TileSizing, group));
                 }
                 break;
             }
@@ -2303,26 +2349,107 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 foreach (var pair in byTag.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
                 {
-                    GroupedMediaItems.Add(new MediaGroup(pair.Key, pair.Key, TagGroupGlyph, TileSizing, pair.Value));
+                    built.Add(new MediaGroup(pair.Key, pair.Key, TagGroupGlyph, TileSizing, pair.Value));
                 }
 
                 if (untagged.Count > 0)
                 {
-                    GroupedMediaItems.Add(new MediaGroup(UntaggedGroupLabel, UntaggedGroupLabel, TagGroupGlyph, TileSizing, untagged));
+                    built.Add(new MediaGroup(UntaggedGroupLabel, UntaggedGroupLabel, TagGroupGlyph, TileSizing, untagged));
                 }
                 break;
             }
         }
 
-        if (collapsedKeys is { Count: > 0 })
+        return built;
+    }
+
+    /// <summary>
+    /// Brings <see cref="GroupedMediaItems"/> in line with <see cref="MediaItems"/> without replacing the groups: the ones
+    /// that are still there keep their place (and their collapsed state), and only the items that came or went are added or
+    /// removed. A rebuild gives the page brand-new group elements to measure; with groups of very different sizes it then
+    /// estimates the ones it has not seen yet, and the scroll position lands somewhere else — a long jump after something
+    /// as small as one tagged file leaving the view.
+    /// </summary>
+    private void SyncGroupedMedia()
+    {
+        var fresh = BuildGroups();
+        var freshByKey = new Dictionary<string, MediaGroup>(fresh.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in fresh) freshByKey.TryAdd(group.FolderPath, group);
+
+        for (int index = GroupedMediaItems.Count - 1; index >= 0; index--)
         {
-            foreach (var group in GroupedMediaItems.Where(group => collapsedKeys.Contains(group.FolderPath)))
+            var current = GroupedMediaItems[index];
+            if (!freshByKey.TryGetValue(current.FolderPath, out var wanted))
             {
-                group.IsExpanded = false;
+                GroupedMediaItems.RemoveAt(index);   // nothing in it any more
             }
+            else if (current.DisplayPath != wanted.DisplayPath || current.IconGlyph != wanted.IconGlyph || current.BadgeText != wanted.BadgeText)
+            {
+                // Same key, different title (e.g. the library gained a second folder, so paths now show their folder): replace
+                // it, keeping whether the user had it collapsed.
+                wanted.IsExpanded = current.IsExpanded;
+                GroupedMediaItems.RemoveAt(index);
+            }
+        }
+
+        var remaining = new Dictionary<string, MediaGroup>(GroupedMediaItems.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in GroupedMediaItems) remaining.TryAdd(group.FolderPath, group);
+
+        for (int position = 0; position < fresh.Count; position++)
+        {
+            var wanted = fresh[position];
+            if (!remaining.TryGetValue(wanted.FolderPath, out var current))
+            {
+                GroupedMediaItems.Insert(position, wanted);
+                continue;
+            }
+
+            int at = GroupedMediaItems.IndexOf(current);
+            if (at != position) GroupedMediaItems.Move(at, position);
+            SyncItems(current.Items, wanted.Items);
         }
     }
 
+    /// <summary>Makes <paramref name="current"/> hold <paramref name="target"/>, in its order, touching only what differs.</summary>
+    private static void SyncItems(BulkObservableCollection<MediaItemViewModel> current, IReadOnlyList<MediaItemViewModel> target)
+    {
+        var wanted = new HashSet<MediaItemViewModel>(target);
+        int survivors = 0;
+        foreach (var item in current)
+        {
+            if (wanted.Contains(item)) survivors++;
+        }
+
+        // Most of it is new (a rescan makes new items for every file): one reset is cheaper than a notification per item.
+        if (survivors * 2 < Math.Max(current.Count, target.Count))
+        {
+            current.ReplaceAll(target);
+            return;
+        }
+
+        for (int index = current.Count - 1; index >= 0; index--)
+        {
+            if (!wanted.Contains(current[index])) current.RemoveAt(index);
+        }
+
+        var present = new HashSet<MediaItemViewModel>(current);
+        for (int position = 0; position < target.Count; position++)
+        {
+            var item = target[position];
+            if (position < current.Count && ReferenceEquals(current[position], item)) continue;
+
+            if (!present.Contains(item))
+            {
+                current.Insert(position, item);
+                present.Add(item);
+                continue;
+            }
+
+            int at = position + 1;
+            while (at < current.Count && !ReferenceEquals(current[at], item)) at++;
+            if (at < current.Count) current.Move(at, position);
+        }
+    }
     private static (string Label, string Badge) GetFormatBucket(MediaItemViewModel item)
     {
         var ext = item.Model.Extension.TrimStart('.').ToUpperInvariant();

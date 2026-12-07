@@ -19,8 +19,16 @@ public static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // A second launch on the same library only brings the running window forward. This needs no WinUI and no log, so it
+        // runs before either is set up: a repeat launch is instant and leaves no "starting…" entry behind.
+        if (!SingleInstanceGuard.TryBecomePrimary())
+        {
+            return;
+        }
+
         InitializeDiagnosticsAndCrashHooks();
 
+        bool endedInFatalError = false;
         try
         {
 #if FRAMEWORK_DEPENDENT
@@ -65,12 +73,14 @@ public static class Program
         }
         catch (Exception ex)
         {
+            endedInFatalError = true;
             DiagnosticLog.RecordCrash("Program.Main", ex);
             ShowFatalStartupCrashDialog(ex);
         }
         finally
         {
-            DiagnosticLog.Info("Startup", "Application exiting cleanly.");
+            // The log is what a bug report is triaged from: it must not say "cleanly" after a fatal error.
+            if (!endedInFatalError) DiagnosticLog.Info("Startup", "Application exiting cleanly.");
             DiagnosticLog.Shutdown();
         }
     }
@@ -123,7 +133,7 @@ public static class Program
         Application.Start(callbackParams =>
         {
             var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
-            SynchronizationContext.SetSynchronizationContext(context);
+            SynchronizationContext.SetSynchronizationContext(new GuardedSynchronizationContext(context));
             new App();
         });
     }

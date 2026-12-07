@@ -88,7 +88,8 @@
 | `Left` / `Right` / `Scroll` (lightbox) | Previous / Next item |
 | `Ctrl+Scroll` (lightbox) | Zoom in / out |
 | `Esc` | Close Lightbox or Appearance panel |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo tag and rating edits |
+| `Ctrl+Z` | Undo tag and rating edits |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo tag and rating edits |
 
 ---
 

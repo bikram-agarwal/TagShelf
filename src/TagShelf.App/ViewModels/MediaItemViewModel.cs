@@ -443,7 +443,7 @@ public sealed class MediaGroup : ObservableObject
     public bool HasBadgeText => !string.IsNullOrEmpty(BadgeText);
     public bool HasIconGlyph => string.IsNullOrEmpty(BadgeText) && !string.IsNullOrEmpty(IconGlyph);
     public TileSizing Sizing { get; }
-    public ObservableCollection<MediaItemViewModel> Items { get; }
+    public BulkObservableCollection<MediaItemViewModel> Items { get; }
     public int TotalCount => Items.Count;
     public string HeaderText => $"{DisplayPath}  ({Items.Count:N0})";
 
@@ -468,7 +468,7 @@ public sealed class MediaGroup : ObservableObject
         IconGlyph = iconGlyph;
         BadgeText = badgeText;
         Sizing = sizing;
-        Items = new ObservableCollection<MediaItemViewModel>(items);
+        Items = new BulkObservableCollection<MediaItemViewModel>(items);
 
         // Items move in and out of a group after rating/tag edits; keep the "Title (count)" header in step.
         Items.CollectionChanged += (_, _) =>

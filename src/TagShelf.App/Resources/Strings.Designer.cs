@@ -200,6 +200,7 @@ public static class Strings
     public static string StatusClipboardErrorFormat => Get(nameof(StatusClipboardErrorFormat));
     public static string StatusExplorerLimitFormat => Get(nameof(StatusExplorerLimitFormat));
     public static string StatusDefaultAppLimitFormat => Get(nameof(StatusDefaultAppLimitFormat));
+    public static string TooltipOpenWithLimitFormat => Get(nameof(TooltipOpenWithLimitFormat));
     public static string StatusOpenLinkErrorFormat => Get(nameof(StatusOpenLinkErrorFormat));
     public static string WordFileSingular => Get(nameof(WordFileSingular));
     public static string WordFilePlural => Get(nameof(WordFilePlural));
@@ -331,4 +332,7 @@ public static class Strings
     public static string DiagnosticsSavedToastFormat => Get(nameof(DiagnosticsSavedToastFormat));
     public static string DiagnosticsSaveErrorToastFormat => Get(nameof(DiagnosticsSaveErrorToastFormat));
     public static string DiagnosticsOpenFolderErrorToastFormat => Get(nameof(DiagnosticsOpenFolderErrorToastFormat));
+    public static string DragAddTagSingleFileFormat => Get(nameof(DragAddTagSingleFileFormat));
+    public static string DragAddTagMultipleFilesFormat => Get(nameof(DragAddTagMultipleFilesFormat));
+    public static string DragBatchActionAddTagFormat => Get(nameof(DragBatchActionAddTagFormat));
 }

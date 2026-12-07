@@ -27,6 +27,17 @@ public static partial class DiagnosticLog
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     private static readonly string UserProfileForwardSlash = UserProfilePath.Replace('\\', '/');
 
+    // The profile folder only counts when it ends there: with a plain text replace, another account whose name merely
+    // starts with this one ("C:\Users\Bob" and "C:\Users\BobBackup") would keep the rest of its name in the log.
+    private static readonly Regex? UserProfileRegex = BuildProfileRegex(UserProfilePath);
+    private static readonly Regex? UserProfileForwardSlashRegex =
+        string.Equals(UserProfileForwardSlash, UserProfilePath, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : BuildProfileRegex(UserProfileForwardSlash);
+
+    /// <summary>Name pattern of the report files saved into the diagnostics folder for dragging into a bug report.</summary>
+    public const string ExportedReportSearchPattern = "tagshelf-diagnostics-*.txt";
+
     private static BlockingCollection<LogWorkItem>? _queue;
     private static Thread? _writerThread;
     private static volatile bool _initialized;
@@ -198,10 +209,20 @@ public static partial class DiagnosticLog
 
         lock (FileIoLock)
         {
-            long total = 0;
-            if (File.Exists(PreviousLogPath)) total += new FileInfo(PreviousLogPath).Length;
-            if (File.Exists(ActiveLogPath)) total += new FileInfo(ActiveLogPath).Length;
-            return total;
+            return LengthOrZero(PreviousLogPath) + LengthOrZero(ActiveLogPath);
+        }
+    }
+
+    private static long LengthOrZero(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? info.Length : 0;
+        }
+        catch
+        {
+            return 0;   // gone or locked between looking and asking: it just isn't counted
         }
     }
 
@@ -312,19 +333,53 @@ public static partial class DiagnosticLog
         if (string.IsNullOrEmpty(text)) return string.Empty;
 
         string result = text;
-        if (!string.IsNullOrEmpty(UserProfilePath))
+        if (UserProfileRegex is not null)
         {
-            result = result.Replace(UserProfilePath, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+            result = UserProfileRegex.Replace(result, "%USERPROFILE%");
         }
-        if (!string.IsNullOrEmpty(UserProfileForwardSlash) &&
-            !string.Equals(UserProfileForwardSlash, UserProfilePath, StringComparison.OrdinalIgnoreCase))
+        if (UserProfileForwardSlashRegex is not null)
         {
-            result = result.Replace(UserProfileForwardSlash, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+            result = UserProfileForwardSlashRegex.Replace(result, "%USERPROFILE%");
         }
 
         result = WindowsUsersBackslashRegex().Replace(result, "$1<user>");
         result = WindowsUsersForwardSlashRegex().Replace(result, "$1<user>");
         return result;
+    }
+
+    private static Regex? BuildProfileRegex(string profilePath) =>
+        string.IsNullOrEmpty(profilePath)
+            ? null
+            : new Regex(Regex.Escape(profilePath) + @"(?=$|[\\/:*?""<>|\s])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Deletes the report files made for a bug report (<see cref="ExportedReportSearchPattern"/>). Each one holds the whole
+    /// log, so they are removed when the logs are cleared and the previous one is replaced when a new one is made.
+    /// </summary>
+    public static void DeleteExportedReports()
+    {
+        if (!_initialized) return;
+
+        lock (FileIoLock)
+        {
+            DeleteExportedReportsLocked();
+        }
+    }
+
+    private static void DeleteExportedReportsLocked()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(DiagnosticsDirectory) || !Directory.Exists(DiagnosticsDirectory)) return;
+            foreach (string path in Directory.EnumerateFiles(DiagnosticsDirectory, ExportedReportSearchPattern))
+            {
+                DeleteIfExists(path);
+            }
+        }
+        catch
+        {
+            // Best effort, like the rest of the log clean-up.
+        }
     }
 
     public static void Shutdown()
@@ -485,6 +540,7 @@ public static partial class DiagnosticLog
         DeleteIfExists(ActiveLogPath);
         DeleteIfExists(PreviousLogPath);
         DeleteIfExists(LegacyCrashLogPath);
+        DeleteExportedReportsLocked();
     }
 
     private static void DeleteIfExists(string path)

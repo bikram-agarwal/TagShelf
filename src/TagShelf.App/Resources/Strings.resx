@@ -612,6 +612,9 @@ Open Microsoft's official download page now?</value>
   <data name="StatusDefaultAppLimitFormat" xml:space="preserve">
     <value>Default App supports up to {0} files at once</value>
   </data>
+  <data name="TooltipOpenWithLimitFormat" xml:space="preserve">
+    <value>Open with supports up to {0} files at once</value>
+  </data>
   <data name="StatusOpenLinkErrorFormat" xml:space="preserve">
     <value>Couldn't open the link: {0}</value>
   </data>
@@ -1016,5 +1019,16 @@ Open Microsoft's official download page now?</value>
   </data>
   <data name="DiagnosticsOpenFolderErrorToastFormat" xml:space="preserve">
     <value>Couldn't open logs folder: {0}</value>
+  </data>
+
+  <!-- Drag & Drop Tagging -->
+  <data name="DragAddTagSingleFileFormat" xml:space="preserve">
+    <value>Add '{0}' to {1}</value>
+  </data>
+  <data name="DragAddTagMultipleFilesFormat" xml:space="preserve">
+    <value>Add '{0}' to {1:N0} files</value>
+  </data>
+  <data name="DragBatchActionAddTagFormat" xml:space="preserve">
+    <value>add tag '{0}'</value>
   </data>
 </root>
