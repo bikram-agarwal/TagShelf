@@ -9,8 +9,10 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
+using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.App.ViewModels;
+using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Models;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
@@ -132,6 +134,13 @@ public sealed partial class MainPage : Page
         {
             Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
             AutoHideScrollBarHelper.AttachRecursive(RootGrid, DispatcherQueue);
+
+            if (DiagnosticLog.ConsumeCrashMarker() is not null)
+            {
+                DiagnosticLog.Info("Startup", "Previous session crash marker detected; displaying recovery banner.");
+                CrashRecoveryInfoBar.IsOpen = true;
+            }
+
             try
             {
                 await ViewModel.InitializeAsync();
@@ -139,7 +148,8 @@ public sealed partial class MainPage : Page
             catch (Exception ex)
             {
                 // An async-void lambda: an exception escaping here would end the app on every launch.
-                ViewModel.StatusMessage = $"Couldn't finish loading the library: {ex.Message}";
+                DiagnosticLog.Error("Startup", "Failed to initialize library.", ex);
+                ViewModel.StatusMessage = Strings.Format(Strings.StatusLoadLibraryFailedFormat, ex.Message);
             }
         };
         ActualThemeChanged += (_, _) =>
@@ -367,22 +377,88 @@ public sealed partial class MainPage : Page
         }
     }
 
-    private async Task<ContentDialogResult> ShowDialogWithScrimAsync(ContentDialog dialog)
+    private async Task<ContentDialogResult> ShowDialogWithScrimAsync(ContentDialog dialog, bool dismissOnOutsideClick = false)
     {
         // A ContentDialog opens in its own popup root, so it doesn't inherit the page's RequestedTheme: with the app forced
         // to Light or Dark while Windows is set the other way, every dialog would come up in the system theme.
         dialog.RequestedTheme = RequestedTheme;
         DialogBackdropScrim.Visibility = Visibility.Visible;
         DialogBackdropScrim.Opacity = 1.0;
+
+        FrameworkElement? backgroundElement = null;
+        PointerEventHandler? outsideClickHandler = null;
+        TypedEventHandler<ContentDialog, ContentDialogOpenedEventArgs>? openedHandler = null;
+        var attachedTargets = new List<UIElement>();
+        int baselinePopupCount = 0;
+
+        if (dismissOnOutsideClick)
+        {
+            outsideClickHandler = (_, pointerArgs) =>
+            {
+                if (backgroundElement is null) return;
+                // Don't dismiss the dialog if a nested popup (e.g. ComboBox dropdown) opened above the dialog's own popup(s).
+                if (XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > baselinePopupCount) return;
+
+                var point = pointerArgs.GetCurrentPoint(backgroundElement).Position;
+                if (point.X < 0 || point.Y < 0 ||
+                    point.X > backgroundElement.ActualWidth ||
+                    point.Y > backgroundElement.ActualHeight)
+                {
+                    dialog.Hide();
+                }
+            };
+            openedHandler = (_, _) =>
+            {
+                backgroundElement = FindDescendantByName(dialog, "BackgroundElement") ?? dialog;
+                if (XamlRoot is null) return;
+
+                var openPopups = VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot);
+                baselinePopupCount = openPopups.Count;
+                foreach (var popup in openPopups)
+                {
+                    if (popup.Child is UIElement popupChild && !attachedTargets.Contains(popupChild))
+                    {
+                        popupChild.AddHandler(UIElement.PointerPressedEvent, outsideClickHandler, handledEventsToo: true);
+                        attachedTargets.Add(popupChild);
+                    }
+                }
+            };
+            dialog.Opened += openedHandler;
+        }
+
         try
         {
             return await dialog.ShowAsync();
         }
         finally
         {
+            if (openedHandler is not null) dialog.Opened -= openedHandler;
+            if (outsideClickHandler is not null)
+            {
+                foreach (var target in attachedTargets)
+                {
+                    target.RemoveHandler(UIElement.PointerPressedEvent, outsideClickHandler);
+                }
+            }
             DialogBackdropScrim.Opacity = 0.0;
             DialogBackdropScrim.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private static FrameworkElement? FindDescendantByName(DependencyObject root, string name)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is FrameworkElement element && string.Equals(element.Name, name, StringComparison.Ordinal))
+            {
+                return element;
+            }
+            var found = FindDescendantByName(child, name);
+            if (found is not null) return found;
+        }
+        return null;
     }
 
     private void ShowStatusToast(string message)
@@ -851,10 +927,10 @@ public sealed partial class MainPage : Page
 
         var dialog = new ContentDialog
         {
-            Title = $"Apply to {targets.Count:N0} files?",
-            Content = $"You are about to {actionSummary} across {targets.Count:N0} selected files. This writes metadata directly into each file on disk (you can press Ctrl+Z to undo).{cloudNote}",
-            PrimaryButtonText = "Apply",
-            CloseButtonText = "Cancel",
+            Title = Strings.Format(Strings.DialogBatchApplyTitleFormat, targets.Count),
+            Content = Strings.Format(Strings.DialogBatchApplyContentFormat, actionSummary, targets.Count, cloudNote),
+            PrimaryButtonText = Strings.CommonApply,
+            CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
         };
@@ -1125,13 +1201,13 @@ public sealed partial class MainPage : Page
     {
         if (sender is not MenuFlyoutItem { Tag: string oldTag }) return;
 
-        var inputBox = new TextBox { Text = oldTag, Header = $"Rename '{oldTag}' across all files:" };
+        var inputBox = new TextBox { Text = oldTag, Header = Strings.Format(Strings.DialogRenameTagHeaderFormat, oldTag) };
         var dialog = new ContentDialog
         {
-            Title = "Rename Tag Globally",
+            Title = Strings.DialogRenameTagTitle,
             Content = inputBox,
-            PrimaryButtonText = "Rename",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = Strings.CommonRename,
+            CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
@@ -1148,10 +1224,10 @@ public sealed partial class MainPage : Page
 
         var dialog = new ContentDialog
         {
-            Title = "Delete Tag Globally",
-            Content = $"Remove tag '{tagName}' from every file in your library? (You can press Ctrl+Z to undo.)",
-            PrimaryButtonText = "Delete",
-            CloseButtonText = "Cancel",
+            Title = Strings.DialogDeleteTagTitle,
+            Content = Strings.Format(Strings.DialogDeleteTagContentFormat, tagName),
+            PrimaryButtonText = Strings.CommonDelete,
+            CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
         };
@@ -1760,7 +1836,7 @@ public sealed partial class MainPage : Page
         // anything else changes, instead of raising an empty black overlay with no way to tell why.
         if (!ViewModel.OpenLightbox(item, scopeItems))
         {
-            ViewModel.StatusMessage = $"'{item.FileName}' is no longer in this view";
+            ViewModel.StatusMessage = Strings.Format(Strings.StatusItemNoLongerInViewFormat, item.FileName);
             return;
         }
 
@@ -2365,10 +2441,10 @@ public sealed partial class MainPage : Page
             {
                 var confirm = new ContentDialog
                 {
-                    Title = $"Open {filePaths.Count} files?",
-                    Content = $"This will open {filePaths.Count} files in {chosen.DisplayName}. Continue?",
-                    PrimaryButtonText = "Open",
-                    CloseButtonText = "Cancel",
+                    Title = Strings.Format(Strings.DialogOpenFilesTitleFormat, filePaths.Count),
+                    Content = Strings.Format(Strings.DialogOpenFilesInAppContentFormat, filePaths.Count, chosen.DisplayName),
+                    PrimaryButtonText = Strings.CommonOpen,
+                    CloseButtonText = Strings.CommonCancel,
                     DefaultButton = ContentDialogButton.Primary,
                     XamlRoot = XamlRoot
                 };
@@ -2385,7 +2461,7 @@ public sealed partial class MainPage : Page
                 {
                     // No association for the type, or the file is gone: report it and stop, as every further file would
                     // fail the same way (an escaping exception here would end the app).
-                    ShowStatusToast($"Couldn't open {Path.GetFileName(path)}: {ex.Message}");
+                    ShowStatusToast(Strings.Format(Strings.StatusOpenFileErrorFormat, Path.GetFileName(path), ex.Message));
                     return;
                 }
             }
@@ -2412,7 +2488,7 @@ public sealed partial class MainPage : Page
         if (filePaths.Count == 1)
         {
             submenu.Items.Add(new MenuFlyoutSeparator());
-            var chooseAnother = new MenuFlyoutItem { Text = "Choose another app" };
+            var chooseAnother = new MenuFlyoutItem { Text = Strings.ContextChooseAnotherApp };
             chooseAnother.Click += (_, _) => OpenWithHelper.ShowChooseAnotherAppDialog(filePaths[0]);
             submenu.Items.Add(chooseAnother);
         }
@@ -2457,7 +2533,7 @@ public sealed partial class MainPage : Page
 
         if (distinctFolderCount > maxExplorerWindows)
         {
-            ShowStatusToast($"Selected files span {distinctFolderCount} folders (limit: {maxExplorerWindows})");
+            ShowStatusToast(Strings.Format(Strings.StatusExplorerLimitFormat, distinctFolderCount, maxExplorerWindows));
             return;
         }
 
@@ -2465,10 +2541,10 @@ public sealed partial class MainPage : Page
         {
             var confirm = new ContentDialog
             {
-                Title = $"Open {distinctFolderCount} Explorer windows?",
-                Content = $"The selected files are spread across {distinctFolderCount} folders. Open all of them?",
-                PrimaryButtonText = "Open",
-                CloseButtonText = "Cancel",
+                Title = Strings.Format(Strings.DialogOpenExplorerWindowsTitleFormat, distinctFolderCount),
+                Content = Strings.Format(Strings.DialogOpenExplorerWindowsContentFormat, distinctFolderCount),
+                PrimaryButtonText = Strings.CommonOpen,
+                CloseButtonText = Strings.CommonCancel,
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = XamlRoot
             };
@@ -2523,8 +2599,8 @@ public sealed partial class MainPage : Page
             currentState[tag] = state;
         }
 
-        var filterOrNewBox = new TextBox { PlaceholderText = "Filter tags or type a new tag…" };
-        var addNewButton = new Button { Content = "+ Add" };
+        var filterOrNewBox = new TextBox { PlaceholderText = Strings.DialogEditTagsPlaceholder };
+        var addNewButton = new Button { Content = Strings.DialogEditTagsAddNew };
         var topRow = new Grid { ColumnSpacing = 8 };
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2596,8 +2672,8 @@ public sealed partial class MainPage : Page
         {
             Title = totalTargets == 1 ? $"Tags — {targets[0].FileName}" : $"Tags — {totalTargets} files",
             Content = rootPanel,
-            PrimaryButtonText = "Save",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = Strings.CommonSave,
+            CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
@@ -2659,14 +2735,14 @@ public sealed partial class MainPage : Page
             var inputBox = new TextBox
             {
                 Text = primaryTarget.FileName,
-                Header = "New filename:"
+                Header = Strings.DialogRenameFileHeader
             };
             var dialog = new ContentDialog
             {
-                Title = "Rename File",
+                Title = Strings.DialogRenameFileTitle,
                 Content = inputBox,
-                PrimaryButtonText = "Rename",
-                CloseButtonText = "Cancel",
+                PrimaryButtonText = Strings.CommonRename,
+                CloseButtonText = Strings.CommonCancel,
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = XamlRoot
             };
@@ -2708,14 +2784,14 @@ public sealed partial class MainPage : Page
         var batchInputBox = new TextBox
         {
             Text = initialBaseName,
-            Header = "Base name (files will be named Base (1), Base (2), … keeping each file's extension):"
+            Header = Strings.DialogRenameMultipleHeader
         };
         var batchDialog = new ContentDialog
         {
-            Title = $"Rename {rotated.Count} Files",
+            Title = Strings.Format(Strings.DialogRenameMultipleTitleFormat, rotated.Count),
             Content = batchInputBox,
-            PrimaryButtonText = "Rename All",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = Strings.CommonRenameAll,
+            CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
@@ -2768,10 +2844,10 @@ public sealed partial class MainPage : Page
 
         var dialog = new ContentDialog
         {
-            Title = "Move to Recycle Bin",
+            Title = Strings.DialogMoveToRecycleBinTitle,
             Content = message,
-            PrimaryButtonText = "Move to Recycle Bin",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = Strings.DialogMoveToRecycleBinTitle,
+            CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
         };
@@ -2953,7 +3029,7 @@ public sealed partial class MainPage : Page
             {
                 _suppressRatingEvent = false;
             }
-            ShowStatusToast("Still saving the previous change — try again in a moment");
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
             return;
         }
 
@@ -3026,7 +3102,7 @@ public sealed partial class MainPage : Page
         var name = ViewModel.PrimarySelectedItem?.FileName;
         if (string.IsNullOrEmpty(name)) return;
         if (!TryCopyToClipboard(name)) return;
-        ShowStatusToast("Copied filename");
+        ShowStatusToast(Strings.StatusCopiedFilename);
     }
 
     private void CopyFilePath_Click(object sender, RoutedEventArgs args)
@@ -3034,7 +3110,7 @@ public sealed partial class MainPage : Page
         var path = ViewModel.PrimarySelectedItem?.FilePath;
         if (string.IsNullOrEmpty(path)) return;
         if (!TryCopyToClipboard(path)) return;
-        ShowStatusToast("Copied file path");
+        ShowStatusToast(Strings.StatusCopiedFilePath);
     }
 
     private void ShowFilePropertiesDialog(string filePath)
@@ -3073,7 +3149,7 @@ public sealed partial class MainPage : Page
 
         if (targets.Count > maxOpenFiles)
         {
-            ShowStatusToast($"Default App supports up to {maxOpenFiles} files at once");
+            ShowStatusToast(Strings.Format(Strings.StatusDefaultAppLimitFormat, maxOpenFiles));
             return;
         }
 
@@ -3081,10 +3157,10 @@ public sealed partial class MainPage : Page
         {
             var confirm = new ContentDialog
             {
-                Title = $"Open {targets.Count} files?",
-                Content = $"This will open {targets.Count} files in their default Windows app. Continue?",
-                PrimaryButtonText = "Open",
-                CloseButtonText = "Cancel",
+                Title = Strings.Format(Strings.DialogOpenFilesTitleFormat, targets.Count),
+                Content = Strings.Format(Strings.DialogOpenFilesDefaultAppContentFormat, targets.Count),
+                PrimaryButtonText = Strings.CommonOpen,
+                CloseButtonText = Strings.CommonCancel,
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = XamlRoot
             };
@@ -3114,7 +3190,7 @@ public sealed partial class MainPage : Page
         }
         catch (Exception ex)
         {
-            ShowStatusToast($"Couldn't open {Path.GetFileName(path)}: {ex.Message}");
+            ShowStatusToast(Strings.Format(Strings.StatusOpenFileErrorFormat, Path.GetFileName(path), ex.Message));
             return false;
         }
     }
@@ -3131,7 +3207,7 @@ public sealed partial class MainPage : Page
         }
         catch (Exception ex)
         {
-            ShowStatusToast($"Couldn't copy to the clipboard: {ex.Message}");
+            ShowStatusToast(Strings.Format(Strings.StatusClipboardErrorFormat, ex.Message));
             return false;
         }
     }
@@ -3322,7 +3398,7 @@ public sealed partial class MainPage : Page
         themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var themeLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        themeLabelStack.Children.Add(new TextBlock { Text = "App theme", Style = bodyStrongStyle });
+        themeLabelStack.Children.Add(new TextBlock { Text = Strings.AppearanceAppTheme, Style = bodyStrongStyle });
         Grid.SetColumn(themeLabelStack, 0);
         Grid.SetColumn(themeSegmentBorder, 1);
         themeRow.Children.Add(themeLabelStack);
@@ -3335,10 +3411,10 @@ public sealed partial class MainPage : Page
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.Settings.BackdropMode, 0, 2)
         };
-        backdropCombo.Items.Add("Mica");
-        backdropCombo.Items.Add("Mica Alt");
-        backdropCombo.Items.Add("Acrylic");
-        var backdropRow = CreateComboRow("Window backdrop", null, backdropCombo);
+        backdropCombo.Items.Add(Strings.BackdropMica);
+        backdropCombo.Items.Add(Strings.BackdropMicaAlt);
+        backdropCombo.Items.Add(Strings.BackdropAcrylic);
+        var backdropRow = CreateComboRow(Strings.AppearanceWindowBackdrop, null, backdropCombo);
 
         // 2. Layout (Style, Thumbnail scaling, Card view primary & secondary labels)
         var layoutStyleCombo = new ComboBox
@@ -3348,11 +3424,11 @@ public sealed partial class MainPage : Page
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.LayoutStyle, 0, 3)
         };
-        layoutStyleCombo.Items.Add("Card view");
-        layoutStyleCombo.Items.Add("Tile view");
-        layoutStyleCombo.Items.Add("Justified view");
-        layoutStyleCombo.Items.Add("Masonry view");
-        var layoutStyleRow = CreateComboRow("Style", null, layoutStyleCombo);
+        layoutStyleCombo.Items.Add(Strings.LayoutCardView);
+        layoutStyleCombo.Items.Add(Strings.LayoutTileView);
+        layoutStyleCombo.Items.Add(Strings.LayoutJustifiedView);
+        layoutStyleCombo.Items.Add(Strings.LayoutMasonryView);
+        var layoutStyleRow = CreateComboRow(Strings.LayoutStyleLabel, null, layoutStyleCombo);
 
         var thumbScalingCombo = new ComboBox
         {
@@ -3361,21 +3437,21 @@ public sealed partial class MainPage : Page
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.Settings.ThumbnailScaling, 0, 1)
         };
-        thumbScalingCombo.Items.Add("Fit entire photo");
-        thumbScalingCombo.Items.Add("Crop to fill");
-        var thumbScalingRow = CreateComboRow("Thumbnail scaling", "Applies to Card and Tile views", thumbScalingCombo);
+        thumbScalingCombo.Items.Add(Strings.LayoutFitEntirePhoto);
+        thumbScalingCombo.Items.Add(Strings.LayoutCropToFill);
+        var thumbScalingRow = CreateComboRow(Strings.LayoutThumbnailScaling, Strings.LayoutThumbnailScalingSubtitle, thumbScalingCombo);
 
         (int Value, string Label)[] cardLabelOptions =
         [
-            (0, "(Empty)"),
-            (1, "Name"),
-            (8, "Created"),
-            (9, "Modified"),
-            (4, "Dimension"),
-            (6, "Folder"),
-            (7, "Format"),
-            (3, "Size"),
-            (2, "Tags")
+            (0, Strings.CardLabelEmpty),
+            (1, Strings.SortName),
+            (8, Strings.SortCreated),
+            (9, Strings.SortModified),
+            (4, Strings.SortDimension),
+            (6, Strings.CardLabelFolder),
+            (7, Strings.CardLabelFormat),
+            (3, Strings.SortSize),
+            (2, Strings.SidebarTags)
         ];
 
         int IndexForLabelValue(int labelValue)
@@ -3419,9 +3495,9 @@ public sealed partial class MainPage : Page
         var primaryLabelCombo = CreateCardLabelCombo(prevPrimaryLabel);
         var secondaryLabelCombo = CreateCardLabelCombo(prevSecondaryLabel);
         var hoverLabelCombo = CreateCardLabelCombo(Math.Clamp(ViewModel.Settings.HoverLabel, 0, 9));
-        var primaryLabelRow = CreateComboRow("Card primary label", null, primaryLabelCombo);
-        var secondaryLabelRow = CreateComboRow("Card secondary label", null, secondaryLabelCombo);
-        var hoverLabelRow = CreateComboRow("Label on hover", "Non-card views", hoverLabelCombo);
+        var primaryLabelRow = CreateComboRow(Strings.LayoutCardPrimaryLabel, null, primaryLabelCombo);
+        var secondaryLabelRow = CreateComboRow(Strings.LayoutCardSecondaryLabel, null, secondaryLabelCombo);
+        var hoverLabelRow = CreateComboRow(Strings.LayoutHoverLabel, Strings.LayoutHoverLabelSubtitle, hoverLabelCombo);
 
         void RefreshLayoutOptionStates()
         {
@@ -3486,7 +3562,8 @@ public sealed partial class MainPage : Page
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
-                CustomExifToolPath = current.CustomExifToolPath
+                CustomExifToolPath = current.CustomExifToolPath,
+                VerboseLogging = current.VerboseLogging
             });
             SyncFlatGridItemSize();
             (_hostWindow as MainWindow)?.ApplyAppearance(selectedAppTheme, newBackdropMode);
@@ -3560,8 +3637,8 @@ public sealed partial class MainPage : Page
         hoverLabelCombo.SelectionChanged += (_, _) => SaveAppearanceInstant();
 
         var rootStack = new StackPanel { Spacing = 14 };
-        rootStack.Children.Add(CreateSectionCard("Appearance", themeRow, backdropRow));
-        rootStack.Children.Add(CreateSectionCard("Layout", layoutStyleRow, thumbScalingRow, primaryLabelRow, secondaryLabelRow, hoverLabelRow));
+        rootStack.Children.Add(CreateSectionCard(Strings.AppearanceSectionTitle, themeRow, backdropRow));
+        rootStack.Children.Add(CreateSectionCard(Strings.LayoutSectionTitle, layoutStyleRow, thumbScalingRow, primaryLabelRow, secondaryLabelRow, hoverLabelRow));
         return rootStack;
     }
 
@@ -3571,6 +3648,13 @@ public sealed partial class MainPage : Page
         Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
         ContentDialog? settingsDialog = null;
         int currentTabIndex = 1;
+        bool openDiagnosticsAfterClose = false;
+
+        void RequestOpenDiagnostics()
+        {
+            openDiagnosticsAfterClose = true;
+            settingsDialog?.Hide();
+        }
 
         // Instant-rendering Fluent 2 segmented tab strip (avoids SelectorBar's deferred ItemsView pop-in delay)
         var tabGrid = new Grid { ColumnSpacing = 4 };
@@ -3602,10 +3686,10 @@ public sealed partial class MainPage : Page
             };
         }
 
-        var libraryTabBtn = CreateTabButton("Library", "\uE8B7");
-        var settingsTabBtn = CreateTabButton("Settings", "\uE713");
-        var helpTabBtn = CreateTabButton("Help", "\uE897");
-        var aboutTabBtn = CreateTabButton("About", "\uE946");
+        var libraryTabBtn = CreateTabButton(Strings.TabLibrary, "\uE8B7");
+        var settingsTabBtn = CreateTabButton(Strings.TabSettings, "\uE713");
+        var helpTabBtn = CreateTabButton(Strings.TabHelp, "\uE897");
+        var aboutTabBtn = CreateTabButton(Strings.TabAbout, "\uE946");
 
         Grid.SetColumn(libraryTabBtn, 0);
         Grid.SetColumn(settingsTabBtn, 1);
@@ -3673,12 +3757,14 @@ public sealed partial class MainPage : Page
             helpTabHost.Children.Add(BuildHelpTabContent());
             aboutTabView.Content = BuildAboutTabContent();
             settingsTabHost.Children.Clear();
-            settingsTabHost.Children.Add(BuildSettingsTabContent(theme =>
-            {
-                if (settingsDialog is not null) settingsDialog.RequestedTheme = theme;
-                Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
-                RebuildDialogTabs();
-            }));
+            settingsTabHost.Children.Add(BuildSettingsTabContent(
+                theme =>
+                {
+                    if (settingsDialog is not null) settingsDialog.RequestedTheme = theme;
+                    Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+                    RebuildDialogTabs();
+                },
+                RequestOpenDiagnostics));
             SelectTab(currentTabIndex);
         }
 
@@ -3702,7 +3788,7 @@ public sealed partial class MainPage : Page
         settingsDialog = new ContentDialog
         {
             Content = rootGrid,
-            CloseButtonText = "Close",
+            CloseButtonText = Strings.CommonClose,
             DefaultButton = ContentDialogButton.Close,
             BorderThickness = new Thickness(0),
             BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -3714,7 +3800,12 @@ public sealed partial class MainPage : Page
         settingsDialog.Resources["ContentDialogMaxWidth"] = 660.0;
         settingsDialog.Resources["ContentDialogMaxHeight"] = 960.0;
 
-        await ShowDialogWithScrimAsync(settingsDialog);
+        await ShowDialogWithScrimAsync(settingsDialog, dismissOnOutsideClick: true);
+
+        if (openDiagnosticsAfterClose)
+        {
+            await ShowDiagnosticsDialogAsync();
+        }
     }
 
     private UIElement BuildLibraryTabContent()
@@ -3722,7 +3813,7 @@ public sealed partial class MainPage : Page
         var panel = new StackPanel { Spacing = 10 };
         var addButton = new Button
         {
-            Content = "Add Folder…",
+            Content = Strings.LibraryAddFolder,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             UseSystemFocusVisuals = false
         };
@@ -3736,7 +3827,7 @@ public sealed partial class MainPage : Page
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = "No library folders added yet. Click \"Add Folder\" to index your photos and videos.",
+                    Text = Strings.LibraryEmptyHint,
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                     Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
                     TextWrapping = TextWrapping.Wrap,
@@ -3759,13 +3850,13 @@ public sealed partial class MainPage : Page
                 });
                 textStack.Children.Add(new TextBlock
                 {
-                    Text = $"{root.FolderPath} ({root.FileCount:N0} items)",
+                    Text = Strings.Format(Strings.LibraryFolderCountFormat, root.FolderPath, root.FileCount),
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                     Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
-                var removeBtn = new Button { Content = "Remove", Tag = root, UseSystemFocusVisuals = false };
+                var removeBtn = new Button { Content = Strings.CommonRemove, Tag = root, UseSystemFocusVisuals = false };
                 removeBtn.Click += (_, _) =>
                 {
                     ViewModel.RemoveRootFolder(root);
@@ -3804,7 +3895,7 @@ public sealed partial class MainPage : Page
         return panel;
     }
 
-    private UIElement BuildSettingsTabContent(Action<ElementTheme>? onThemeChanged = null)
+    private UIElement BuildSettingsTabContent(Action<ElementTheme>? onThemeChanged = null, Action? onOpenDiagnostics = null)
     {
         var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
         var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
@@ -3906,27 +3997,27 @@ public sealed partial class MainPage : Page
 
         // 1. Startup & Browsing
         string RememberSubtitle(bool isOn) => isOn
-            ? "Restore previous folder, tags, grouping, and sort order"
-            : "Start fresh with the default view";
+            ? Strings.SettingsRememberSessionOn
+            : Strings.SettingsRememberSessionOff;
 
         string SubfoldersSubtitle(bool isOn) => isOn
-            ? "Include media from nested subfolders"
-            : "Direct files only (like Explorer)";
+            ? Strings.SettingsIncludeSubfoldersOn
+            : Strings.SettingsIncludeSubfoldersOff;
 
         var (rememberRow, rememberToggle, rememberSubtitle) = CreateToggleRow(
-            "Remember last session on startup",
+            Strings.SettingsRememberSessionTitle,
             RememberSubtitle(ViewModel.Settings.RememberLastSession),
             ViewModel.Settings.RememberLastSession);
 
         var (subfoldersRow, subfoldersToggle, subfoldersSubtitle) = CreateToggleRow(
-            "Include subfolders when browsing folders",
+            Strings.SettingsIncludeSubfoldersTitle,
             SubfoldersSubtitle(ViewModel.Settings.IncludeSubfoldersInFolderView),
             ViewModel.Settings.IncludeSubfoldersInFolderView);
 
         // 2. Media Viewer
         var (doubleClickRow, doubleClickToggle, _) = CreateToggleRow(
-            "Open in-app viewer on double-click",
-            "Use built-in lightbox viewer",
+            Strings.SettingsDoubleClickViewerTitle,
+            Strings.SettingsDoubleClickViewerSubtitle,
             ViewModel.Settings.OpenInAppViewerOnDoubleClick);
 
         var hudPositionCombo = new ComboBox
@@ -3936,11 +4027,11 @@ public sealed partial class MainPage : Page
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = ViewModel.Settings.LightboxControlsPosition
         };
-        hudPositionCombo.Items.Add("Top Center");
-        hudPositionCombo.Items.Add("Top Right");
-        hudPositionCombo.Items.Add("Bottom Left");
-        hudPositionCombo.Items.Add("Bottom Center");
-        hudPositionCombo.Items.Add("Bottom Right");
+        hudPositionCombo.Items.Add(Strings.HudPositionTopCenter);
+        hudPositionCombo.Items.Add(Strings.HudPositionTopRight);
+        hudPositionCombo.Items.Add(Strings.HudPositionBottomLeft);
+        hudPositionCombo.Items.Add(Strings.HudPositionBottomCenter);
+        hudPositionCombo.Items.Add(Strings.HudPositionBottomRight);
 
         var hudPositionRow = new Grid
         {
@@ -3951,7 +4042,7 @@ public sealed partial class MainPage : Page
         hudPositionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var hudPositionLabel = new TextBlock
         {
-            Text = "Viewer controls position",
+            Text = Strings.SettingsViewerControlsPosition,
             Style = bodyStrongStyle,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap
@@ -3966,8 +4057,8 @@ public sealed partial class MainPage : Page
             HorizontalAlignment = HorizontalAlignment.Stretch,
             SelectedIndex = ViewModel.Settings.LightboxFitSmallImages ? 0 : 1
         };
-        fitBehaviorCombo.Items.Add("Fit all images to window (upscale small images)");
-        fitBehaviorCombo.Items.Add("Fit only large images to window (keep small images at 100%)");
+        fitBehaviorCombo.Items.Add(Strings.ViewerFitAllImages);
+        fitBehaviorCombo.Items.Add(Strings.ViewerFitLargeImagesOnly);
 
         var fitBehaviorRow = new StackPanel
         {
@@ -3976,7 +4067,7 @@ public sealed partial class MainPage : Page
         };
         fitBehaviorRow.Children.Add(new TextBlock
         {
-            Text = "Viewer Fit mode behavior",
+            Text = Strings.SettingsViewerFitBehavior,
             Style = bodyStrongStyle,
             TextWrapping = TextWrapping.Wrap
         });
@@ -3984,14 +4075,65 @@ public sealed partial class MainPage : Page
 
         // 3. Files & Metadata
         var (preserveRow, preserveToggle, _) = CreateToggleRow(
-            "Preserve original Date Modified",
-            "Keep original file timestamps when editing tags/stars",
+            Strings.SettingsPreserveDateModifiedTitle,
+            Strings.SettingsPreserveDateModifiedSubtitle,
             ViewModel.Settings.PreserveDateModified);
 
         var (watchRow, watchToggle, _) = CreateToggleRow(
-            "Watch folders for external file changes",
-            "Automatically refresh library when files change on disk",
+            Strings.SettingsWatchFoldersTitle,
+            Strings.SettingsWatchFoldersSubtitle,
             ViewModel.Settings.WatchFoldersForChanges);
+
+        // 4. Troubleshooting & Diagnostics
+        var (verboseRow, verboseToggle, _) = CreateToggleRow(
+            Strings.SettingsVerboseLoggingTitle,
+            Strings.SettingsVerboseLoggingSubtitle,
+            ViewModel.Settings.VerboseLogging);
+
+        var reportBugRow = new Grid
+        {
+            ColumnSpacing = 16,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        reportBugRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        reportBugRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var reportBugLabels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        reportBugLabels.Children.Add(new TextBlock
+        {
+            Text = Strings.SettingsReportBugTitle,
+            Style = bodyStrongStyle,
+            TextWrapping = TextWrapping.Wrap
+        });
+        reportBugLabels.Children.Add(new TextBlock
+        {
+            Text = Strings.SettingsReportBugSubtitle,
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var reportBugBtn = new Button
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(12, 6, 12, 6),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uEBE8", FontSize = 14 },
+                    new TextBlock { Text = Strings.SettingsReportBugButton, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        reportBugBtn.Click += (_, _) => onOpenDiagnostics?.Invoke();
+
+        Grid.SetColumn(reportBugLabels, 0);
+        Grid.SetColumn(reportBugBtn, 1);
+        reportBugRow.Children.Add(reportBugLabels);
+        reportBugRow.Children.Add(reportBugBtn);
 
         void SaveInstant()
         {
@@ -4034,7 +4176,8 @@ public sealed partial class MainPage : Page
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
-                CustomExifToolPath = current.CustomExifToolPath
+                CustomExifToolPath = current.CustomExifToolPath,
+                VerboseLogging = verboseToggle.IsOn
             });
             ApplyLightboxControlsPosition(newHudPos);
         }
@@ -4054,15 +4197,17 @@ public sealed partial class MainPage : Page
         fitBehaviorCombo.SelectionChanged += (_, _) => SaveInstant();
         preserveToggle.Toggled += (_, _) => SaveInstant();
         watchToggle.Toggled += (_, _) => SaveInstant();
+        verboseToggle.Toggled += (_, _) => SaveInstant();
 
         var sectionsStack = new StackPanel
         {
             Spacing = 12,
             Padding = new Thickness(0, 0, 4, 4)
         };
-        sectionsStack.Children.Add(CreateSectionCard("Startup & Browsing", rememberRow, subfoldersRow));
-        sectionsStack.Children.Add(CreateSectionCard("Media Viewer", doubleClickRow, hudPositionRow, fitBehaviorRow));
-        sectionsStack.Children.Add(CreateSectionCard("Files & Metadata", preserveRow, watchRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionStartupBrowsing, rememberRow, subfoldersRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionMediaViewer, doubleClickRow, hudPositionRow, fitBehaviorRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, preserveRow, watchRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionTroubleshooting, verboseRow, reportBugRow));
 
         return new ScrollViewer
         {
@@ -4084,7 +4229,7 @@ public sealed partial class MainPage : Page
         var sections = HelpMarkdownParser.LoadFromBundledFile();
         var searchBox = new TextBox
         {
-            PlaceholderText = "Search help & FAQ…",
+            PlaceholderText = Strings.HelpSearchPlaceholder,
             Margin = new Thickness(0, 0, 0, 10)
         };
         var resultsStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 4, 6) };
@@ -4172,7 +4317,65 @@ public sealed partial class MainPage : Page
             var stack = new StackPanel { Spacing = 6 };
             foreach (var line in lines)
             {
-                if (line.IsBullet)
+                if (line.TableRows is { Count: > 0 } tableRows)
+                {
+                    int columnCount = tableRows.Max(row => row.Count);
+                    var tableGrid = new Grid();
+                    for (int col = 0; col < columnCount; col++)
+                    {
+                        var width = (columnCount == 2 && col == 0)
+                            ? GridLength.Auto
+                            : new GridLength(1, GridUnitType.Star);
+                        tableGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+                    }
+
+                    var headerBg = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
+                    for (int rowIndex = 0; rowIndex < tableRows.Count; rowIndex++)
+                    {
+                        tableGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        var row = tableRows[rowIndex];
+                        bool isHeader = rowIndex == 0;
+
+                        if (isHeader)
+                        {
+                            var headerBackdrop = new Border { Background = headerBg };
+                            Grid.SetRow(headerBackdrop, rowIndex);
+                            Grid.SetColumnSpan(headerBackdrop, columnCount);
+                            tableGrid.Children.Add(headerBackdrop);
+                        }
+                        else
+                        {
+                            var rowDivider = new Border
+                            {
+                                Height = 1,
+                                Background = dividerBrush,
+                                VerticalAlignment = VerticalAlignment.Top
+                            };
+                            Grid.SetRow(rowDivider, rowIndex);
+                            Grid.SetColumnSpan(rowDivider, columnCount);
+                            tableGrid.Children.Add(rowDivider);
+                        }
+
+                        for (int colIndex = 0; colIndex < Math.Min(row.Count, columnCount); colIndex++)
+                        {
+                            var cellText = CreateFormattedTextBlock(row[colIndex], isHeader ? bodyStrongStyle : bodyStyle);
+                            cellText.Margin = new Thickness(10, 7, 10, 7);
+                            Grid.SetRow(cellText, rowIndex);
+                            Grid.SetColumn(cellText, colIndex);
+                            tableGrid.Children.Add(cellText);
+                        }
+                    }
+
+                    stack.Children.Add(new Border
+                    {
+                        BorderBrush = cardStrokeBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(6),
+                        Margin = new Thickness(0, 2, 0, 2),
+                        Child = tableGrid
+                    });
+                }
+                else if (line.IsBullet)
                 {
                     var row = new Grid
                     {
@@ -4213,7 +4416,7 @@ public sealed partial class MainPage : Page
             {
                 resultsStack.Children.Add(new TextBlock
                 {
-                    Text = "Help documentation could not be loaded.",
+                    Text = Strings.HelpLoadError,
                     Style = captionStyle,
                     Foreground = secondaryTextBrush
                 });
@@ -4353,7 +4556,7 @@ public sealed partial class MainPage : Page
             {
                 resultsStack.Children.Add(new TextBlock
                 {
-                    Text = $"No help topics matched \"{rawQuery.Trim()}\".",
+                    Text = Strings.Format(Strings.HelpNoMatchesFormat, rawQuery.Trim()),
                     Style = captionStyle,
                     Foreground = secondaryTextBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -4401,7 +4604,7 @@ public sealed partial class MainPage : Page
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         titleRow.Children.Add(new TextBlock
         {
-            Text = "TagShelf",
+            Text = Strings.AppName,
             FontSize = 24,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
@@ -4422,7 +4625,7 @@ public sealed partial class MainPage : Page
         headerStack.Children.Add(titleRow);
         headerStack.Children.Add(new TextBlock
         {
-            Text = "Fast, native media tagging — right in your files",
+            Text = Strings.AboutTagline,
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
             Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center
@@ -4458,7 +4661,7 @@ public sealed partial class MainPage : Page
                 }
             }
         };
-        ToolTipService.SetToolTip(appIconBtn, "TagShelf on GitHub");
+        ToolTipService.SetToolTip(appIconBtn, Strings.AboutGitHubTooltip);
         appIconBtn.Click += (_, _) => OpenUrl("https://github.com/bikram-agarwal/TagShelf");
 
         var authorPhotoBtn = new Button
@@ -4478,7 +4681,7 @@ public sealed partial class MainPage : Page
                 }
             }
         };
-        ToolTipService.SetToolTip(authorPhotoBtn, "Bikram Agarwal");
+        ToolTipService.SetToolTip(authorPhotoBtn, Strings.AboutAuthorTooltip);
         authorPhotoBtn.Click += (_, _) => OpenUrl("https://bikram-agarwal.github.io/");
 
         facesRow.Children.Add(appIconBtn);
@@ -4487,7 +4690,7 @@ public sealed partial class MainPage : Page
 
         rootStack.Children.Add(new TextBlock
         {
-            Text = "Made with ❤️ by Bikram Agarwal",
+            Text = Strings.AboutMadeBy,
             Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
             HorizontalAlignment = HorizontalAlignment.Center
         });
@@ -4506,7 +4709,7 @@ public sealed partial class MainPage : Page
                 Children =
                 {
                     new FontIcon { Glyph = "\uE735", FontSize = 14 },
-                    new TextBlock { Text = "Star on GitHub", VerticalAlignment = VerticalAlignment.Center }
+                    new TextBlock { Text = Strings.AboutStarOnGitHub, VerticalAlignment = VerticalAlignment.Center }
                 }
             }
         };
@@ -4517,24 +4720,24 @@ public sealed partial class MainPage : Page
         var moreStack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         moreStack.Children.Add(new TextBlock
         {
-            Text = "More from Bikram",
+            Text = Strings.AboutMoreFromBikram,
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
             Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush")
         });
 
         moreStack.Children.Add(BuildAboutAppCard(
             "Remember",
-            "Notes, tasks, reminders — done right",
+            Strings.AboutAppRememberTagline,
             "ms-appx:///Assets/About/remember.png",
             "https://bikram-agarwal.github.io/remember/"));
         moreStack.Children.Add(BuildAboutAppCard(
             "FilePipe",
-            "Organize your files automatically",
+            Strings.AboutAppFilePipeTagline,
             "ms-appx:///Assets/About/filepipe.png",
             "https://bikram-agarwal.github.io/filepipe"));
         moreStack.Children.Add(BuildAboutAppCard(
             "ObtainX",
-            "Get app updates straight from the source",
+            Strings.AboutAppObtainXTagline,
             "ms-appx:///Assets/About/obtainx.png",
             "https://bikram-agarwal.github.io/obtainx"));
 
@@ -4606,6 +4809,396 @@ public sealed partial class MainPage : Page
         return cardButton;
     }
 
+    private const string GitHubBugReportUrl = "https://github.com/bikram-agarwal/TagShelf/issues/new?template=bug_report.yml";
+
+    private async void CrashBannerSaveLogs_Click(object sender, RoutedEventArgs args)
+    {
+        bool saved = await SaveDiagnosticLogFileAsync();
+        if (saved)
+        {
+            CrashRecoveryInfoBar.IsOpen = false;
+        }
+    }
+
+    private async void CrashBannerReportBug_Click(object sender, RoutedEventArgs args)
+    {
+        CrashRecoveryInfoBar.IsOpen = false;
+        await ShowDiagnosticsDialogAsync();
+    }
+
+    private async Task ShowDiagnosticsDialogAsync()
+    {
+        Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
+        var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        var secondaryTextBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
+        var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
+        var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
+        var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
+
+        var logSizeText = new TextBlock
+        {
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var feedbackText = new TextBlock
+        {
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+
+        void RefreshLogSize()
+        {
+            long bytes = DiagnosticLog.GetCurrentLogSizeBytes();
+            logSizeText.Text = Strings.Format(Strings.DiagnosticsLogSizeFormat, FormatLogSize(bytes), FormatLogSize(DiagnosticLog.MaxTotalLogBytes));
+        }
+
+        void ShowFeedback(string message)
+        {
+            feedbackText.Text = message;
+            feedbackText.Visibility = Visibility.Visible;
+        }
+
+        RefreshLogSize();
+
+        var verboseToggle = new ToggleSwitch
+        {
+            IsOn = ViewModel.Settings.VerboseLogging,
+            OnContent = string.Empty,
+            OffContent = string.Empty,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        verboseToggle.Toggled += (_, _) =>
+        {
+            ViewModel.SetVerboseLogging(verboseToggle.IsOn);
+            RefreshLogSize();
+            ShowFeedback(verboseToggle.IsOn
+                ? Strings.DiagnosticsVerboseEnabledFeedback
+                : Strings.DiagnosticsVerboseDisabledFeedback);
+        };
+
+        var verboseRow = new Grid { ColumnSpacing = 16, Padding = new Thickness(0, 10, 0, 10) };
+        verboseRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        verboseRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var verboseLabels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        verboseLabels.Children.Add(new TextBlock { Text = Strings.SettingsVerboseLoggingTitle, Style = bodyStrongStyle });
+        verboseLabels.Children.Add(new TextBlock
+        {
+            Text = Strings.DiagnosticsVerboseSubtitle,
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        Grid.SetColumn(verboseLabels, 0);
+        Grid.SetColumn(verboseToggle, 1);
+        verboseRow.Children.Add(verboseLabels);
+        verboseRow.Children.Add(verboseToggle);
+
+        var logStatusRow = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
+        logStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        logStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var logStatusLabel = new TextBlock
+        {
+            Text = Strings.DiagnosticsCurrentLogSize,
+            Style = bodyStrongStyle,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(logStatusLabel, 0);
+        Grid.SetColumn(logSizeText, 1);
+        logStatusRow.Children.Add(logStatusLabel);
+        logStatusRow.Children.Add(logSizeText);
+
+        var statusCardStack = new StackPanel();
+        statusCardStack.Children.Add(logStatusRow);
+        statusCardStack.Children.Add(new Border { Height = 1, Background = dividerBrush });
+        statusCardStack.Children.Add(verboseRow);
+
+        var statusCard = new Border
+        {
+            Background = cardBackgroundBrush,
+            BorderBrush = cardStrokeBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 2, 14, 2),
+            Child = statusCardStack
+        };
+
+        // Primary actions: Save Diagnostic Log + Report a Bug on GitHub
+        var primaryActionsGrid = new Grid { ColumnSpacing = 10 };
+        primaryActionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        primaryActionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var saveLogBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(12, 9, 12, 9),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE74E", FontSize = 14 },
+                    new TextBlock { Text = Strings.DiagnosticsSaveLogButton, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        saveLogBtn.Click += async (_, _) =>
+        {
+            if (await SaveDiagnosticLogFileAsync())
+            {
+                ShowFeedback(Strings.DiagnosticsSavedFeedback);
+            }
+        };
+
+        var openGithubBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(12, 9, 12, 9),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8A7", FontSize = 14 },
+                    new TextBlock { Text = Strings.DiagnosticsOpenGitHubButton, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        openGithubBtn.Click += async (_, _) =>
+        {
+            if (await OpenGitHubBugReportWithLogAsync())
+            {
+                ShowFeedback(Strings.DiagnosticsOpenedGitHubFeedback);
+            }
+        };
+
+        Grid.SetColumn(saveLogBtn, 0);
+        Grid.SetColumn(openGithubBtn, 1);
+        primaryActionsGrid.Children.Add(saveLogBtn);
+        primaryActionsGrid.Children.Add(openGithubBtn);
+
+        // Secondary utility row: Copy / Open Folder / Clear
+        var utilityGrid = new Grid { ColumnSpacing = 8 };
+        utilityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        utilityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        utilityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var copyBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 7, 10, 7),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8C8", FontSize = 13 },
+                    new TextBlock { Text = Strings.DiagnosticsCopyLogsButton, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        copyBtn.Click += (_, _) =>
+        {
+            try
+            {
+                string report = ViewModel.BuildDiagnosticReport();
+                var package = new DataPackage();
+                package.SetText(report);
+                Clipboard.SetContent(package);
+                ShowFeedback(Strings.DiagnosticsCopiedFeedback);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Error("Diagnostics", "Failed to copy diagnostic report to clipboard.", ex);
+                ShowFeedback(Strings.Format(Strings.DiagnosticsCopyErrorFormat, ex.Message));
+            }
+        };
+
+        var openFolderBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 7, 10, 7),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE838", FontSize = 13 },
+                    new TextBlock { Text = Strings.DiagnosticsOpenFolderButton, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        openFolderBtn.Click += (_, _) => OpenLogsFolder();
+
+        var clearBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 7, 10, 7),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE74D", FontSize = 13 },
+                    new TextBlock { Text = Strings.DiagnosticsClearLogsButton, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        clearBtn.Click += (_, _) =>
+        {
+            DiagnosticLog.ClearLogs();
+            DiagnosticLog.Flush(TimeSpan.FromSeconds(1));
+            RefreshLogSize();
+            ShowFeedback(Strings.DiagnosticsClearedFeedback);
+        };
+
+        Grid.SetColumn(copyBtn, 0);
+        Grid.SetColumn(openFolderBtn, 1);
+        Grid.SetColumn(clearBtn, 2);
+        utilityGrid.Children.Add(copyBtn);
+        utilityGrid.Children.Add(openFolderBtn);
+        utilityGrid.Children.Add(clearBtn);
+
+        var rootStack = new StackPanel { Spacing = 14, MinWidth = 480 };
+        rootStack.Children.Add(new TextBlock
+        {
+            Text = Strings.DiagnosticsDialogDescription,
+            Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
+            Foreground = secondaryTextBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        rootStack.Children.Add(statusCard);
+        rootStack.Children.Add(primaryActionsGrid);
+        rootStack.Children.Add(utilityGrid);
+        rootStack.Children.Add(feedbackText);
+
+        var dialog = new ContentDialog
+        {
+            Title = Strings.DiagnosticsDialogTitle,
+            Content = rootStack,
+            CloseButtonText = Strings.CommonClose,
+            DefaultButton = ContentDialogButton.Close,
+            BorderThickness = new Thickness(0),
+            BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            RequestedTheme = RequestedTheme,
+            XamlRoot = XamlRoot
+        };
+        dialog.Resources["ContentDialogBorderBrush"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        dialog.Resources["ContentDialogBorderWidth"] = new Thickness(0);
+        dialog.Resources["ContentDialogMaxWidth"] = 580.0;
+
+        await ShowDialogWithScrimAsync(dialog, dismissOnOutsideClick: true);
+    }
+
+    private async Task<bool> SaveDiagnosticLogFileAsync()
+    {
+        if (_hostWindow is null) return false;
+
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.Desktop,
+                SuggestedFileName = $"tagshelf-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add(Strings.DiagnosticsSavePickerFileType, [".txt"]);
+
+            IntPtr hwnd = WindowNative.GetWindowHandle(_hostWindow);
+            InitializeWithWindow.Initialize(picker, hwnd);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return false;
+
+            string report = await Task.Run(() => ViewModel.BuildDiagnosticReport());
+            await File.WriteAllTextAsync(file.Path, report, System.Text.Encoding.UTF8);
+
+            ShowStatusToast(Strings.Format(Strings.DiagnosticsSavedToastFormat, file.Name));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error("Diagnostics", "Failed to save diagnostic log file.", ex);
+            ShowStatusToast(Strings.Format(Strings.DiagnosticsSaveErrorToastFormat, ex.Message));
+            return false;
+        }
+    }
+
+    private async Task<bool> OpenGitHubBugReportWithLogAsync()
+    {
+        try
+        {
+            string logsDir = DiagnosticLog.DiagnosticsDirectory;
+            if (string.IsNullOrEmpty(logsDir))
+            {
+                logsDir = Path.Combine(AppPaths.GetDataDirectory(), "diagnostics");
+            }
+            Directory.CreateDirectory(logsDir);
+
+            string exportPath = Path.Combine(logsDir, $"tagshelf-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            string report = await Task.Run(() => ViewModel.BuildDiagnosticReport());
+            await File.WriteAllTextAsync(exportPath, report, System.Text.Encoding.UTF8);
+
+            // Highlight the newly generated log file in Explorer so the user can drag & drop it straight into GitHub.
+            using (var explorer = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{exportPath}\"") { UseShellExecute = true }))
+            {
+            }
+
+            string deviceInfo = ViewModel.BuildGitHubDeviceInfoSummary();
+            string url = $"{GitHubBugReportUrl}&device_info={Uri.EscapeDataString(deviceInfo)}";
+            OpenUrl(url);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error("Diagnostics", "Failed to prepare GitHub bug report with diagnostic log.", ex);
+            ShowStatusToast(Strings.Format(Strings.DiagnosticsSaveErrorToastFormat, ex.Message));
+            return false;
+        }
+    }
+
+    private void OpenLogsFolder()
+    {
+        try
+        {
+            string logsDir = DiagnosticLog.DiagnosticsDirectory;
+            if (string.IsNullOrEmpty(logsDir))
+            {
+                logsDir = Path.Combine(AppPaths.GetDataDirectory(), "diagnostics");
+            }
+            Directory.CreateDirectory(logsDir);
+            using var process = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{logsDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error("Diagnostics", "Failed to open logs folder.", ex);
+            ShowStatusToast(Strings.Format(Strings.DiagnosticsOpenFolderErrorToastFormat, ex.Message));
+        }
+    }
+
+    private static string FormatLogSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} KB";
+        return $"{bytes / (1024.0 * 1024.0):0.00} MB";
+    }
+
     private void OpenUrl(string url)
     {
         try
@@ -4615,7 +5208,7 @@ public sealed partial class MainPage : Page
         catch (Exception ex)
         {
             // No default browser configured, or the shell refused: report it instead of ending the app.
-            ShowStatusToast($"Couldn't open the link: {ex.Message}");
+            ShowStatusToast(Strings.Format(Strings.StatusOpenLinkErrorFormat, ex.Message));
         }
     }
 

@@ -1,0 +1,1020 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- Common / App -->
+  <data name="AppName" xml:space="preserve">
+    <value>TagShelf</value>
+  </data>
+  <data name="CommonApply" xml:space="preserve">
+    <value>Apply</value>
+  </data>
+  <data name="CommonCancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="CommonClose" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="CommonClear" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="CommonDelete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="CommonOpen" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="CommonRemove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="CommonRename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="CommonRenameAll" xml:space="preserve">
+    <value>Rename All</value>
+  </data>
+  <data name="CommonSave" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="CommonReady" xml:space="preserve">
+    <value>Ready</value>
+  </data>
+  <data name="CommonOther" xml:space="preserve">
+    <value>Other</value>
+  </data>
+  <data name="CommonUnknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="CommonFit" xml:space="preserve">
+    <value>Fit</value>
+  </data>
+  <data name="CommonFixed" xml:space="preserve">
+    <value>Fixed</value>
+  </data>
+
+  <!-- Startup & Fatal Crash Dialogs (Program.cs) -->
+  <data name="StartupErrorTitle" xml:space="preserve">
+    <value>TagShelf — Startup Error</value>
+  </data>
+  <data name="StartupErrorMainInstruction" xml:space="preserve">
+    <value>TagShelf encountered an unexpected error while starting</value>
+  </data>
+  <data name="StartupErrorContentFormat" xml:space="preserve">
+    <value>A diagnostic log has been saved so you can attach it to a bug report.
+
+Error: {0}</value>
+  </data>
+  <data name="StartupErrorFallbackFormat" xml:space="preserve">
+    <value>TagShelf encountered an unexpected error while starting.
+
+Error: {0}
+
+Logs folder: {1}</value>
+  </data>
+  <data name="StartupOpenLogsFolder" xml:space="preserve">
+    <value>Open Logs Folder</value>
+  </data>
+  <data name="MissingRuntimeTitle" xml:space="preserve">
+    <value>TagShelf — Missing Runtime</value>
+  </data>
+  <data name="MissingRuntimeMainInstruction" xml:space="preserve">
+    <value>Windows App Runtime 2.7 is required</value>
+  </data>
+  <data name="MissingRuntimeContentFormat" xml:space="preserve">
+    <value>This minimal build of TagShelf requires the Microsoft Windows App Runtime 2.7 to run.
+
+Click below to open Microsoft's official download page, install the x64 Windows App Runtime, then launch TagShelf again.
+
+(Error code: 0x{0:X8})</value>
+  </data>
+  <data name="MissingRuntimeDownloadButton" xml:space="preserve">
+    <value>Download Windows App Runtime (Microsoft)</value>
+  </data>
+  <data name="MissingRuntimeFallbackMessage" xml:space="preserve">
+    <value>TagShelf requires the Microsoft Windows App Runtime 2.7 to run.
+
+Open Microsoft's official download page now?</value>
+  </data>
+
+  <!-- Title Bar & Quick Actions -->
+  <data name="TooltipUndo" xml:space="preserve">
+    <value>Undo (Ctrl+Z)</value>
+  </data>
+  <data name="TooltipUndoWithDescriptionFormat" xml:space="preserve">
+    <value>Undo: {0} (Ctrl+Z)</value>
+  </data>
+  <data name="TooltipRedo" xml:space="preserve">
+    <value>Redo (Ctrl+Y)</value>
+  </data>
+  <data name="TooltipRedoWithDescriptionFormat" xml:space="preserve">
+    <value>Redo: {0} (Ctrl+Y)</value>
+  </data>
+  <data name="TooltipAppearanceAndLayout" xml:space="preserve">
+    <value>Appearance &amp; Layout</value>
+  </data>
+  <data name="TooltipSettingsDialog" xml:space="preserve">
+    <value>Settings, Library, Help &amp; About</value>
+  </data>
+
+  <!-- File Context Menu -->
+  <data name="ContextView" xml:space="preserve">
+    <value>View</value>
+  </data>
+  <data name="ContextOpenWith" xml:space="preserve">
+    <value>Open with</value>
+  </data>
+  <data name="ContextChooseAnotherApp" xml:space="preserve">
+    <value>Choose another app</value>
+  </data>
+  <data name="ContextOpenFileLocation" xml:space="preserve">
+    <value>Open file location</value>
+  </data>
+  <data name="ContextCopyFilePath" xml:space="preserve">
+    <value>Copy file path</value>
+  </data>
+  <data name="ContextTagsEllipsis" xml:space="preserve">
+    <value>Tags…</value>
+  </data>
+  <data name="ContextSetRating" xml:space="preserve">
+    <value>Set rating</value>
+  </data>
+  <data name="ContextRating5" xml:space="preserve">
+    <value>★★★★★ (5)</value>
+  </data>
+  <data name="ContextRating4" xml:space="preserve">
+    <value>★★★★☆ (4)</value>
+  </data>
+  <data name="ContextRating3" xml:space="preserve">
+    <value>★★★☆☆ (3)</value>
+  </data>
+  <data name="ContextRating2" xml:space="preserve">
+    <value>★★☆☆☆ (2)</value>
+  </data>
+  <data name="ContextRating1" xml:space="preserve">
+    <value>★☆☆☆☆ (1)</value>
+  </data>
+  <data name="ContextClearRating" xml:space="preserve">
+    <value>Clear rating</value>
+  </data>
+  <data name="ContextRenameEllipsis" xml:space="preserve">
+    <value>Rename…</value>
+  </data>
+  <data name="ContextDeleteRecycleBin" xml:space="preserve">
+    <value>Delete (Recycle Bin)</value>
+  </data>
+  <data name="ContextProperties" xml:space="preserve">
+    <value>Properties</value>
+  </data>
+  <data name="TooltipOneDriveOnlineOnly" xml:space="preserve">
+    <value>OneDrive online-only file</value>
+  </data>
+
+  <!-- Left Sidebar -->
+  <data name="SidebarAllMedia" xml:space="preserve">
+    <value>All Media</value>
+  </data>
+  <data name="SidebarUntagged" xml:space="preserve">
+    <value>Untagged</value>
+  </data>
+  <data name="SidebarUnrated" xml:space="preserve">
+    <value>Unrated</value>
+  </data>
+  <data name="SidebarTags" xml:space="preserve">
+    <value>Tags</value>
+  </data>
+  <data name="SidebarFolders" xml:space="preserve">
+    <value>Folders</value>
+  </data>
+  <data name="SidebarRatings" xml:space="preserve">
+    <value>Ratings</value>
+  </data>
+  <data name="TooltipSwitchPanelSizing" xml:space="preserve">
+    <value>Switch panel sizing (Fit / Fixed)</value>
+  </data>
+  <data name="TooltipSwitchTagSort" xml:space="preserve">
+    <value>Switch tag sort (Count / A–Z)</value>
+  </data>
+  <data name="TagSortCount" xml:space="preserve">
+    <value>Count</value>
+  </data>
+  <data name="TagSortAlpha" xml:space="preserve">
+    <value>A–Z</value>
+  </data>
+  <data name="PlaceholderFilterTags" xml:space="preserve">
+    <value>Filter tags…</value>
+  </data>
+  <data name="TagMenuAddToFilter" xml:space="preserve">
+    <value>Add to active filter (AND)</value>
+  </data>
+  <data name="TagMenuRenameGlobally" xml:space="preserve">
+    <value>Rename tag globally…</value>
+  </data>
+  <data name="TagMenuDeleteAllFiles" xml:space="preserve">
+    <value>Delete tag from all files</value>
+  </data>
+  <data name="TooltipTagOptions" xml:space="preserve">
+    <value>Tag options</value>
+  </data>
+  <data name="TooltipResizeTagsPanel" xml:space="preserve">
+    <value>Drag to resize Tags panel</value>
+  </data>
+  <data name="TooltipAddFolderToLibrary" xml:space="preserve">
+    <value>Add folder to library</value>
+  </data>
+  <data name="TooltipResizeFoldersPanel" xml:space="preserve">
+    <value>Drag to resize Folders panel</value>
+  </data>
+
+  <!-- Center Toolbar & Empty State -->
+  <data name="PlaceholderSearchMedia" xml:space="preserve">
+    <value>Search filenames or tags…</value>
+  </data>
+  <data name="TooltipThumbnailSize" xml:space="preserve">
+    <value>Thumbnail size (Ctrl+Scroll)</value>
+  </data>
+  <data name="FilterAllTypes" xml:space="preserve">
+    <value>All types</value>
+  </data>
+  <data name="FilterPhotos" xml:space="preserve">
+    <value>Photos</value>
+  </data>
+  <data name="FilterVideos" xml:space="preserve">
+    <value>Videos</value>
+  </data>
+  <data name="TooltipGroupBy" xml:space="preserve">
+    <value>Group files by</value>
+  </data>
+  <data name="GroupNone" xml:space="preserve">
+    <value>No grouping</value>
+  </data>
+  <data name="GroupDimension" xml:space="preserve">
+    <value>Group: Dimension</value>
+  </data>
+  <data name="GroupFormat" xml:space="preserve">
+    <value>Group: Format</value>
+  </data>
+  <data name="GroupOrientation" xml:space="preserve">
+    <value>Group: Orientation</value>
+  </data>
+  <data name="GroupPath" xml:space="preserve">
+    <value>Group: Path</value>
+  </data>
+  <data name="GroupStars" xml:space="preserve">
+    <value>Group: Stars</value>
+  </data>
+  <data name="GroupTag" xml:space="preserve">
+    <value>Group: Tag</value>
+  </data>
+  <data name="TooltipSortBy" xml:space="preserve">
+    <value>Sort files by</value>
+  </data>
+  <data name="SortName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="SortCreated" xml:space="preserve">
+    <value>Created</value>
+  </data>
+  <data name="SortModified" xml:space="preserve">
+    <value>Modified</value>
+  </data>
+  <data name="SortDimension" xml:space="preserve">
+    <value>Dimension</value>
+  </data>
+  <data name="SortDuration" xml:space="preserve">
+    <value>Duration</value>
+  </data>
+  <data name="SortSize" xml:space="preserve">
+    <value>Size</value>
+  </data>
+  <data name="TooltipSortDescending" xml:space="preserve">
+    <value>Descending — click for Ascending</value>
+  </data>
+  <data name="TooltipSortAscending" xml:space="preserve">
+    <value>Ascending — click for Descending</value>
+  </data>
+  <data name="TooltipRescanFolders" xml:space="preserve">
+    <value>Rescan folders</value>
+  </data>
+  <data name="LayoutTooltipCard" xml:space="preserve">
+    <value>Layout: Card view (click to switch)</value>
+  </data>
+  <data name="LayoutTooltipTile" xml:space="preserve">
+    <value>Layout: Tile view (click to switch)</value>
+  </data>
+  <data name="LayoutTooltipJustified" xml:space="preserve">
+    <value>Layout: Justified view (click to switch)</value>
+  </data>
+  <data name="LayoutTooltipMasonry" xml:space="preserve">
+    <value>Layout: Masonry view (click to switch)</value>
+  </data>
+  <data name="WelcomeTitle" xml:space="preserve">
+    <value>Welcome to TagShelf</value>
+  </data>
+  <data name="WelcomeSubtitle" xml:space="preserve">
+    <value>Add one or more photo/video folders to browse and edit embedded tags &amp; ratings.</value>
+  </data>
+  <data name="WelcomeAddMediaFolder" xml:space="preserve">
+    <value>Add Media Folder…</value>
+  </data>
+  <data name="BannerFolderFormat" xml:space="preserve">
+    <value>Folder: {0}</value>
+  </data>
+  <data name="BannerIncludingSubfoldersSuffix" xml:space="preserve">
+    <value> (incl. subfolders)</value>
+  </data>
+  <data name="BannerRatingUnrated" xml:space="preserve">
+    <value>Rating: Unrated</value>
+  </data>
+  <data name="BannerRatingStarsFormat" xml:space="preserve">
+    <value>Rating: {0}</value>
+  </data>
+
+  <!-- Right Inspector Pane -->
+  <data name="InspectorEmptyTitle" xml:space="preserve">
+    <value>Select photo(s) or video(s)</value>
+  </data>
+  <data name="InspectorEmptySubtitle" xml:space="preserve">
+    <value>View preview, set star ratings, and edit tags. Changes save directly into each file.</value>
+  </data>
+  <data name="InspectorMultiSelectHint" xml:space="preserve">
+    <value>Tags and ratings edited below apply to all selected files.</value>
+  </data>
+  <data name="InspectorSelectedSummaryFormat" xml:space="preserve">
+    <value>{0:N0} items selected  •  {1}</value>
+  </data>
+  <data name="InspectorDefaultApp" xml:space="preserve">
+    <value>Default App</value>
+  </data>
+  <data name="InspectorShowInExplorer" xml:space="preserve">
+    <value>Show in Explorer</value>
+  </data>
+  <data name="InspectorRating" xml:space="preserve">
+    <value>Rating</value>
+  </data>
+  <data name="TooltipEditTags" xml:space="preserve">
+    <value>Edit tags</value>
+  </data>
+  <data name="TooltipRemoveTag" xml:space="preserve">
+    <value>Remove tag</value>
+  </data>
+  <data name="InspectorDetails" xml:space="preserve">
+    <value>Details</value>
+  </data>
+  <data name="InspectorFilename" xml:space="preserve">
+    <value>Filename</value>
+  </data>
+  <data name="TooltipCopyFilename" xml:space="preserve">
+    <value>Click to copy filename</value>
+  </data>
+  <data name="InspectorPath" xml:space="preserve">
+    <value>Path</value>
+  </data>
+  <data name="TooltipCopyFullPath" xml:space="preserve">
+    <value>Click to copy full path</value>
+  </data>
+  <data name="InspectorDimensions" xml:space="preserve">
+    <value>Dimensions</value>
+  </data>
+  <data name="InspectorMisc" xml:space="preserve">
+    <value>Misc</value>
+  </data>
+  <data name="InspectorTitle" xml:space="preserve">
+    <value>Title</value>
+  </data>
+  <data name="InspectorSubject" xml:space="preserve">
+    <value>Subject</value>
+  </data>
+  <data name="InspectorComments" xml:space="preserve">
+    <value>Comments</value>
+  </data>
+
+  <!-- Lightbox -->
+  <data name="LightboxOriginalPercent" xml:space="preserve">
+    <value>100%</value>
+  </data>
+  <data name="TooltipLightboxFit" xml:space="preserve">
+    <value>Fit image to window</value>
+  </data>
+  <data name="TooltipLightboxOriginal" xml:space="preserve">
+    <value>Original 1:1 size (drag to pan)</value>
+  </data>
+  <data name="TooltipLightboxZoomOut" xml:space="preserve">
+    <value>Zoom out</value>
+  </data>
+  <data name="TooltipLightboxZoomIn" xml:space="preserve">
+    <value>Zoom in</value>
+  </data>
+  <data name="TooltipLightboxClose" xml:space="preserve">
+    <value>Close (Esc)</value>
+  </data>
+  <data name="TooltipLightboxPrev" xml:space="preserve">
+    <value>Previous (Left arrow)</value>
+  </data>
+  <data name="TooltipLightboxNext" xml:space="preserve">
+    <value>Next (Right arrow)</value>
+  </data>
+  <data name="LightboxCounterSelectedFormat" xml:space="preserve">
+    <value>{0:N0} / {1:N0} selected</value>
+  </data>
+  <data name="LightboxCounterFormat" xml:space="preserve">
+    <value>{0:N0} / {1:N0}</value>
+  </data>
+
+  <!-- Crash Recovery Banner -->
+  <data name="CrashBannerTitle" xml:space="preserve">
+    <value>TagShelf closed unexpectedly last time</value>
+  </data>
+  <data name="CrashBannerMessage" xml:space="preserve">
+    <value>A diagnostic crash log was saved so you can attach it to a bug report.</value>
+  </data>
+  <data name="CrashBannerSaveLogs" xml:space="preserve">
+    <value>Save Logs…</value>
+  </data>
+  <data name="CrashBannerReportBug" xml:space="preserve">
+    <value>Report a Bug</value>
+  </data>
+
+  <!-- Status Messages & ViewModel Notifications -->
+  <data name="StatusLoadLibraryFailedFormat" xml:space="preserve">
+    <value>Couldn't finish loading the library: {0}</value>
+  </data>
+  <data name="StatusFolderAddedScanningFormat" xml:space="preserve">
+    <value>Added '{0}' — scanning…</value>
+  </data>
+  <data name="StatusFolderRemovedFormat" xml:space="preserve">
+    <value>Removed folder '{0}' from library</value>
+  </data>
+  <data name="StatusScanningFolders" xml:space="preserve">
+    <value>Scanning folders…</value>
+  </data>
+  <data name="StatusScanningFolderProgressFormat" xml:space="preserve">
+    <value>Scanning {0}: {1:N0} / {2:N0}</value>
+  </data>
+  <data name="StatusScanningFolderFormat" xml:space="preserve">
+    <value>Scanning {0}…</value>
+  </data>
+  <data name="StatusLibraryUpToDateFormat" xml:space="preserve">
+    <value>Library up to date ({0:N0} items, {1:N0} tags)</value>
+  </data>
+  <data name="StatusScanCancelled" xml:space="preserve">
+    <value>Scan cancelled</value>
+  </data>
+  <data name="StatusScanFailedFormat" xml:space="preserve">
+    <value>Scan failed: {0}</value>
+  </data>
+  <data name="StatusScannedFolderFormat" xml:space="preserve">
+    <value>Scanned '{0}' ({1:N0} total items)</value>
+  </data>
+  <data name="StatusStillSavingPreviousChange" xml:space="preserve">
+    <value>Still saving the previous change — try again in a moment</value>
+  </data>
+  <data name="StatusSavedAddedTagFormat" xml:space="preserve">
+    <value>Saved: added '{0}' ({1} {2})</value>
+  </data>
+  <data name="StatusSavedRemovedTagFormat" xml:space="preserve">
+    <value>Saved: removed '{0}' ({1} {2})</value>
+  </data>
+  <data name="StatusSavedTagChangesFormat" xml:space="preserve">
+    <value>Saved tag changes ({0} {1})</value>
+  </data>
+  <data name="StatusClearedRatingLabel" xml:space="preserve">
+    <value>cleared rating</value>
+  </data>
+  <data name="StatusSetRatingLabelFormat" xml:space="preserve">
+    <value>set {0}★</value>
+  </data>
+  <data name="StatusSavedRatingFormat" xml:space="preserve">
+    <value>Saved: {0} ({1} {2})</value>
+  </data>
+  <data name="StatusRenamedTagFormat" xml:space="preserve">
+    <value>Renamed '{0}' → '{1}' across {2} files</value>
+  </data>
+  <data name="StatusDeletedTagFormat" xml:space="preserve">
+    <value>Deleted '{0}' from {1} files</value>
+  </data>
+  <data name="StatusRenamedSingleFileFormat" xml:space="preserve">
+    <value>Renamed to '{0}'</value>
+  </data>
+  <data name="StatusRenamedMultipleFilesFormat" xml:space="preserve">
+    <value>Renamed {0:N0} files</value>
+  </data>
+  <data name="StatusRenameFailedFormat" xml:space="preserve">
+    <value>Rename failed: {0}</value>
+  </data>
+  <data name="StatusRenamePartialFailedFormat" xml:space="preserve">
+    <value>Renamed {0:N0} of {1:N0} files — {2:N0} failed: {3}</value>
+  </data>
+  <data name="StatusMovedToRecycleBinFormat" xml:space="preserve">
+    <value>Moved {0} {1} to Recycle Bin</value>
+  </data>
+  <data name="StatusDeleteFailedFormat" xml:space="preserve">
+    <value>Delete failed: {0}</value>
+  </data>
+  <data name="StatusLastChangeFallback" xml:space="preserve">
+    <value>last change</value>
+  </data>
+  <data name="StatusChangeFallback" xml:space="preserve">
+    <value>change</value>
+  </data>
+  <data name="StatusUndidFormat" xml:space="preserve">
+    <value>Undid: {0}</value>
+  </data>
+  <data name="StatusRedidFormat" xml:space="preserve">
+    <value>Redid: {0}</value>
+  </data>
+  <data name="StatusSettingsSaved" xml:space="preserve">
+    <value>Settings saved</value>
+  </data>
+  <data name="StatusPostEditFailuresFormat" xml:space="preserve">
+    <value>{0} — {1} failed: {2}</value>
+  </data>
+  <data name="StatusPostEditUndoHintFormat" xml:space="preserve">
+    <value>{0} (Ctrl+Z to Undo)</value>
+  </data>
+  <data name="StatusSyncedExternalChangesFormat" xml:space="preserve">
+    <value>Synced {0} external {1}</value>
+  </data>
+  <data name="StatusItemNoLongerInViewFormat" xml:space="preserve">
+    <value>'{0}' is no longer in this view</value>
+  </data>
+  <data name="StatusCopiedFilename" xml:space="preserve">
+    <value>Copied filename</value>
+  </data>
+  <data name="StatusCopiedFilePath" xml:space="preserve">
+    <value>Copied file path</value>
+  </data>
+  <data name="StatusOpenFileErrorFormat" xml:space="preserve">
+    <value>Couldn't open {0}: {1}</value>
+  </data>
+  <data name="StatusClipboardErrorFormat" xml:space="preserve">
+    <value>Couldn't copy to the clipboard: {0}</value>
+  </data>
+  <data name="StatusExplorerLimitFormat" xml:space="preserve">
+    <value>Selected files span {0} folders (limit: {1})</value>
+  </data>
+  <data name="StatusDefaultAppLimitFormat" xml:space="preserve">
+    <value>Default App supports up to {0} files at once</value>
+  </data>
+  <data name="StatusOpenLinkErrorFormat" xml:space="preserve">
+    <value>Couldn't open the link: {0}</value>
+  </data>
+  <data name="WordFileSingular" xml:space="preserve">
+    <value>file</value>
+  </data>
+  <data name="WordFilePlural" xml:space="preserve">
+    <value>files</value>
+  </data>
+  <data name="WordChangeSingular" xml:space="preserve">
+    <value>change</value>
+  </data>
+  <data name="WordChangePlural" xml:space="preserve">
+    <value>changes</value>
+  </data>
+
+  <!-- Group Format & Resolution Labels -->
+  <data name="FormatJpegImage" xml:space="preserve">
+    <value>JPEG Image</value>
+  </data>
+  <data name="FormatPngImage" xml:space="preserve">
+    <value>PNG Image</value>
+  </data>
+  <data name="FormatWebpImage" xml:space="preserve">
+    <value>WebP Image</value>
+  </data>
+  <data name="FormatHeicImage" xml:space="preserve">
+    <value>HEIC Image</value>
+  </data>
+  <data name="FormatAvifImage" xml:space="preserve">
+    <value>AVIF Image</value>
+  </data>
+  <data name="FormatTiffImage" xml:space="preserve">
+    <value>TIFF Image</value>
+  </data>
+  <data name="FormatBmpImage" xml:space="preserve">
+    <value>Bitmap Image</value>
+  </data>
+  <data name="FormatGifImage" xml:space="preserve">
+    <value>GIF Image</value>
+  </data>
+  <data name="FormatMp4Video" xml:space="preserve">
+    <value>MP4 Video</value>
+  </data>
+  <data name="FormatQuickTimeVideo" xml:space="preserve">
+    <value>QuickTime Video</value>
+  </data>
+  <data name="FormatM4vVideo" xml:space="preserve">
+    <value>M4V Video</value>
+  </data>
+  <data name="FormatGenericFileFormat" xml:space="preserve">
+    <value>{0} File</value>
+  </data>
+  <data name="DimensionAbove4K" xml:space="preserve">
+    <value>&gt; 4K</value>
+  </data>
+  <data name="Dimension4KUhd" xml:space="preserve">
+    <value>4K / UHD</value>
+  </data>
+  <data name="DimensionHdQhd" xml:space="preserve">
+    <value>HD – QHD</value>
+  </data>
+
+  <!-- Confirmation & Edit Dialogs -->
+  <data name="DialogBatchApplyTitleFormat" xml:space="preserve">
+    <value>Apply to {0:N0} files?</value>
+  </data>
+  <data name="DialogBatchApplyContentFormat" xml:space="preserve">
+    <value>You are about to {0} across {1:N0} selected files. This writes metadata directly into each file on disk (you can press Ctrl+Z to undo).{2}</value>
+  </data>
+  <data name="DialogRenameTagTitle" xml:space="preserve">
+    <value>Rename Tag Globally</value>
+  </data>
+  <data name="DialogRenameTagHeaderFormat" xml:space="preserve">
+    <value>Rename '{0}' across all files:</value>
+  </data>
+  <data name="DialogDeleteTagTitle" xml:space="preserve">
+    <value>Delete Tag Globally</value>
+  </data>
+  <data name="DialogDeleteTagContentFormat" xml:space="preserve">
+    <value>Remove tag '{0}' from every file in your library? (You can press Ctrl+Z to undo.)</value>
+  </data>
+  <data name="DialogOpenFilesTitleFormat" xml:space="preserve">
+    <value>Open {0} files?</value>
+  </data>
+  <data name="DialogOpenFilesInAppContentFormat" xml:space="preserve">
+    <value>This will open {0} files in {1}. Continue?</value>
+  </data>
+  <data name="DialogOpenFilesDefaultAppContentFormat" xml:space="preserve">
+    <value>This will open {0} files in their default Windows app. Continue?</value>
+  </data>
+  <data name="DialogOpenExplorerWindowsTitleFormat" xml:space="preserve">
+    <value>Open {0} Explorer windows?</value>
+  </data>
+  <data name="DialogOpenExplorerWindowsContentFormat" xml:space="preserve">
+    <value>The selected files are spread across {0} folders. Open all of them?</value>
+  </data>
+  <data name="DialogEditTagsPlaceholder" xml:space="preserve">
+    <value>Filter tags or type a new tag…</value>
+  </data>
+  <data name="DialogEditTagsAddNew" xml:space="preserve">
+    <value>+ Add</value>
+  </data>
+  <data name="DialogRenameFileTitle" xml:space="preserve">
+    <value>Rename File</value>
+  </data>
+  <data name="DialogRenameFileHeader" xml:space="preserve">
+    <value>New filename:</value>
+  </data>
+  <data name="DialogRenameMultipleTitleFormat" xml:space="preserve">
+    <value>Rename {0} Files</value>
+  </data>
+  <data name="DialogRenameMultipleHeader" xml:space="preserve">
+    <value>Base name (files will be named Base (1), Base (2), … keeping each file's extension):</value>
+  </data>
+  <data name="DialogMoveToRecycleBinTitle" xml:space="preserve">
+    <value>Move to Recycle Bin</value>
+  </data>
+
+  <!-- Appearance Panel -->
+  <data name="AppearanceSectionTitle" xml:space="preserve">
+    <value>Appearance</value>
+  </data>
+  <data name="AppearanceAppTheme" xml:space="preserve">
+    <value>App theme</value>
+  </data>
+  <data name="AppearanceWindowBackdrop" xml:space="preserve">
+    <value>Window backdrop</value>
+  </data>
+  <data name="BackdropMica" xml:space="preserve">
+    <value>Mica</value>
+  </data>
+  <data name="BackdropMicaAlt" xml:space="preserve">
+    <value>Mica Alt</value>
+  </data>
+  <data name="BackdropAcrylic" xml:space="preserve">
+    <value>Acrylic</value>
+  </data>
+  <data name="LayoutSectionTitle" xml:space="preserve">
+    <value>Layout</value>
+  </data>
+  <data name="LayoutStyleLabel" xml:space="preserve">
+    <value>Style</value>
+  </data>
+  <data name="LayoutCardView" xml:space="preserve">
+    <value>Card view</value>
+  </data>
+  <data name="LayoutTileView" xml:space="preserve">
+    <value>Tile view</value>
+  </data>
+  <data name="LayoutJustifiedView" xml:space="preserve">
+    <value>Justified view</value>
+  </data>
+  <data name="LayoutMasonryView" xml:space="preserve">
+    <value>Masonry view</value>
+  </data>
+  <data name="LayoutThumbnailScaling" xml:space="preserve">
+    <value>Thumbnail scaling</value>
+  </data>
+  <data name="LayoutThumbnailScalingSubtitle" xml:space="preserve">
+    <value>Applies to Card and Tile views</value>
+  </data>
+  <data name="LayoutFitEntirePhoto" xml:space="preserve">
+    <value>Fit entire photo</value>
+  </data>
+  <data name="LayoutCropToFill" xml:space="preserve">
+    <value>Crop to fill</value>
+  </data>
+  <data name="LayoutCardPrimaryLabel" xml:space="preserve">
+    <value>Card primary label</value>
+  </data>
+  <data name="LayoutCardSecondaryLabel" xml:space="preserve">
+    <value>Card secondary label</value>
+  </data>
+  <data name="LayoutHoverLabel" xml:space="preserve">
+    <value>Label on hover</value>
+  </data>
+  <data name="LayoutHoverLabelSubtitle" xml:space="preserve">
+    <value>Non-card views</value>
+  </data>
+  <data name="CardLabelEmpty" xml:space="preserve">
+    <value>(Empty)</value>
+  </data>
+  <data name="CardLabelFolder" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="CardLabelFormat" xml:space="preserve">
+    <value>Format</value>
+  </data>
+
+  <!-- Settings Modal Tabs & Sections -->
+  <data name="TabLibrary" xml:space="preserve">
+    <value>Library</value>
+  </data>
+  <data name="TabSettings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="TabHelp" xml:space="preserve">
+    <value>Help</value>
+  </data>
+  <data name="TabAbout" xml:space="preserve">
+    <value>About</value>
+  </data>
+  <data name="LibraryAddFolder" xml:space="preserve">
+    <value>Add Folder…</value>
+  </data>
+  <data name="LibraryEmptyHint" xml:space="preserve">
+    <value>No library folders added yet. Click "Add Folder" to index your photos and videos.</value>
+  </data>
+  <data name="LibraryFolderCountFormat" xml:space="preserve">
+    <value>{0} ({1:N0} items)</value>
+  </data>
+  <data name="SettingsSectionStartupBrowsing" xml:space="preserve">
+    <value>Startup &amp; Browsing</value>
+  </data>
+  <data name="SettingsRememberSessionTitle" xml:space="preserve">
+    <value>Remember last session on startup</value>
+  </data>
+  <data name="SettingsRememberSessionOn" xml:space="preserve">
+    <value>Restore previous folder, tags, grouping, and sort order</value>
+  </data>
+  <data name="SettingsRememberSessionOff" xml:space="preserve">
+    <value>Start fresh with the default view</value>
+  </data>
+  <data name="SettingsIncludeSubfoldersTitle" xml:space="preserve">
+    <value>Include subfolders when browsing folders</value>
+  </data>
+  <data name="SettingsIncludeSubfoldersOn" xml:space="preserve">
+    <value>Include media from nested subfolders</value>
+  </data>
+  <data name="SettingsIncludeSubfoldersOff" xml:space="preserve">
+    <value>Direct files only (like Explorer)</value>
+  </data>
+  <data name="SettingsSectionMediaViewer" xml:space="preserve">
+    <value>Media Viewer</value>
+  </data>
+  <data name="SettingsDoubleClickViewerTitle" xml:space="preserve">
+    <value>Open in-app viewer on double-click</value>
+  </data>
+  <data name="SettingsDoubleClickViewerSubtitle" xml:space="preserve">
+    <value>Use built-in lightbox viewer</value>
+  </data>
+  <data name="SettingsViewerControlsPosition" xml:space="preserve">
+    <value>Viewer controls position</value>
+  </data>
+  <data name="HudPositionTopCenter" xml:space="preserve">
+    <value>Top Center</value>
+  </data>
+  <data name="HudPositionTopRight" xml:space="preserve">
+    <value>Top Right</value>
+  </data>
+  <data name="HudPositionBottomLeft" xml:space="preserve">
+    <value>Bottom Left</value>
+  </data>
+  <data name="HudPositionBottomCenter" xml:space="preserve">
+    <value>Bottom Center</value>
+  </data>
+  <data name="HudPositionBottomRight" xml:space="preserve">
+    <value>Bottom Right</value>
+  </data>
+  <data name="SettingsViewerFitBehavior" xml:space="preserve">
+    <value>Viewer Fit mode behavior</value>
+  </data>
+  <data name="ViewerFitAllImages" xml:space="preserve">
+    <value>Fit all images to window (upscale small images)</value>
+  </data>
+  <data name="ViewerFitLargeImagesOnly" xml:space="preserve">
+    <value>Fit only large images to window (keep small images at 100%)</value>
+  </data>
+  <data name="SettingsSectionFilesMetadata" xml:space="preserve">
+    <value>Files &amp; Metadata</value>
+  </data>
+  <data name="SettingsPreserveDateModifiedTitle" xml:space="preserve">
+    <value>Preserve original Date Modified</value>
+  </data>
+  <data name="SettingsPreserveDateModifiedSubtitle" xml:space="preserve">
+    <value>Keep original file timestamps when editing tags/stars</value>
+  </data>
+  <data name="SettingsWatchFoldersTitle" xml:space="preserve">
+    <value>Watch folders for external file changes</value>
+  </data>
+  <data name="SettingsWatchFoldersSubtitle" xml:space="preserve">
+    <value>Automatically refresh library when files change on disk</value>
+  </data>
+  <data name="SettingsSectionTroubleshooting" xml:space="preserve">
+    <value>Troubleshooting &amp; Diagnostics</value>
+  </data>
+  <data name="SettingsVerboseLoggingTitle" xml:space="preserve">
+    <value>Verbose diagnostic logging</value>
+  </data>
+  <data name="SettingsVerboseLoggingSubtitle" xml:space="preserve">
+    <value>Capture detailed logs for troubleshooting issues (usernames &amp; paths are always scrubbed)</value>
+  </data>
+  <data name="SettingsReportBugTitle" xml:space="preserve">
+    <value>Diagnostic logs &amp; bug reports</value>
+  </data>
+  <data name="SettingsReportBugSubtitle" xml:space="preserve">
+    <value>Export scrubbed logs, open the logs folder, or report a bug on GitHub</value>
+  </data>
+  <data name="SettingsReportBugButton" xml:space="preserve">
+    <value>Report a Bug…</value>
+  </data>
+
+  <!-- Help & About Tabs -->
+  <data name="HelpSearchPlaceholder" xml:space="preserve">
+    <value>Search help &amp; FAQ…</value>
+  </data>
+  <data name="HelpLoadError" xml:space="preserve">
+    <value>Help documentation could not be loaded.</value>
+  </data>
+  <data name="HelpNoMatchesFormat" xml:space="preserve">
+    <value>No help topics matched "{0}".</value>
+  </data>
+  <data name="AboutTagline" xml:space="preserve">
+    <value>Fast, native media tagging — right in your files</value>
+  </data>
+  <data name="AboutMadeBy" xml:space="preserve">
+    <value>Made with ❤️ by Bikram Agarwal</value>
+  </data>
+  <data name="AboutStarOnGitHub" xml:space="preserve">
+    <value>Star on GitHub</value>
+  </data>
+  <data name="AboutMoreFromBikram" xml:space="preserve">
+    <value>More from Bikram</value>
+  </data>
+  <data name="AboutGitHubTooltip" xml:space="preserve">
+    <value>TagShelf on GitHub</value>
+  </data>
+  <data name="AboutAuthorTooltip" xml:space="preserve">
+    <value>Bikram Agarwal</value>
+  </data>
+  <data name="AboutAppRememberTagline" xml:space="preserve">
+    <value>Notes, tasks, reminders — done right</value>
+  </data>
+  <data name="AboutAppFilePipeTagline" xml:space="preserve">
+    <value>Organize your files automatically</value>
+  </data>
+  <data name="AboutAppObtainXTagline" xml:space="preserve">
+    <value>Get app updates straight from the source</value>
+  </data>
+
+  <!-- Diagnostics & Bug Report Dialog -->
+  <data name="DiagnosticsDialogTitle" xml:space="preserve">
+    <value>Report a Bug &amp; Diagnostics</value>
+  </data>
+  <data name="DiagnosticsDialogDescription" xml:space="preserve">
+    <value>Save a diagnostic log file and attach it to a GitHub issue to help troubleshoot crashes or unexpected behavior. Usernames and personal profile paths are always scrubbed automatically.</value>
+  </data>
+  <data name="DiagnosticsCurrentLogSize" xml:space="preserve">
+    <value>Current log size</value>
+  </data>
+  <data name="DiagnosticsLogSizeFormat" xml:space="preserve">
+    <value>{0} / {1} max</value>
+  </data>
+  <data name="DiagnosticsVerboseSubtitle" xml:space="preserve">
+    <value>Captures detailed scan, watcher, and metadata traces for hard-to-reproduce issues</value>
+  </data>
+  <data name="DiagnosticsVerboseEnabledFeedback" xml:space="preserve">
+    <value>Verbose logging enabled. Reproduce the issue, then save the log file.</value>
+  </data>
+  <data name="DiagnosticsVerboseDisabledFeedback" xml:space="preserve">
+    <value>Verbose logging disabled.</value>
+  </data>
+  <data name="DiagnosticsSaveLogButton" xml:space="preserve">
+    <value>Save Diagnostic Log…</value>
+  </data>
+  <data name="DiagnosticsSavedFeedback" xml:space="preserve">
+    <value>Diagnostic log saved. You can now drag &amp; drop it into your GitHub bug report.</value>
+  </data>
+  <data name="DiagnosticsOpenGitHubButton" xml:space="preserve">
+    <value>Open GitHub Bug Report</value>
+  </data>
+  <data name="DiagnosticsOpenedGitHubFeedback" xml:space="preserve">
+    <value>Opened GitHub with device info pre-filled and selected the log file in Explorer — drag &amp; drop it into the logs box.</value>
+  </data>
+  <data name="DiagnosticsCopyLogsButton" xml:space="preserve">
+    <value>Copy Logs</value>
+  </data>
+  <data name="DiagnosticsCopiedFeedback" xml:space="preserve">
+    <value>Scrubbed diagnostic report copied to clipboard.</value>
+  </data>
+  <data name="DiagnosticsCopyErrorFormat" xml:space="preserve">
+    <value>Couldn't copy to clipboard: {0}</value>
+  </data>
+  <data name="DiagnosticsOpenFolderButton" xml:space="preserve">
+    <value>Open Folder</value>
+  </data>
+  <data name="DiagnosticsClearLogsButton" xml:space="preserve">
+    <value>Clear Logs</value>
+  </data>
+  <data name="DiagnosticsClearedFeedback" xml:space="preserve">
+    <value>Diagnostic logs cleared.</value>
+  </data>
+  <data name="DiagnosticsSavePickerFileType" xml:space="preserve">
+    <value>Diagnostic Log (*.txt)</value>
+  </data>
+  <data name="DiagnosticsSavedToastFormat" xml:space="preserve">
+    <value>Diagnostic log saved to {0}</value>
+  </data>
+  <data name="DiagnosticsSaveErrorToastFormat" xml:space="preserve">
+    <value>Couldn't save diagnostic log: {0}</value>
+  </data>
+  <data name="DiagnosticsOpenFolderErrorToastFormat" xml:space="preserve">
+    <value>Couldn't open logs folder: {0}</value>
+  </data>
+</root>

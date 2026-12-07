@@ -83,24 +83,6 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 ---
 
-## ⌨️ Keyboard & Mouse Shortcuts
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl+A` | Select all visible items in the current view |
-| `Ctrl+Click` (media) | Toggle individual files in selection |
-| `Shift+Click` (media) | Select a continuous range of files |
-| `Click empty space` | Deselect all files |
-| `Ctrl+Click` (sidebar tag) | Add/remove tag in active multi-tag AND filter |
-| `Ctrl+Scroll` (grid) | Increase or decrease thumbnail size (grid density) |
-| `Double-click` / `Enter` | Open selected media in Lightbox (or default app) |
-| `Left` / `Right` / `Scroll` (lightbox) | Previous / Next item |
-| `Ctrl+Scroll` (lightbox) | Zoom in / out |
-| `Esc` | Close Lightbox or Appearance panel |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo tag and rating edits |
-
----
-
 ## 📖 Documentation
 
 - See [docs/HELP.md](docs/HELP.md) for the full user guide, workflow tips, and troubleshooting FAQ.
@@ -136,20 +118,20 @@ dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
     <td width="33%" align="center">
       <a href="https://github.com/bikram-agarwal/Remember">
         <img src="docs/assets/feature_remember.jpg" alt="Remember feature graphic" width="100%">
-      <b>Remember</b></a>
-      <p>Notes, tasks, and reminders that keep coming back until they are done.</p>
+      <b>Remember</b></a><br/>
+      <sub>Notes, tasks, and reminders that keep coming back until they are done.</sub>
     </td>
     <td width="33%" align="center">
       <a href="https://github.com/bikram-agarwal/FilePipe">
         <img src="docs/assets/feature_filepipe.jpg" alt="FilePipe feature graphic" width="100%">
-      <b>FilePipe</b></a>
-      <p>Your files, your rules. Automatically sort and move media with smart rules.</p>
+      <b>FilePipe</b></a><br/>
+      <sub>Your files, your rules. Automatically sort and move media with smart rules.</sub>
     </td>
     <td width="33%" align="center">
       <a href="https://github.com/bikram-agarwal/ObtainX">
         <img src="docs/assets/feature_obtainx.jpg" alt="ObtainX feature graphic" width="100%">
-      <b>ObtainX</b></a>
-      <p>Supercharged Obtainium: get Android app updates straight from the source.</p>
+      <b>ObtainX</b></a><br/>
+      <sub>Supercharged Obtainium: get Android app updates straight from the source.</sub>
     </td>    
   </tr>
 </table>

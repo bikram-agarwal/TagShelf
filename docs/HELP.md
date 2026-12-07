@@ -74,6 +74,22 @@
 - **Sort dropdown & direction button:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (available when **Videos** is selected), or **Size**.
 - **Top-right sort chips:** When sorting by a non-name field, thumbnails display the sort value at the top-right. In **Card view**, if your primary or secondary card label already displays that exact same field, the redundant top-right chip is hidden automatically.
 
+### What keyboard/mouse shortcuts are available?
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+A` | Select all visible items in the current view |
+| `Ctrl+Click` (media) | Toggle individual files in selection |
+| `Shift+Click` (media) | Select a continuous range of files |
+| `Click empty space` | Deselect all files |
+| `Ctrl+Click` (sidebar tag) | Add/remove tag in active multi-tag AND filter |
+| `Ctrl+Scroll` (grid) | Increase or decrease thumbnail size (grid density) |
+| `Double-click` / `Enter` | Open selected media in Lightbox (or default app) |
+| `Left` / `Right` / `Scroll` (lightbox) | Previous / Next item |
+| `Ctrl+Scroll` (lightbox) | Zoom in / out |
+| `Esc` | Close Lightbox or Appearance panel |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo tag and rating edits |
+
 ---
 
 ## Appearance & layouts
