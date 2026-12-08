@@ -737,28 +737,35 @@
                     </Button>
                 </Grid>
 
-                <!-- Active Tag Filter Chips -->
-                <ItemsRepeater Grid.Row="1" Margin="12,0,12,8"
-                               ItemsSource="{x:Bind ViewModel.ActiveTags, Mode=OneWay}"
-                               Visibility="{x:Bind ViewModel.ActiveTags.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Horizontal" Spacing="6" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14" Padding="10,4">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <TextBlock Text="{x:Bind}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                               Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
-                                            Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0">
-                                        <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                                    </Button>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
+                <!-- Active Filter Chips (Folder, Untagged, Tags, Rating — combinable via Ctrl+Click) -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="12,0,12,8"
+                            Visibility="{x:Bind ViewModel.HasActiveFilterChips, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveFilterChips, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Orientation="Horizontal" Spacing="6" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ActiveFilterChip">
+                                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14" Padding="10,4">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="11"
+                                                  Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind Label}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
+                                                Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0">
+                                            <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                    <Button Click="ClearAllFiltersChip_Click" Content="{res:Loc Key=CommonClear}"
+                            Style="{StaticResource SubtleButtonStyle}" Padding="8,3" VerticalAlignment="Center"
+                            Visibility="{x:Bind ViewModel.HasMultipleFilterChips, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
 
                 <!-- Empty State (no root folders configured yet) -->
                 <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="360"
@@ -960,7 +967,16 @@
                                 </Button>
                                 <MediaPlayerElement x:Name="InspectorVideoPlayer" HorizontalAlignment="Stretch"
                                                     AreTransportControlsEnabled="True"
-                                                    AutoPlay="False" Visibility="Collapsed" />
+                                                    AutoPlay="False" Visibility="Collapsed">
+                                    <MediaPlayerElement.TransportControls>
+                                        <MediaTransportControls x:Name="InspectorVideoTransportControls"
+                                                                IsCompact="True"
+                                                                IsZoomButtonVisible="False"
+                                                                IsPlaybackRateButtonVisible="True"
+                                                                IsPlaybackRateEnabled="True"
+                                                                ShowAndHideAutomatically="False" />
+                                    </MediaPlayerElement.TransportControls>
+                                </MediaPlayerElement>
                             </Grid>
 
                             <!-- Multi-select header -->
@@ -1198,7 +1214,7 @@
 
         <!-- FULL-WINDOW IMMERSIVE LIGHTBOX OVERLAY -->
         <Grid x:Name="LightboxOverlay" Grid.Row="0" Grid.RowSpan="2" Background="#F50D0D0D"
-              Visibility="Collapsed" Opacity="0">
+              Visibility="Collapsed" Opacity="0" SizeChanged="LightboxOverlay_SizeChanged">
             <Grid.OpacityTransition>
                 <ScalarTransition Duration="0:0:0.28" />
             </Grid.OpacityTransition>
@@ -1222,11 +1238,31 @@
             </ScrollViewer>
 
             <MediaPlayerElement x:Name="LightboxVideoPlayer" AreTransportControlsEnabled="True"
-                                AutoPlay="True" Visibility="Collapsed">
+                                AutoPlay="True" Visibility="Collapsed"
+                                PointerEntered="LightboxVideoPlayer_PointerEntered"
+                                PointerExited="LightboxVideoPlayer_PointerExited"
+                                PointerMoved="LightboxVideoPlayer_PointerMoved"
+                                PointerCaptureLost="LightboxVideoPlayer_PointerCaptureLost">
+                <MediaPlayerElement.TransportControls>
+                    <MediaTransportControls x:Name="LightboxVideoTransportControls"
+                                            IsZoomButtonVisible="False"
+                                            IsPlaybackRateButtonVisible="True"
+                                            IsPlaybackRateEnabled="True"
+                                            ShowAndHideAutomatically="False" />
+                </MediaPlayerElement.TransportControls>
                 <MediaPlayerElement.RenderTransform>
                     <TranslateTransform x:Name="LightboxVideoSlideTransform" />
                 </MediaPlayerElement.RenderTransform>
             </MediaPlayerElement>
+
+            <!-- Centered Replay button shown after a lightbox video finishes and releases its file handle -->
+            <Button x:Name="LightboxVideoReplayOverlay" Click="LightboxVideoReplay_Click"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Width="68" Height="68" CornerRadius="34" Padding="0"
+                    Background="#CC161616" BorderBrush="#66FFFFFF" BorderThickness="1"
+                    RequestedTheme="Dark" Visibility="Collapsed">
+                <FontIcon Glyph="&#xE768;" FontSize="26" Foreground="White" Margin="4,0,0,0" />
+            </Button>
 
             <!-- Outgoing slide ghost layer (behind HUD pills) for prev/next slide animation -->
             <Canvas x:Name="LightboxSlideOutgoingLayer" IsHitTestVisible="False" Visibility="Collapsed">

@@ -24,6 +24,16 @@ public enum LibraryViewMode
     Rating = 4
 }
 
+public enum FilterChipKind
+{
+    Folder,
+    Untagged,
+    Tag,
+    Rating
+}
+
+public sealed record ActiveFilterChip(FilterChipKind Kind, string Key, string Label, string Glyph);
+
 /// <summary>What a batch rename did: how many files were renamed, and which ones could not be, with the reason.</summary>
 public sealed record RenameResult(int RenamedCount, IReadOnlyList<(string FileName, string Error)> Failures);
 
@@ -94,6 +104,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<RatingSummaryViewModel> RatingSummaries { get; } = [];
     public ObservableCollection<FolderTreeNode> FolderTreeRoots { get; } = [];
     public ObservableCollection<string> ActiveTags { get; } = [];
+    public ObservableCollection<ActiveFilterChip> ActiveFilterChips { get; } = [];
+    public bool HasActiveFilterChips => ActiveFilterChips.Count > 0;
+    public bool HasMultipleFilterChips => ActiveFilterChips.Count > 1;
     public ObservableCollection<MediaItemViewModel> MediaItems { get; } = [];
     public ObservableCollection<MediaGroup> GroupedMediaItems { get; } = [];
     public ObservableCollection<InspectorTagChip> InspectorTags { get; } = [];
@@ -119,8 +132,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool IsAllMediaSelected => ViewMode == LibraryViewMode.AllMedia;
-    public bool IsUntaggedSelected => ViewMode == LibraryViewMode.Untagged;
+    public bool IsUntaggedFilterActive
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(IsAllMediaSelected));
+                OnPropertyChanged(nameof(IsUntaggedSelected));
+            }
+        }
+    }
+
+    public bool IsAllMediaSelected =>
+        !IsUntaggedFilterActive &&
+        ActiveTags.Count == 0 &&
+        string.IsNullOrEmpty(ActiveFolderPath) &&
+        !ActiveRatingFilter.HasValue;
+
+    public bool IsUntaggedSelected => IsUntaggedFilterActive;
 
     public int TagSortOrderIndex
     {
@@ -462,7 +493,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         : Strings.InspectorRating;
     public string LightboxRatingGlyph => LightboxItem is { Rating: > 0 } ? "\uE735" : "\uE734";
 
-    private void NotifyLightboxToolbarState()
+    public void NotifyLightboxToolbarState()
     {
         OnPropertyChanged(nameof(LightboxTagsButtonLabel));
         OnPropertyChanged(nameof(LightboxRatingButtonLabel));
@@ -553,6 +584,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RestoreLastNavigationState()
     {
+        IsUntaggedFilterActive = false;
         ActiveTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
@@ -560,7 +592,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!Settings.RememberLastSession)
         {
             _pendingRestoredCollapsedGroups = null;
-            ViewMode = LibraryViewMode.AllMedia;
+            SyncViewModeAndChips();
             return;
         }
 
@@ -571,62 +603,75 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : null;
 
         var savedMode = (LibraryViewMode)Math.Clamp(Settings.LastViewMode, 0, 4);
-        switch (savedMode)
-        {
-            case LibraryViewMode.Untagged:
-                ViewMode = LibraryViewMode.Untagged;
-                break;
 
-            case LibraryViewMode.Tags:
-                var savedTags = (Settings.LastSelectedTags ?? string.Empty)
-                    .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+        if (!string.IsNullOrWhiteSpace(Settings.LastSelectedFolderPath) &&
+            Directory.Exists(Settings.LastSelectedFolderPath) &&
+            IsPathWithinAnyRoot(Settings.LastSelectedFolderPath))
+        {
+            ActiveFolderPath = PathNormalizer.TrimFolder(Settings.LastSelectedFolderPath);
+        }
+
+        if (savedMode == LibraryViewMode.Untagged)
+        {
+            IsUntaggedFilterActive = true;
+        }
+        else
+        {
+            var savedTags = (Settings.LastSelectedTags ?? string.Empty)
+                .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+            if (savedTags.Length > 0)
+            {
                 var existingTagNames = _database.GetAllTagSummaries()
                     .Select(summary => summary.Name)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var validSavedTags = savedTags
-                    .Where(tag => existingTagNames.Contains(tag))
-                    .ToList();
-                if (validSavedTags.Count > 0)
+                foreach (var tag in savedTags.Where(tag => existingTagNames.Contains(tag)))
                 {
-                    foreach (var tag in validSavedTags) ActiveTags.Add(tag);
-                    ViewMode = LibraryViewMode.Tags;
+                    ActiveTags.Add(tag);
                 }
-                else
-                {
-                    ViewMode = LibraryViewMode.AllMedia;
-                }
-                break;
-
-            case LibraryViewMode.Folder:
-                if (!string.IsNullOrWhiteSpace(Settings.LastSelectedFolderPath) &&
-                    Directory.Exists(Settings.LastSelectedFolderPath) &&
-                    IsPathWithinAnyRoot(Settings.LastSelectedFolderPath))
-                {
-                    ActiveFolderPath = PathNormalizer.TrimFolder(Settings.LastSelectedFolderPath);
-                    ViewMode = LibraryViewMode.Folder;
-                }
-                else
-                {
-                    ViewMode = LibraryViewMode.AllMedia;
-                }
-                break;
-
-            case LibraryViewMode.Rating:
-                if (Settings.LastSelectedRating.HasValue)
-                {
-                    ActiveRatingFilter = Settings.LastSelectedRating.Value;
-                    ViewMode = LibraryViewMode.Rating;
-                }
-                else
-                {
-                    ViewMode = LibraryViewMode.AllMedia;
-                }
-                break;
-
-            default:
-                ViewMode = LibraryViewMode.AllMedia;
-                break;
+            }
         }
+
+        if (Settings.LastSelectedRating.HasValue)
+        {
+            ActiveRatingFilter = Settings.LastSelectedRating.Value;
+        }
+
+        SyncViewModeAndChips();
+    }
+
+    private void SyncViewModeAndChips()
+    {
+        if (IsUntaggedFilterActive) ViewMode = LibraryViewMode.Untagged;
+        else if (ActiveTags.Count > 0) ViewMode = LibraryViewMode.Tags;
+        else if (!string.IsNullOrEmpty(ActiveFolderPath)) ViewMode = LibraryViewMode.Folder;
+        else if (ActiveRatingFilter.HasValue) ViewMode = LibraryViewMode.Rating;
+        else ViewMode = LibraryViewMode.AllMedia;
+
+        ActiveFilterChips.Clear();
+        if (!string.IsNullOrEmpty(ActiveFolderPath))
+        {
+            string folderLabel = Path.GetFileName(ActiveFolderPath);
+            if (string.IsNullOrWhiteSpace(folderLabel)) folderLabel = ActiveFolderPath;
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Folder, ActiveFolderPath, folderLabel, "\uE8B7"));
+        }
+        if (IsUntaggedFilterActive)
+        {
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Untagged, "untagged", Strings.SidebarUntagged, "\uE8EC"));
+        }
+        foreach (var tag in ActiveTags)
+        {
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Tag, tag, tag, "\uE8EC"));
+        }
+        if (ActiveRatingFilter.HasValue)
+        {
+            string ratingLabel = ActiveRatingFilter.Value == 0 ? Strings.SidebarUnrated : $"{ActiveRatingFilter.Value}★";
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Rating, ActiveRatingFilter.Value.ToString(), ratingLabel, "\uE734"));
+        }
+
+        OnPropertyChanged(nameof(IsAllMediaSelected));
+        OnPropertyChanged(nameof(IsUntaggedSelected));
+        OnPropertyChanged(nameof(HasActiveFilterChips));
+        OnPropertyChanged(nameof(HasMultipleFilterChips));
     }
 
     private void PersistNavigationState()
@@ -640,59 +685,63 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _database.SaveSettings(Settings);
     }
 
-    public void SelectAllMedia()
+    private void ApplyFilterNavigationChange()
     {
-        ActiveTags.Clear();
-        ActiveFolderPath = null;
-        ActiveRatingFilter = null;
-        ViewMode = LibraryViewMode.AllMedia;
+        SyncViewModeAndChips();
         PersistNavigationState();
+        UpdateSidebarSelectionHighlights();
         RefreshMediaGrid(keepView: false);
     }
 
-    public void SelectUntagged()
+    public void SelectAllMedia()
     {
+        IsUntaggedFilterActive = false;
         ActiveTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
-        ViewMode = LibraryViewMode.Untagged;
-        PersistNavigationState();
-        RefreshMediaGrid(keepView: false);
+        ApplyFilterNavigationChange();
+    }
+
+    public void SelectUntagged(bool combine = false)
+    {
+        if (combine)
+        {
+            IsUntaggedFilterActive = !IsUntaggedFilterActive;
+            if (IsUntaggedFilterActive) ActiveTags.Clear();
+        }
+        else
+        {
+            ActiveTags.Clear();
+            ActiveFolderPath = null;
+            ActiveRatingFilter = null;
+            IsUntaggedFilterActive = true;
+        }
+        ApplyFilterNavigationChange();
     }
 
     public void SelectSingleTag(string tagName)
     {
+        IsUntaggedFilterActive = false;
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         ActiveTags.Clear();
         ActiveTags.Add(tagName);
-        ViewMode = LibraryViewMode.Tags;
-        PersistNavigationState();
-        UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid(keepView: false);
+        ApplyFilterNavigationChange();
     }
 
     public void ToggleTagFilter(string tagName)
     {
-        ActiveFolderPath = null;
-        ActiveRatingFilter = null;
         var existing = ActiveTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
         {
             ActiveTags.Remove(existing);
-            if (ActiveTags.Count == 0)
-            {
-                ViewMode = LibraryViewMode.AllMedia;
-            }
         }
         else
         {
+            IsUntaggedFilterActive = false;
             ActiveTags.Add(tagName);
-            ViewMode = LibraryViewMode.Tags;
         }
-        PersistNavigationState();
-        UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid(keepView: false);
+        ApplyFilterNavigationChange();
     }
 
     public void RemoveActiveTagFilter(string tagName)
@@ -701,36 +750,69 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (existing is not null)
         {
             ActiveTags.Remove(existing);
-            if (ActiveTags.Count == 0)
-            {
-                ViewMode = LibraryViewMode.AllMedia;
-            }
-            PersistNavigationState();
-            UpdateSidebarSelectionHighlights();
-            RefreshMediaGrid(keepView: false);
+            ApplyFilterNavigationChange();
         }
     }
 
-    public void SelectFolder(string folderPath)
+    public void RemoveFilterChip(ActiveFilterChip chip)
     {
-        ActiveTags.Clear();
-        ActiveRatingFilter = null;
-        ActiveFolderPath = folderPath;
-        ViewMode = LibraryViewMode.Folder;
-        PersistNavigationState();
-        UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid(keepView: false);
+        switch (chip.Kind)
+        {
+            case FilterChipKind.Folder:
+                ActiveFolderPath = null;
+                break;
+            case FilterChipKind.Untagged:
+                IsUntaggedFilterActive = false;
+                break;
+            case FilterChipKind.Tag:
+                var existing = ActiveTags.FirstOrDefault(tag => tag.Equals(chip.Key, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null) ActiveTags.Remove(existing);
+                break;
+            case FilterChipKind.Rating:
+                ActiveRatingFilter = null;
+                break;
+        }
+        ApplyFilterNavigationChange();
     }
 
-    public void SelectRating(int rating)
+    public void SelectFolder(string folderPath, bool combine = false)
     {
-        ActiveTags.Clear();
-        ActiveFolderPath = null;
-        ActiveRatingFilter = rating;
-        ViewMode = LibraryViewMode.Rating;
-        PersistNavigationState();
-        UpdateSidebarSelectionHighlights();
-        RefreshMediaGrid(keepView: false);
+        if (combine)
+        {
+            if (!string.IsNullOrEmpty(ActiveFolderPath) &&
+                ActiveFolderPath.Equals(folderPath, StringComparison.OrdinalIgnoreCase))
+            {
+                ActiveFolderPath = null;
+            }
+            else
+            {
+                ActiveFolderPath = folderPath;
+            }
+        }
+        else
+        {
+            IsUntaggedFilterActive = false;
+            ActiveTags.Clear();
+            ActiveRatingFilter = null;
+            ActiveFolderPath = folderPath;
+        }
+        ApplyFilterNavigationChange();
+    }
+
+    public void SelectRating(int rating, bool combine = false)
+    {
+        if (combine)
+        {
+            ActiveRatingFilter = ActiveRatingFilter == rating ? null : rating;
+        }
+        else
+        {
+            IsUntaggedFilterActive = false;
+            ActiveTags.Clear();
+            ActiveFolderPath = null;
+            ActiveRatingFilter = rating;
+        }
+        ApplyFilterNavigationChange();
     }
 
     public IReadOnlyList<string> AllTagNames => _allTags.Select(t => t.Name).ToList();
@@ -786,11 +868,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ScanStatusText = string.Empty;
     }
 
-    public async Task RescanAllAsync()
+    public async Task RescanAllAsync(bool forceRefresh = false)
     {
         var session = BeginScan(Strings.StatusScanningFolders);
         try
         {
+            if (forceRefresh)
+            {
+                _thumbnailService.ClearCache();
+            }
+
             var progress = new Progress<ScanProgress>(report =>
             {
                 if (!IsCurrentScan(session)) return;
@@ -803,8 +890,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!IsCurrentScan(session)) return;
 
             ReloadRootsFromDatabase();
-            // A scan that found everything as it was changes nothing the grid shows; don't rebuild it for nothing.
-            if (result.IndexChanged) RefreshAllViews();
+            // A background startup scan that found everything as it was doesn't need to rebuild the grid,
+            // but an explicit user-triggered rescan always refreshes the UI and thumbnails.
+            if (forceRefresh || result.IndexChanged) RefreshAllViews();
             StatusMessage = Strings.Format(Strings.StatusLibraryUpToDateFormat, TotalMediaCount, _allTags.Count);
         }
         catch (OperationCanceledException)
@@ -1508,7 +1596,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (subfolderModeChanged)
         {
             RebuildFolderTree();
-            if (ViewMode == LibraryViewMode.Folder)
+            if (!string.IsNullOrEmpty(ActiveFolderPath))
             {
                 OnPropertyChanged(nameof(ContextFilterBannerText));
                 RefreshMediaGrid();
@@ -1924,7 +2012,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Navigation modes and searches whose membership is decided by tags / ratings, which edits change.</summary>
     private bool ViewMembershipDependsOnEdits =>
-        ViewMode is LibraryViewMode.Untagged or LibraryViewMode.Tags or LibraryViewMode.Rating ||
+        IsUntaggedFilterActive || ActiveTags.Count > 0 || ActiveRatingFilter.HasValue ||
         !string.IsNullOrWhiteSpace(MediaSearchQuery);
 
     private const int MaxEditedFilesToPatch = 5000;
@@ -2036,11 +2124,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void ReconcileNavigationTarget()
     {
-        if (ViewMode != LibraryViewMode.Folder) return;
-        if (ActiveFolderPath is { Length: > 0 } folder && IsPathWithinAnyRoot(folder) && Directory.Exists(folder)) return;
+        if (string.IsNullOrEmpty(ActiveFolderPath)) return;
+        if (IsPathWithinAnyRoot(ActiveFolderPath) && Directory.Exists(ActiveFolderPath)) return;
 
         ActiveFolderPath = null;
-        ViewMode = LibraryViewMode.AllMedia;
+        SyncViewModeAndChips();
         PersistNavigationState();
         UpdateSidebarSelectionHighlights();
     }
@@ -2104,9 +2192,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateSidebarSelectionHighlights()
     {
-        var activeTagSet = ViewMode == LibraryViewMode.Tags
-            ? new HashSet<string>(ActiveTags, StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeTagSet = new HashSet<string>(ActiveTags, StringComparer.OrdinalIgnoreCase);
 
         foreach (var tagVm in FilteredTags)
         {
@@ -2115,7 +2201,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         foreach (var ratingVm in RatingSummaries)
         {
-            ratingVm.IsSelected = ViewMode == LibraryViewMode.Rating && ActiveRatingFilter == ratingVm.Rating;
+            ratingVm.IsSelected = ActiveRatingFilter.HasValue && ActiveRatingFilter.Value == ratingVm.Rating;
         }
     }
 
@@ -2275,10 +2361,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
 
         return _database.QueryMedia(
-            requiredTags: ViewMode == LibraryViewMode.Tags ? ActiveTags : null,
-            untaggedOnly: ViewMode == LibraryViewMode.Untagged,
-            ratingFilter: ViewMode == LibraryViewMode.Rating ? ActiveRatingFilter : null,
-            folderFilter: ViewMode == LibraryViewMode.Folder ? ActiveFolderPath : null,
+            requiredTags: ActiveTags.Count > 0 ? ActiveTags : null,
+            untaggedOnly: IsUntaggedFilterActive,
+            ratingFilter: ActiveRatingFilter,
+            folderFilter: !string.IsNullOrEmpty(ActiveFolderPath) ? ActiveFolderPath : null,
             includeSubfolders: Settings.IncludeSubfoldersInFolderView,
             searchQuery: MediaSearchQuery,
             kindFilter: kind,
@@ -2862,6 +2948,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         int totalChanges = fileChanges + changes.Folders.Count;
+        _thumbnailService.ClearCache();
         _dispatcher.TryEnqueue(() =>
         {
             RefreshAllViews();

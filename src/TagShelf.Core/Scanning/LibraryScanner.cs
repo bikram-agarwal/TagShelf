@@ -213,6 +213,7 @@ public sealed class LibraryScanner
             bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(info.Attributes);
 
             if (existingStamps.TryGetValue(info.FullName, out var stamp) &&
+                string.Equals(stamp.FilePath, info.FullName, StringComparison.Ordinal) &&
                 stamp.SizeBytes == info.Length &&
                 stamp.LastWriteTicks == info.LastWriteTimeUtc.Ticks &&
                 stamp.IsCloudOnly == isCloudOnly)

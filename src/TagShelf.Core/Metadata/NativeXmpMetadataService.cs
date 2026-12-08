@@ -28,6 +28,8 @@ public sealed class NativeXmpMetadataService
 
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly byte[] PngXmpKeyword = Encoding.ASCII.GetBytes("XML:com.adobe.xmp\0");
+    private static readonly byte[] JpegXmpHeader = Encoding.ASCII.GetBytes("http://ns.adobe.com/xap/1.0/\0");
+    private const int MaxJpegXmpPayloadBytes = 65533 - 29;
 
     // Adobe XMP Specification Part 3 UUID for MP4 / MOV (HEIC / AVIF use the HEIF XMP item instead; older versions of
     // this app wrote this box into them, so it is still read there)
@@ -37,7 +39,7 @@ public sealed class NativeXmpMetadataService
 
     public static bool SupportsExtension(string extension) => extension.ToLowerInvariant() switch
     {
-        ".png" or ".webp" or ".heic" or ".heif" or ".avif" or ".mov" or ".mp4" or ".m4v" => true,
+        ".jpg" or ".jpeg" or ".png" or ".webp" or ".heic" or ".heif" or ".avif" or ".mov" or ".mp4" or ".m4v" => true,
         _ => false
     };
 
@@ -53,6 +55,7 @@ public sealed class NativeXmpMetadataService
 
             var xmpBytes = ext switch
             {
+                ".jpg" or ".jpeg" => ReadJpegXmp(filePath),
                 ".png" => ReadPngXmp(filePath),
                 ".webp" => ReadWebpXmp(filePath),
                 ".heic" or ".heif" or ".avif" => HeifXmp.Read(filePath) ?? ReadIsoBmffXmp(filePath),
@@ -102,6 +105,11 @@ public sealed class NativeXmpMetadataService
         {
             switch (ext)
             {
+                case ".jpg":
+                case ".jpeg":
+                    WriteJpegXmp(filePath, tempPath, transformXmp);
+                    File.Move(tempPath, filePath, overwrite: true);
+                    break;
                 case ".png":
                     WritePngXmp(filePath, tempPath, transformXmp);
                     File.Move(tempPath, filePath, overwrite: true);
@@ -338,6 +346,194 @@ public sealed class NativeXmpMetadataService
         catch
         {
             return null;
+        }
+    }
+
+    // ───────────────────────────── JPEG (APP1 XMP segment) ─────────────────────────────
+
+    private static byte[]? ReadJpegXmp(string filePath)
+    {
+        using var stream = File.OpenRead(filePath);
+        if (stream.ReadByte() != 0xFF || stream.ReadByte() != 0xD8) return null;
+
+        Span<byte> lengthBytes = stackalloc byte[2];
+        byte[] headerBuffer = new byte[JpegXmpHeader.Length];
+
+        while (true)
+        {
+            int prefix = stream.ReadByte();
+            if (prefix != 0xFF) break;
+
+            int marker;
+            do
+            {
+                marker = stream.ReadByte();
+            } while (marker == 0xFF);
+
+            if (marker < 0 || marker == 0xDA || marker == 0xD9) break;
+            if (marker is (>= 0xD0 and <= 0xD8) or 0x01) continue;
+
+            if (stream.Read(lengthBytes) != 2) break;
+            int segmentLength = BinaryPrimitives.ReadUInt16BigEndian(lengthBytes);
+            if (segmentLength < 2) break;
+
+            int payloadLength = segmentLength - 2;
+            if (marker == 0xE1 && payloadLength >= JpegXmpHeader.Length)
+            {
+                if (stream.Read(headerBuffer, 0, headerBuffer.Length) != headerBuffer.Length) break;
+                int xmpLength = payloadLength - headerBuffer.Length;
+                if (headerBuffer.AsSpan().SequenceEqual(JpegXmpHeader))
+                {
+                    var xmpPayload = new byte[xmpLength];
+                    stream.ReadExactly(xmpPayload);
+                    return xmpPayload;
+                }
+                stream.Seek(xmpLength, SeekOrigin.Current);
+            }
+            else
+            {
+                stream.Seek(payloadLength, SeekOrigin.Current);
+            }
+        }
+
+        return null;
+    }
+
+    private static void WriteJpegXmp(string sourcePath, string tempPath, Func<byte[]?, byte[]> transformXmp)
+    {
+        using var input = File.OpenRead(sourcePath);
+        if (input.ReadByte() != 0xFF || input.ReadByte() != 0xD8)
+        {
+            throw new InvalidDataException("Not a valid JPEG file.");
+        }
+
+        byte[]? existingXmp = null;
+        var preservedSegments = new List<(byte Marker, long Start, int Length)>();
+        long tailOffset = input.Length;
+
+        Span<byte> lengthBytes = stackalloc byte[2];
+        byte[] headerBuffer = new byte[JpegXmpHeader.Length];
+
+        while (input.Position < input.Length)
+        {
+            long segmentStart = input.Position;
+            int prefix = input.ReadByte();
+            if (prefix != 0xFF)
+            {
+                tailOffset = segmentStart;
+                break;
+            }
+
+            int marker;
+            do
+            {
+                marker = input.ReadByte();
+            } while (marker == 0xFF);
+
+            if (marker < 0 || marker == 0xDA || marker == 0xD9)
+            {
+                tailOffset = segmentStart;
+                break;
+            }
+
+            if (marker is (>= 0xD0 and <= 0xD8) or 0x01)
+            {
+                preservedSegments.Add(((byte)marker, segmentStart, (int)(input.Position - segmentStart)));
+                continue;
+            }
+
+            if (input.Read(lengthBytes) != 2)
+            {
+                tailOffset = segmentStart;
+                break;
+            }
+
+            int segmentLength = BinaryPrimitives.ReadUInt16BigEndian(lengthBytes);
+            if (segmentLength < 2)
+            {
+                tailOffset = segmentStart;
+                break;
+            }
+
+            int payloadLength = segmentLength - 2;
+            long segmentEnd = input.Position + payloadLength;
+            if (segmentEnd > input.Length)
+            {
+                tailOffset = segmentStart;
+                break;
+            }
+
+            bool isXmpSegment = false;
+            if (marker == 0xE1 && payloadLength >= JpegXmpHeader.Length)
+            {
+                input.ReadExactly(headerBuffer);
+                if (headerBuffer.AsSpan().SequenceEqual(JpegXmpHeader))
+                {
+                    isXmpSegment = true;
+                    if (existingXmp is null)
+                    {
+                        existingXmp = new byte[payloadLength - JpegXmpHeader.Length];
+                        input.ReadExactly(existingXmp);
+                    }
+                }
+            }
+
+            input.Position = segmentEnd;
+            if (!isXmpSegment)
+            {
+                preservedSegments.Add(((byte)marker, segmentStart, (int)(segmentEnd - segmentStart)));
+            }
+        }
+
+        byte[] newXmp = transformXmp(existingXmp);
+        if (newXmp.Length > MaxJpegXmpPayloadBytes)
+        {
+            throw new NotSupportedException(
+                "XMP metadata exceeds JPEG APP1 64 KB limit. Install exiftool.exe on PATH for extended XMP.");
+        }
+
+        using var output = File.Create(tempPath);
+        output.Write([0xFF, 0xD8]);
+
+        // JFIF APP0 (0xFFE0) must immediately follow SOI if present.
+        int index = 0;
+        while (index < preservedSegments.Count && preservedSegments[index].Marker == 0xE0)
+        {
+            CopySlice(input, output, preservedSegments[index].Start, preservedSegments[index].Length);
+            index++;
+        }
+
+        // Write updated XMP APP1 segment.
+        Span<byte> app1Header = stackalloc byte[4];
+        app1Header[0] = 0xFF;
+        app1Header[1] = 0xE1;
+        BinaryPrimitives.WriteUInt16BigEndian(app1Header[2..4], (ushort)(2 + JpegXmpHeader.Length + newXmp.Length));
+        output.Write(app1Header);
+        output.Write(JpegXmpHeader);
+        output.Write(newXmp);
+
+        // Write all remaining non-XMP segments verbatim (preserving EXIF, ICC, Photoshop 8BIM, tables, etc.).
+        for (; index < preservedSegments.Count; index++)
+        {
+            CopySlice(input, output, preservedSegments[index].Start, preservedSegments[index].Length);
+        }
+
+        // Copy Start-of-Scan (0xFFDA) through EOF untouched.
+        input.Position = tailOffset;
+        input.CopyTo(output);
+    }
+
+    private static void CopySlice(Stream source, Stream destination, long offset, int length)
+    {
+        source.Position = offset;
+        byte[] buffer = new byte[Math.Min(length, 81920)];
+        int remaining = length;
+        while (remaining > 0)
+        {
+            int read = source.Read(buffer, 0, Math.Min(buffer.Length, remaining));
+            if (read == 0) break;
+            destination.Write(buffer, 0, read);
+            remaining -= read;
         }
     }
 

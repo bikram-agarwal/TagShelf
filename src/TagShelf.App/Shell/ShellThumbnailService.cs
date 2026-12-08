@@ -20,11 +20,20 @@ public sealed class ShellThumbnailService
     private const uint SiigbfThumbnailOnly = 0x08;
     private const uint SiigbfInCacheOnly = 0x10;
 
+    private readonly record struct CachedThumbnail(byte[] Pixels, int Width, int Height);
+
     private readonly SemaphoreSlim _concurrencyGate = new(6, 6);
-    private readonly ConcurrentDictionary<string, byte[]> _pixelCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, (int Width, int Height)> _sizeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CachedThumbnail> _pixelCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _cacheOrder = new();
-    private const int MaxCacheEntries = 600;
+    private long _cachedBytes;
+    private const long MaxCacheBytes = 96L * 1024 * 1024;
+
+    public void ClearCache()
+    {
+        _pixelCache.Clear();
+        while (_cacheOrder.TryDequeue(out _)) { }
+        Interlocked.Exchange(ref _cachedBytes, 0);
+    }
 
     public async Task<WriteableBitmap?> GetThumbnailAsync(
         string filePath,
@@ -34,10 +43,9 @@ public sealed class ShellThumbnailService
         CancellationToken cancellationToken = default)
     {
         var cacheKey = $"{size}|{filePath}";
-        if (_pixelCache.TryGetValue(cacheKey, out var cachedPixels) &&
-            _sizeCache.TryGetValue(cacheKey, out var cachedDimensions))
+        if (_pixelCache.TryGetValue(cacheKey, out var cached))
         {
-            return await CreateBitmapOnUiThreadAsync(dispatcher, cachedPixels, cachedDimensions.Width, cachedDimensions.Height);
+            return await CreateBitmapOnUiThreadAsync(dispatcher, cached.Pixels, cached.Width, cached.Height);
         }
 
         await _concurrencyGate.WaitAsync(cancellationToken);
@@ -62,14 +70,17 @@ public sealed class ShellThumbnailService
 
     private void CachePixels(string cacheKey, byte[] pixels, int width, int height)
     {
-        if (_pixelCache.TryAdd(cacheKey, pixels))
+        if (_pixelCache.TryAdd(cacheKey, new CachedThumbnail(pixels, width, height)))
         {
-            _sizeCache[cacheKey] = (width, height);
             _cacheOrder.Enqueue(cacheKey);
-            while (_cacheOrder.Count > MaxCacheEntries && _cacheOrder.TryDequeue(out var oldest))
+            Interlocked.Add(ref _cachedBytes, pixels.Length);
+
+            while (Volatile.Read(ref _cachedBytes) > MaxCacheBytes && _cacheOrder.TryDequeue(out var oldest))
             {
-                _pixelCache.TryRemove(oldest, out _);
-                _sizeCache.TryRemove(oldest, out _);
+                if (_pixelCache.TryRemove(oldest, out var removed))
+                {
+                    Interlocked.Add(ref _cachedBytes, -removed.Pixels.Length);
+                }
             }
         }
     }
@@ -113,6 +124,12 @@ public sealed class ShellThumbnailService
                 : (SiigbfThumbnailOnly | SiigbfBiggerSizeOk);
 
             hresult = factory.GetImage(requestedSize, flags, out hBitmap);
+            if ((hresult < 0 || hBitmap == IntPtr.Zero) && size > 256)
+            {
+                hBitmap = IntPtr.Zero;
+                hresult = factory.GetImage(new NativeSize(256, 256), flags, out hBitmap);
+            }
+
             if (hresult < 0 || hBitmap == IntPtr.Zero)
             {
                 return null; // Never fall back to SiigbfResizeToFit (returns generic white document icon)

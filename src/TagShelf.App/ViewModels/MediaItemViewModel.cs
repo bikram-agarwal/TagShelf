@@ -284,6 +284,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
                 {
                     var bitmap = new BitmapImage
                     {
+                        CreateOptions = BitmapCreateOptions.IgnoreImageCache,
                         DecodePixelWidth = 256,
                         DecodePixelType = DecodePixelType.Logical,
                         UriSource = new Uri(Model.FilePath)
@@ -305,9 +306,10 @@ public sealed partial class MediaItemViewModel : ObservableObject
     private void LoadViaShellThumbnail(DispatcherQueue dispatcher, int generation)
     {
         bool isCloudOnly = Model.IsCloudOnly;
+        int requestedSize = isCloudOnly ? 256 : 512;
         _ = Task.Run(async () =>
         {
-            var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, 256, isCloudOnly, dispatcher);
+            var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, requestedSize, isCloudOnly, dispatcher);
             // A newer load (the file just stopped being online-only) supersedes this one, even if it finishes later.
             if (bitmap is not null && generation == Volatile.Read(ref _thumbnailGeneration))
             {

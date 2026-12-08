@@ -563,9 +563,9 @@ public sealed class LibraryDatabase : IDisposable
         }
     }
 
-    public Dictionary<string, (long Id, long SizeBytes, long LastWriteTicks, bool IsCloudOnly)> GetIndexedFileStamps(long rootFolderId)
+    public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly)> GetIndexedFileStamps(long rootFolderId)
     {
-        var map = new Dictionary<string, (long, long, long, bool)>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, (long, string, long, long, bool)>(StringComparer.OrdinalIgnoreCase);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly FROM MediaFiles WHERE RootFolderId = $rootId;";
@@ -573,8 +573,10 @@ public sealed class LibraryDatabase : IDisposable
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            map[reader.GetString(1)] = (
+            string storedPath = reader.GetString(1);
+            map[storedPath] = (
                 reader.GetInt64(0),
+                storedPath,
                 reader.GetInt64(2),
                 reader.GetInt64(3),
                 reader.GetInt32(4) != 0);
@@ -1120,6 +1122,7 @@ public sealed class LibraryDatabase : IDisposable
                 $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating)
             ON CONFLICT(FilePath) DO UPDATE SET
                 RootFolderId = excluded.RootFolderId,
+                FilePath = excluded.FilePath,
                 FileName = excluded.FileName,
                 Extension = excluded.Extension,
                 Kind = excluded.Kind,
