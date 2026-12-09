@@ -945,6 +945,13 @@ public sealed partial class MainPage : Page
                     args.Handled = true;
                     OpenLightboxTagsFlyout();
                     return;
+                case VirtualKey.I:
+                    args.Handled = true;
+                    if (args.KeyStatus.RepeatCount <= 1 && ViewModel.LightboxItem is { } propertiesTarget)
+                    {
+                        ShowFilePropertiesDialog(propertiesTarget.FilePath);
+                    }
+                    return;
                 case VirtualKey.Delete:
                     args.Handled = true;
                     if (ViewModel.LightboxItem is { } lightboxTarget && !ViewModel.IsWriting)
@@ -1049,6 +1056,13 @@ public sealed partial class MainPage : Page
                         return;
                     }
                     await ShowTagsPickerDialogAsync(ViewModel.SelectedMediaItems.ToList());
+                    return;
+                case VirtualKey.I:
+                    args.Handled = true;
+                    if (args.KeyStatus.RepeatCount <= 1)
+                    {
+                        ShowPropertiesForItems(ViewModel.SelectedMediaItems.ToList());
+                    }
                     return;
                 case VirtualKey.Delete:
                     args.Handled = true;
@@ -1519,17 +1533,49 @@ public sealed partial class MainPage : Page
         }
     }
 
+    // Tracks the exact MediaItemViewModel currently bound to each realized container/element so recycle/clear
+    // always decrements the same item that was incremented (preventing _liveTiles drift from blanking visible tiles).
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIElement, MediaItemViewModel> _realizedTileOwners = new();
+
+    private void TrackTilePrepared(UIElement container, MediaItemViewModel item)
+    {
+        if (_realizedTileOwners.TryGetValue(container, out var previous))
+        {
+            if (ReferenceEquals(previous, item))
+            {
+                _thumbnailReleaseCandidates.Remove(item);
+                item.EnsureThumbnailLoaded(DispatcherQueue);
+                return;
+            }
+            _realizedTileOwners.Remove(container);
+            NoteTileGone(previous);
+        }
+
+        _realizedTileOwners.Add(container, item);
+        NoteTileShown(item);
+        item.EnsureThumbnailLoaded(DispatcherQueue);
+    }
+
+    private void TrackTileCleared(UIElement container)
+    {
+        if (_realizedTileOwners.TryGetValue(container, out var previous))
+        {
+            _realizedTileOwners.Remove(container);
+            NoteTileGone(previous);
+        }
+    }
+
     // Grid virtualization & selection
     private void MediaGridView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
+        if (args.ItemContainer is null) return;
         if (args.InRecycleQueue)
         {
-            NoteTileGone(args.Item as MediaItemViewModel ?? (args.ItemContainer as ContentControl)?.Content as MediaItemViewModel);
+            TrackTileCleared(args.ItemContainer);
         }
         else if (args.Item is MediaItemViewModel itemVm)
         {
-            NoteTileShown(itemVm);
-            itemVm.EnsureThumbnailLoaded(DispatcherQueue);
+            TrackTilePrepared(args.ItemContainer, itemVm);
         }
     }
 
@@ -1547,22 +1593,17 @@ public sealed partial class MainPage : Page
 
         if (sender.ItemsSource is IList<MediaItemViewModel> list && args.Index >= 0 && args.Index < list.Count)
         {
-            NoteTileShown(list[args.Index]);
-            list[args.Index].EnsureThumbnailLoaded(DispatcherQueue);
+            TrackTilePrepared(args.Element, list[args.Index]);
         }
         else if (args.Element is FrameworkElement { Tag: MediaItemViewModel taggedVm })
         {
-            NoteTileShown(taggedVm);
-            taggedVm.EnsureThumbnailLoaded(DispatcherQueue);
+            TrackTilePrepared(args.Element, taggedVm);
         }
     }
 
     private void GroupItemsRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
     {
-        if (args.Element is FrameworkElement { Tag: MediaItemViewModel item })
-        {
-            NoteTileGone(item);
-        }
+        TrackTileCleared(args.Element);
     }
 
     // Thumbnails of tiles that have left the screen are released, but not at the instant the tile is recycled: a refresh
@@ -1593,7 +1634,11 @@ public sealed partial class MainPage : Page
 
     // A tile that is shown again before the pause is over is not released: the item counts its live tiles, and
     // ReleaseThumbnail leaves an item alone while any is left.
-    private void NoteTileShown(MediaItemViewModel item) => item.NoteTileShown();
+    private void NoteTileShown(MediaItemViewModel item)
+    {
+        _thumbnailReleaseCandidates.Remove(item);
+        item.NoteTileShown();
+    }
 
     private void MediaGridView_Loaded(object sender, RoutedEventArgs args) => SyncFlatGridItemSize();
 
@@ -2278,6 +2323,7 @@ public sealed partial class MainPage : Page
     {
         if (!File.Exists(item.FilePath)) return;
 
+        CancelLightboxReplayFrameLoad();
         LightboxVideoReplayOverlay.Visibility = Visibility.Collapsed;
         LightboxZoomViewer.Visibility = Visibility.Collapsed;
         LightboxImage.Source = null;
@@ -2316,6 +2362,29 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private CancellationTokenSource? _lightboxReplayFrameCts;
+    private CancellationTokenSource? _inspectorVideoFrameCts;
+
+    private void CancelLightboxReplayFrameLoad()
+    {
+        var previous = Interlocked.Exchange(ref _lightboxReplayFrameCts, null);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+    }
+
+    private void CancelInspectorVideoFrameLoad()
+    {
+        var previous = Interlocked.Exchange(ref _inspectorVideoFrameCts, null);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+    }
+
     private void OnLightboxVideoEnded(MediaItemViewModel item)
     {
         if (!ViewModel.IsLightboxOpen || !ReferenceEquals(ViewModel.LightboxItem, item)) return;
@@ -2332,7 +2401,45 @@ public sealed partial class MainPage : Page
         }
         LightboxVideoReplayOverlay.Visibility = Visibility.Visible;
 
-        _ = FlushDeferredLightboxVideoEditAsync();
+        var flushTask = FlushDeferredLightboxVideoEditAsync();
+        if (!item.IsCloudOnly)
+        {
+            _ = LoadLightboxVideoReplayFrameAsync(item, flushTask);
+        }
+    }
+
+    private async Task LoadLightboxVideoReplayFrameAsync(MediaItemViewModel item, Task deferredEditFlush)
+    {
+        CancelLightboxReplayFrameLoad();
+        var cts = new CancellationTokenSource();
+        _lightboxReplayFrameCts = cts;
+
+        try
+        {
+            await deferredEditFlush;
+            if (cts.IsCancellationRequested || !ViewModel.IsLightboxOpen ||
+                !ReferenceEquals(ViewModel.LightboxItem, item) ||
+                LightboxVideoReplayOverlay.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
+            var frame = await ShellThumbnailService.ExtractVideoFrameAsync(item.FilePath, 1920, DispatcherQueue, cts.Token);
+            if (frame is null || cts.IsCancellationRequested || !ViewModel.IsLightboxOpen ||
+                !ReferenceEquals(ViewModel.LightboxItem, item) ||
+                LightboxVideoReplayOverlay.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
+            LightboxImage.Source = frame;
+            LightboxZoomViewer.Visibility = Visibility.Visible;
+            ApplyLightboxViewMode(resetScroll: true);
+        }
+        catch
+        {
+            // Keep the grid thumbnail placeholder if frame extraction fails.
+        }
     }
 
     private void LightboxVideoReplay_Click(object sender, RoutedEventArgs args)
@@ -2926,6 +3033,7 @@ public sealed partial class MainPage : Page
         LightboxTagsFlyout.Hide();
         ProtectedCursor = null;
 
+        CancelLightboxReplayFrameLoad();
         ReleaseVideoPlayerSource(LightboxVideoPlayer);
         LightboxVideoPlayer.Visibility = Visibility.Collapsed;
         LightboxVideoReplayOverlay.Visibility = Visibility.Collapsed;
@@ -4108,6 +4216,7 @@ public sealed partial class MainPage : Page
 
     private void ResetInspectorPreview()
     {
+        CancelInspectorVideoFrameLoad();
         ReleaseVideoPlayerSource(InspectorVideoPlayer);
         InspectorVideoPlayer.Visibility = Visibility.Collapsed;
         InspectorVideoPlayOverlay.Visibility = Visibility.Collapsed;
@@ -4252,6 +4361,7 @@ public sealed partial class MainPage : Page
                     InspectorPreviewBox.MinHeight = 180;
                 }
                 InspectorVideoPlayOverlay.Visibility = Visibility.Visible;
+                _ = LoadInspectorVideoFrameAsync(item, version);
             }
             return;
         }
@@ -4264,6 +4374,35 @@ public sealed partial class MainPage : Page
         else
         {
             ShowInspectorThumbnail(item);
+        }
+    }
+
+    private async Task LoadInspectorVideoFrameAsync(MediaItemViewModel item, int version)
+    {
+        CancelInspectorVideoFrameLoad();
+        var cts = new CancellationTokenSource();
+        _inspectorVideoFrameCts = cts;
+
+        try
+        {
+            int maxWidth = (int)Math.Clamp(
+                Math.Max(InspectorPreviewImage.ActualWidth, ViewModel.Settings.RightInspectorWidth) * DevicePixelScale,
+                480,
+                1200);
+            var frame = await ShellThumbnailService.ExtractVideoFrameAsync(item.FilePath, maxWidth, DispatcherQueue, cts.Token);
+            if (frame is null || cts.IsCancellationRequested || version != _inspectorPreviewVersion ||
+                InspectorVideoPlayer.Source is not null || !ReferenceEquals(ViewModel.PrimarySelectedItem, item))
+            {
+                return;
+            }
+
+            InspectorPreviewImage.Source = frame;
+            InspectorPreviewImage.Visibility = Visibility.Visible;
+            InspectorPreviewBox.MinHeight = 0;
+        }
+        catch
+        {
+            // Keep the shell thumbnail placeholder if frame extraction fails.
         }
     }
 
@@ -4369,7 +4508,11 @@ public sealed partial class MainPage : Page
 
     private void ShowProperties_Click(object sender, RoutedEventArgs args)
     {
-        var targets = ViewModel.SelectedMediaItems.ToList();
+        ShowPropertiesForItems(ViewModel.SelectedMediaItems.ToList());
+    }
+
+    private void ShowPropertiesForItems(IReadOnlyList<MediaItemViewModel> targets)
+    {
         if (targets.Count == 0) return;
         if (targets.Count == 1)
         {

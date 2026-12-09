@@ -1,3 +1,4 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -27,8 +28,27 @@ public static class VideoPlaybackSpeedHelper
     ];
 
     private static readonly TimeSpan AutoHideDelay = TimeSpan.FromSeconds(3.5);
+    private static readonly FontFamily SpeedLabelFontFamily = new("Segoe UI Variable Text, Segoe UI");
+    private static readonly List<Action> SpeedDisplayUpdaters = [];
 
     public static double CurrentPlaybackRate { get; set; } = 1.0;
+
+    private static string FormatSpeedLabel(double rate)
+    {
+        foreach (var (presetRate, label) in SpeedPresets)
+        {
+            if (Math.Abs(presetRate - rate) < 0.01) return label;
+        }
+        return $"{rate:0.##}×";
+    }
+
+    private static void NotifySpeedDisplayChanged()
+    {
+        foreach (var update in SpeedDisplayUpdaters)
+        {
+            update();
+        }
+    }
 
     public static void Attach(MediaTransportControls controls, MediaPlayerElement hostPlayer)
     {
@@ -38,6 +58,30 @@ public static class VideoPlaybackSpeedHelper
         var rateItems = new List<(double Rate, ToggleMenuFlyoutItem Item)>(SpeedPresets.Length);
         AppBarButton? hookedButton = null;
         long flyoutCallbackToken = 0;
+
+        var speedIcon = new FontIcon
+        {
+            FontFamily = SpeedLabelFontFamily,
+            FontSize = controls.IsCompact ? 11 : 12,
+            FontWeight = FontWeights.SemiBold,
+            Glyph = FormatSpeedLabel(CurrentPlaybackRate)
+        };
+
+        void UpdateSpeedBadge()
+        {
+            string label = FormatSpeedLabel(CurrentPlaybackRate);
+            speedIcon.Glyph = label;
+            if (hookedButton is not null)
+            {
+                if (!ReferenceEquals(hookedButton.Icon, speedIcon))
+                {
+                    hookedButton.Icon = speedIcon;
+                }
+                ToolTipService.SetToolTip(hookedButton, $"Playback speed ({label})");
+            }
+        }
+
+        SpeedDisplayUpdaters.Add(UpdateSpeedBadge);
 
         FrameworkElement? controlPanelGrid = null;
         MediaPlayer? hookedPlayer = null;
@@ -164,6 +208,7 @@ public static class VideoPlaybackSpeedHelper
                     {
                         CurrentPlaybackRate = capturedRate;
                         ApplyPlaybackRate(hostPlayer.MediaPlayer);
+                        NotifySpeedDisplayChanged();
                     };
                     flyout.Items.Add(menuItem);
                     rateItems.Add((rate, menuItem));
@@ -198,6 +243,8 @@ public static class VideoPlaybackSpeedHelper
             {
                 button.Flyout = customFlyout;
             }
+
+            UpdateSpeedBadge();
         }
 
         hostPlayer.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, args) =>

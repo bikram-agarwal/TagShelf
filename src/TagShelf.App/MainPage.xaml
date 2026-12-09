@@ -738,34 +738,46 @@
                 </Grid>
 
                 <!-- Active Filter Chips (Folder, Untagged, Tags, Rating — combinable via Ctrl+Click) -->
-                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="12,0,12,8"
-                            Visibility="{x:Bind ViewModel.HasActiveFilterChips, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveFilterChips, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Horizontal" Spacing="6" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ActiveFilterChip">
-                                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14" Padding="10,4">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="11"
-                                                  Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                  VerticalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind Label}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                   Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
-                                                Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0">
-                                            <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                                        </Button>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                    <Button Click="ClearAllFiltersChip_Click" Content="{res:Loc Key=CommonClear}"
-                            Style="{StaticResource SubtleButtonStyle}" Padding="8,3" VerticalAlignment="Center"
-                            Visibility="{x:Bind ViewModel.HasMultipleFilterChips, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
+                <Grid Grid.Row="1" Margin="12,0,12,8" ColumnSpacing="10"
+                      Visibility="{x:Bind ViewModel.HasActiveFilterChips, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveFilterChips, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ActiveFilterChip">
+                                    <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14" Padding="10,4">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="11"
+                                                      Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind Label}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                            <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
+                                                    Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0">
+                                                <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                        <Button Click="ClearAllFiltersChip_Click" Content="{res:Loc Key=CommonClear}"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="8,3" VerticalAlignment="Center"
+                                Visibility="{x:Bind ViewModel.HasMultipleFilterChips, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1"
+                               Text="{x:Bind ViewModel.FilteredResultCountText, Mode=OneWay}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Visibility="{x:Bind ViewModel.ShowFilteredResultCount, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                </Grid>
 
                 <!-- Empty State (no root folders configured yet) -->
                 <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="360"
@@ -834,6 +846,7 @@
 
                 <!-- Flat Virtualized Geometry Grid (Justified & Masonry views) -->
                 <ScrollViewer x:Name="FlatGeometryScrollViewer" Grid.Row="2" Padding="14,8,14,14"
+                              VerticalScrollBarVisibility="Visible"
                               Background="Transparent"
                               Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsFlatGeometryGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
@@ -849,14 +862,16 @@
                     </ItemsRepeater>
                 </ScrollViewer>
 
-                <!-- Path-Grouped Media View (fully virtualized ItemsRepeater + instant Visibility collapse) -->
+                <!-- Path-Grouped Media View (outer StackLayout non-virtualized so scrolling up never hits WinUI's
+                     nested-ItemsRepeater height-estimation LayoutCycleException; inner tile repeaters remain virtualized) -->
                 <ScrollViewer x:Name="GroupedMediaScrollViewer" Grid.Row="2" Padding="10,4,10,12"
+                              VerticalScrollBarVisibility="Visible"
                               Background="Transparent"
                               Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsGroupedGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater x:Name="GroupedSectionsRepeater" ItemsSource="{x:Bind ViewModel.GroupedMediaItems, Mode=OneWay}">
                         <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Vertical" Spacing="8" />
+                            <shell:NonVirtualizingStackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:MediaGroup">

@@ -26,7 +26,7 @@ public static class Program
             return;
         }
 
-        InitializeDiagnosticsAndCrashHooks();
+        InitializeDiagnosticsAndCrashHooks(args);
 
         bool endedInFatalError = false;
         try
@@ -85,7 +85,7 @@ public static class Program
         }
     }
 
-    private static void InitializeDiagnosticsAndCrashHooks()
+    private static void InitializeDiagnosticsAndCrashHooks(string[] args)
     {
         try
         {
@@ -117,9 +117,10 @@ public static class Program
                 "Self-Contained";
 #endif
             string installMode = AppPaths.IsPortableMode() ? "Portable" : "Installed";
+            bool resumedFromRestart = args.Any(arg => string.Equals(arg, "--restarted", StringComparison.OrdinalIgnoreCase));
             DiagnosticLog.Info(
                 "Startup",
-                $"TagShelf v{versionText} starting ({buildFlavor}, {installMode}, {RuntimeInformation.ProcessArchitecture}, OS {Environment.OSVersion.Version}, .NET {Environment.Version}).");
+                $"TagShelf v{versionText} starting ({buildFlavor}, {installMode}, {RuntimeInformation.ProcessArchitecture}, OS {Environment.OSVersion.Version}, .NET {Environment.Version}{(resumedFromRestart ? ", resumed after OS restart" : string.Empty)}).");
         }
         catch
         {

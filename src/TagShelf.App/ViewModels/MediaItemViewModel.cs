@@ -286,9 +286,18 @@ public sealed partial class MediaItemViewModel : ObservableObject
                     {
                         CreateOptions = BitmapCreateOptions.IgnoreImageCache,
                         DecodePixelWidth = 256,
-                        DecodePixelType = DecodePixelType.Logical,
-                        UriSource = new Uri(Model.FilePath)
+                        DecodePixelType = DecodePixelType.Logical
                     };
+                    bitmap.ImageFailed += (_, _) =>
+                    {
+                        // Async WIC decode failure (transient lock or unsupported codec): fall back to Shell thumbnail
+                        // instead of leaving a permanently blank tile.
+                        if (generation == Volatile.Read(ref _thumbnailGeneration))
+                        {
+                            LoadViaShellThumbnail(dispatcher, generation);
+                        }
+                    };
+                    bitmap.UriSource = new Uri(Model.FilePath);
                     if (generation == Volatile.Read(ref _thumbnailGeneration)) Thumbnail = bitmap;
                 }
                 catch
@@ -310,13 +319,20 @@ public sealed partial class MediaItemViewModel : ObservableObject
         _ = Task.Run(async () =>
         {
             var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, requestedSize, isCloudOnly, dispatcher);
-            // A newer load (the file just stopped being online-only) supersedes this one, even if it finishes later.
-            if (bitmap is not null && generation == Volatile.Read(ref _thumbnailGeneration))
+            if (generation != Volatile.Read(ref _thumbnailGeneration)) return;
+
+            if (bitmap is not null)
             {
                 dispatcher.TryEnqueue(() =>
                 {
                     if (generation == Volatile.Read(ref _thumbnailGeneration)) Thumbnail = bitmap;
                 });
+            }
+            else
+            {
+                // Transient extraction failure: allow a later pass (scroll/refresh/selection) to retry instead of
+                // leaving this item permanently blank for the rest of the session.
+                Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
             }
         });
     }

@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Media.Editing;
+using Windows.Storage;
+using Windows.Storage.Streams;
 
 namespace TagShelf.App.Shell;
 
@@ -33,6 +36,109 @@ public sealed class ShellThumbnailService
         _pixelCache.Clear();
         while (_cacheOrder.TryDequeue(out _)) { }
         Interlocked.Exchange(ref _cachedBytes, 0);
+    }
+
+    /// <summary>
+    /// Extracts a crisp single video keyframe directly via Media Foundation (bypassing Windows Explorer's
+    /// low-res shell thumbnail cache) for full-size single-item previews (Lightbox replay & Inspector).
+    /// Copies the encoded frame into memory and releases the file immediately so edits/deletes are never blocked.
+    /// </summary>
+    public static async Task<BitmapImage?> ExtractVideoFrameAsync(
+        string filePath,
+        int maxDecodeWidth,
+        DispatcherQueue dispatcher,
+        CancellationToken cancellationToken = default)
+    {
+        byte[]? encodedBytes;
+        int originalWidth;
+        try
+        {
+            var result = await Task.Run(async () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var storageFile = await StorageFile.GetFileFromPathAsync(filePath).AsTask(cancellationToken);
+                var clip = await MediaClip.CreateFromFileAsync(storageFile).AsTask(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var composition = new MediaComposition();
+                composition.Clips.Add(clip);
+
+                double durationMs = clip.OriginalDuration.TotalMilliseconds;
+                var sampleTime = durationMs > 200
+                    ? TimeSpan.FromMilliseconds(Math.Min(1000, durationMs * 0.1))
+                    : TimeSpan.Zero;
+
+                using var imageStream = await composition.GetThumbnailAsync(
+                    sampleTime,
+                    0,
+                    0,
+                    VideoFramePrecision.NearestKeyFrame).AsTask(cancellationToken);
+
+                if (imageStream is null || imageStream.Size == 0) return null;
+
+                int orientedWidth = 0;
+                try
+                {
+                    var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(imageStream).AsTask(cancellationToken);
+                    orientedWidth = (int)decoder.OrientedPixelWidth;
+                    imageStream.Seek(0);
+                }
+                catch
+                {
+                    imageStream.Seek(0);
+                }
+
+                var bytes = new byte[imageStream.Size];
+                using var readStream = imageStream.AsStreamForRead();
+                int offset = 0;
+                while (offset < bytes.Length)
+                {
+                    int read = await readStream.ReadAsync(bytes.AsMemory(offset, bytes.Length - offset), cancellationToken);
+                    if (read == 0) break;
+                    offset += read;
+                }
+                return ((byte[] Bytes, int OriginalWidth)?)(bytes, orientedWidth);
+            }, cancellationToken);
+
+            if (result is null || cancellationToken.IsCancellationRequested) return null;
+            encodedBytes = result.Value.Bytes;
+            originalWidth = result.Value.OriginalWidth;
+        }
+        catch
+        {
+            return null;
+        }
+
+        var completion = new TaskCompletionSource<BitmapImage?>();
+        dispatcher.TryEnqueue(async () =>
+        {
+            try
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    completion.TrySetResult(null);
+                    return;
+                }
+
+                var bitmap = new BitmapImage();
+                if (maxDecodeWidth > 0 && originalWidth > maxDecodeWidth)
+                {
+                    bitmap.DecodePixelWidth = maxDecodeWidth;
+                    bitmap.DecodePixelType = DecodePixelType.Physical;
+                }
+
+                using var memoryStream = new InMemoryRandomAccessStream();
+                await memoryStream.WriteAsync(encodedBytes.AsBuffer());
+                memoryStream.Seek(0);
+                await bitmap.SetSourceAsync(memoryStream);
+                completion.TrySetResult(bitmap);
+            }
+            catch
+            {
+                completion.TrySetResult(null);
+            }
+        });
+        return await completion.Task;
     }
 
     public async Task<WriteableBitmap?> GetThumbnailAsync(

@@ -7,6 +7,57 @@ using Windows.Foundation;
 namespace TagShelf.App.Shell;
 
 /// <summary>
+/// Non-virtualizing vertical stack layout for outer section containers that host nested virtualizing
+/// <see cref="ItemsRepeater"/>s. Avoids WinUI 3's <see cref="StackLayout"/> height-estimation
+/// <see cref="LayoutCycleException"/> when scrolling back up through variably sized groups, while
+/// keeping every inner tile repeater fully virtualized.
+/// </summary>
+public sealed class NonVirtualizingStackLayout : NonVirtualizingLayout
+{
+    public double Spacing { get; set; } = 8.0;
+
+    protected override Size MeasureOverride(NonVirtualizingLayoutContext context, Size availableSize)
+    {
+        double totalHeight = 0;
+        double maxWidth = double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width;
+        double spacing = Math.Max(0, Spacing);
+        var children = context.Children;
+        var childConstraint = new Size(availableSize.Width, double.PositiveInfinity);
+
+        for (int index = 0; index < children.Count; index++)
+        {
+            var child = children[index];
+            child.Measure(childConstraint);
+            if (index > 0) totalHeight += spacing;
+            totalHeight += child.DesiredSize.Height;
+            if (double.IsInfinity(availableSize.Width) && child.DesiredSize.Width > maxWidth)
+            {
+                maxWidth = child.DesiredSize.Width;
+            }
+        }
+
+        return new Size(maxWidth, totalHeight);
+    }
+
+    protected override Size ArrangeOverride(NonVirtualizingLayoutContext context, Size finalSize)
+    {
+        double currentY = 0;
+        double spacing = Math.Max(0, Spacing);
+        var children = context.Children;
+
+        for (int index = 0; index < children.Count; index++)
+        {
+            var child = children[index];
+            double height = child.DesiredSize.Height;
+            child.Arrange(new Rect(0, currentY, finalSize.Width, height));
+            currentY += height + spacing;
+        }
+
+        return new Size(finalSize.Width, Math.Max(finalSize.Height, Math.Max(0, currentY - spacing)));
+    }
+}
+
+/// <summary>
 /// Virtualized WinUI 3 layout supporting Justified rows (mode 2) and Masonry waterfall columns (mode 3),
 /// ported from Lap's calculateJustifiedLayout and calculateMasonryLayout algorithms.
 /// </summary>
@@ -165,6 +216,11 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
             double clampedHeight = Math.Min(realizationRect.Height, 4000);
             minY = realizationRect.Top - 250;
             maxY = realizationRect.Top + clampedHeight + 250;
+        }
+        else if (realizationRect.Height == 0 && (realizationRect.Top < -1 || realizationRect.Top > state.ContainerHeight + 1))
+        {
+            // Empty off-screen realization rect for a non-visible group: realize nothing.
+            return new Size(containerWidth, Math.Max(0, state.ContainerHeight));
         }
         else
         {

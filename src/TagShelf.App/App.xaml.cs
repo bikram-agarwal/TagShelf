@@ -27,6 +27,32 @@ public partial class App : Application
         // A later launch of TagShelf on this library asks this window to come forward instead of opening a second one.
         var window = _mainWindow;
         SingleInstanceGuard.ListenForActivation(() => window.DispatcherQueue.TryEnqueue(() => BringToFront(window)));
+
+        // Opt in to Windows' "Automatically save my restartable apps and restart them when I sign back in" feature.
+        // Skip crash/hang auto-restarts so TagShelf's crash recovery banner stays intact and never crash-loops.
+        RegisterForWindowsRestart();
+    }
+
+    private static void RegisterForWindowsRestart()
+    {
+        const uint restartNoCrash = 0x1;
+        const uint restartNoHang = 0x2;
+        try
+        {
+            int hresult = RegisterApplicationRestart("--restarted", restartNoCrash | restartNoHang);
+            if (hresult == 0)
+            {
+                DiagnosticLog.Verbose("App", "Registered with Windows Application Restart.");
+            }
+            else
+            {
+                DiagnosticLog.Warn("App", $"RegisterApplicationRestart returned HRESULT 0x{hresult:X8}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Warn("App", "Failed to register with Windows Application Restart.", ex);
+        }
     }
 
     private static void BringToFront(Window window)
@@ -41,6 +67,9 @@ public partial class App : Application
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int RegisterApplicationRestart(string pwzCommandline, uint dwFlags);
 
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs args)
     {

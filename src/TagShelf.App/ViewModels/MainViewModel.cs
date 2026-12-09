@@ -107,6 +107,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ActiveFilterChip> ActiveFilterChips { get; } = [];
     public bool HasActiveFilterChips => ActiveFilterChips.Count > 0;
     public bool HasMultipleFilterChips => ActiveFilterChips.Count > 1;
+    public bool ShowFilteredResultCount =>
+        HasMultipleFilterChips ||
+        (HasActiveFilterChips && (KindFilterIndex != 0 || !string.IsNullOrWhiteSpace(MediaSearchQuery)));
+    public string FilteredResultCountText =>
+        $"{MediaItems.Count:N0} {(MediaItems.Count == 1 ? Strings.WordFileSingular : Strings.WordFilePlural)}";
     public ObservableCollection<MediaItemViewModel> MediaItems { get; } = [];
     public ObservableCollection<MediaGroup> GroupedMediaItems { get; } = [];
     public ObservableCollection<InspectorTagChip> InspectorTags { get; } = [];
@@ -187,6 +192,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (!SetProperty(ref field, value)) return;
+            OnPropertyChanged(nameof(ShowFilteredResultCount));
             if (_gridRefreshSuspended) return;
 
             _searchDebounceTimer.Stop();
@@ -216,6 +222,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     _database?.SaveSettings(Settings);
                 }
                 OnPropertyChanged(nameof(IsVideosFilterActive));
+                OnPropertyChanged(nameof(ShowFilteredResultCount));
                 if (clamped != 2 && SortOrderIndex == 4)
                 {
                     SortOrderIndex = 0; // Reset Duration sort when leaving Videos filter
@@ -564,6 +571,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SortOrderIndex = 0;
         }
 
+        MediaItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(FilteredResultCountText));
         _watcher.ChangesDetected += OnExternalChangesDetected;
         _gridRefreshSuspended = false;
     }
@@ -672,6 +680,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsUntaggedSelected));
         OnPropertyChanged(nameof(HasActiveFilterChips));
         OnPropertyChanged(nameof(HasMultipleFilterChips));
+        OnPropertyChanged(nameof(ShowFilteredResultCount));
+        OnPropertyChanged(nameof(FilteredResultCountText));
     }
 
     private void PersistNavigationState()
