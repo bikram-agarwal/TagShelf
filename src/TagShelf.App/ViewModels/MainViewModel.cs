@@ -298,6 +298,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsFlatUniformGridVisible));
                 OnPropertyChanged(nameof(IsFlatGeometryGridVisible));
                 OnPropertyChanged(nameof(IsGroupedGridVisible));
+                OnPropertyChanged(nameof(ShowSectionDotRail));
             }
         }
     }
@@ -338,6 +339,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsFlatUniformGridVisible => HasRoots && !IsGrouped && !IsGeometryLayout;
     public bool IsFlatGeometryGridVisible => HasRoots && !IsGrouped && IsGeometryLayout;
     public bool IsGroupedGridVisible => HasRoots && IsGrouped;
+    public bool ShowSectionDotRail => IsGroupedGridVisible && GroupedMediaItems.Count >= 2;
 
     public string LayoutStyleGlyph => LayoutStyle switch
     {
@@ -453,6 +455,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsFlatUniformGridVisible));
                 OnPropertyChanged(nameof(IsFlatGeometryGridVisible));
                 OnPropertyChanged(nameof(IsGroupedGridVisible));
+                OnPropertyChanged(nameof(ShowSectionDotRail));
             }
         }
     }
@@ -572,6 +575,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         MediaItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(FilteredResultCountText));
+        GroupedMediaItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowSectionDotRail));
         _watcher.ChangesDetected += OnExternalChangesDetected;
         _gridRefreshSuspended = false;
     }
@@ -2217,6 +2221,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RebuildFolderTree()
     {
+        var expandedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectExpandedFolderPaths(FolderTreeRoots, expandedPaths);
+
         FolderTreeRoots.Clear();
         var directCounts = _database.GetFolderFileCounts();
 
@@ -2232,7 +2239,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var rootNode = new FolderTreeNode
             {
                 Name = root.DisplayName,
-                FullPath = rootPath
+                FullPath = rootPath,
+                IsExpanded = expandedPaths.Contains(rootPath)
             };
 
             var nodeMap = new Dictionary<string, FolderTreeNode>(StringComparer.OrdinalIgnoreCase)
@@ -2258,7 +2266,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                         childNode = new FolderTreeNode
                         {
                             Name = segment,
-                            FullPath = currentPath
+                            FullPath = currentPath,
+                            IsExpanded = expandedPaths.Contains(currentPath)
                         };
                         nodeMap[currentPath] = childNode;
                         parentNode.Children.Add(childNode);
@@ -2272,6 +2281,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         FolderTreeRebuilt?.Invoke();
+    }
+
+    private static void CollectExpandedFolderPaths(IEnumerable<FolderTreeNode> nodes, HashSet<string> expandedPaths)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.IsExpanded)
+            {
+                expandedPaths.Add(node.FullPath);
+            }
+            if (node.Children.Count > 0)
+            {
+                CollectExpandedFolderPaths(node.Children, expandedPaths);
+            }
+        }
     }
 
     private bool IsPathWithinAnyRoot(string folderPath)

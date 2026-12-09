@@ -867,6 +867,8 @@
                 <ScrollViewer x:Name="GroupedMediaScrollViewer" Grid.Row="2" Padding="10,4,10,12"
                               VerticalScrollBarVisibility="Visible"
                               Background="Transparent"
+                              ViewChanged="GroupedMediaScrollViewer_ViewChanged"
+                              SizeChanged="GroupedMediaScrollViewer_SizeChanged"
                               Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsGroupedGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater x:Name="GroupedSectionsRepeater" ItemsSource="{x:Bind ViewModel.GroupedMediaItems, Mode=OneWay}">
@@ -925,6 +927,96 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
                 </ScrollViewer>
+
+                <!-- Floating Section Indicator Dot Rail (right edge beside scrollbar, visible when grouping has 2+ groups) -->
+                <Grid Grid.Row="2" Canvas.ZIndex="10"
+                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Margin="0,0,16,0"
+                      Visibility="{x:Bind ViewModel.ShowSectionDotRail, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Instant floating label shown to the left of the rail on hover or vertical scrub -->
+                    <Border x:Name="SectionDotScrubLabel" Grid.Column="0"
+                            Margin="0,0,8,0" Padding="10,5" CornerRadius="8"
+                            VerticalAlignment="Top" IsHitTestVisible="False"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            Shadow="{StaticResource SharedFlyoutShadow}" Translation="0,0,16">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="SectionDotScrubLabelTransform" />
+                        </Border.RenderTransform>
+                        <TextBlock x:Name="SectionDotScrubLabelText"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </Border>
+
+                    <Grid x:Name="SectionDotRail" Grid.Column="1"
+                          MaxHeight="420" Opacity="0.45" Background="Transparent"
+                          PointerEntered="SectionDotRail_PointerEntered"
+                          PointerExited="SectionDotRail_PointerExited"
+                          PointerPressed="SectionDotRail_PointerPressed"
+                          PointerMoved="SectionDotRail_PointerMoved"
+                          PointerReleased="SectionDotRail_PointerReleased"
+                          PointerCaptureLost="SectionDotRail_PointerCaptureLost">
+                        <Grid.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.4" />
+                        </Grid.OpacityTransition>
+
+                        <!-- Subtle translucent pill backdrop that fades in on hover -->
+                        <Border x:Name="SectionDotRailBackdrop"
+                                CornerRadius="12" Opacity="0" IsHitTestVisible="False"
+                                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                Shadow="{StaticResource SharedFlyoutShadow}" Translation="0,0,16">
+                            <Border.OpacityTransition>
+                                <ScalarTransition Duration="0:0:0.4" />
+                            </Border.OpacityTransition>
+                        </Border>
+
+                        <ScrollViewer x:Name="SectionDotRailScrollViewer"
+                                      Padding="4,6"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      ZoomMode="Disabled">
+                            <ItemsRepeater x:Name="SectionDotRailRepeater"
+                                           ItemsSource="{x:Bind ViewModel.GroupedMediaItems, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Orientation="Vertical" Spacing="2" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:MediaGroup">
+                                        <Grid Width="16" MinHeight="14" Padding="0,3" Background="Transparent"
+                                              Tag="{x:Bind}"
+                                              PointerEntered="SectionDot_PointerEntered"
+                                              PointerExited="SectionDot_PointerExited">
+                                            <Grid Width="6" Height="{x:Bind DotHeight, Mode=OneWay}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  CenterPoint="3,3,0">
+                                                <Grid.ScaleTransition>
+                                                    <Vector3Transition Duration="0:0:0.12" />
+                                                </Grid.ScaleTransition>
+                                                <Border CornerRadius="3"
+                                                        Background="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Opacity="0.55" />
+                                                <Border CornerRadius="3"
+                                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        Opacity="{x:Bind ActiveDotOpacity, Mode=OneWay}">
+                                                    <Border.OpacityTransition>
+                                                        <ScalarTransition Duration="0:0:0.15" />
+                                                    </Border.OpacityTransition>
+                                                </Border>
+                                            </Grid>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
             </Grid>
             </Border>
 

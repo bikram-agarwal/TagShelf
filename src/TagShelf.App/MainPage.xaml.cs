@@ -165,6 +165,10 @@ public sealed partial class MainPage : Page
         ViewModel.LightboxItemAutoAdvanced += OnLightboxItemAutoAdvanced;
         ViewModel.LightboxCloseRequested += OnLightboxCloseRequested;
         ViewModel.SelectionAutoAdvanced += OnSelectionAutoAdvanced;
+        ViewModel.GroupedMediaItems.CollectionChanged += (_, _) =>
+        {
+            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+        };
 
         LoadCustomPanCursors();
         ApplySavedSidebarLayout();
@@ -173,6 +177,18 @@ public sealed partial class MainPage : Page
         VideoPlaybackSpeedHelper.Attach(InspectorVideoTransportControls, InspectorVideoPlayer);
 
         RootGrid.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(RootGrid_PreviewKeyDown), handledEventsToo: true);
+
+        // Global F1 accelerator on Page so Help opens even when focus is null (e.g. clicking a non-focusable
+        // tile/backdrop or empty grid space). Hidden placement avoids WinUI's phantom accelerator tooltips.
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        var helpAccelerator = new KeyboardAccelerator { Key = VirtualKey.F1 };
+        helpAccelerator.Invoked += async (_, accArgs) =>
+        {
+            if (DialogBackdropScrim.Visibility == Visibility.Visible) return;
+            accArgs.Handled = true;
+            await OpenSettingsDialogAsync(initialTabIndex: 2);
+        };
+        KeyboardAccelerators.Add(helpAccelerator);
         CenterPaneGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(CenterPaneGrid_PointerWheelChanged), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(LightboxZoomViewer_PointerPressed), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(LightboxZoomViewer_PointerReleased), handledEventsToo: true);
@@ -952,6 +968,19 @@ public sealed partial class MainPage : Page
                         ShowFilePropertiesDialog(propertiesTarget.FilePath);
                     }
                     return;
+                case VirtualKey.F2:
+                    args.Handled = true;
+                    if (args.KeyStatus.RepeatCount <= 1 && ViewModel.LightboxItem is { } renameTarget)
+                    {
+                        if (ViewModel.IsWriting)
+                        {
+                            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+                            return;
+                        }
+                        await FlushDeferredLightboxVideoEditAsync();
+                        await ShowRenameDialogForItemsAsync(new[] { renameTarget }, renameTarget);
+                    }
+                    return;
                 case VirtualKey.Delete:
                     args.Handled = true;
                     if (ViewModel.LightboxItem is { } lightboxTarget && !ViewModel.IsWriting)
@@ -1062,6 +1091,22 @@ public sealed partial class MainPage : Page
                     if (args.KeyStatus.RepeatCount <= 1)
                     {
                         ShowPropertiesForItems(ViewModel.SelectedMediaItems.ToList());
+                    }
+                    return;
+                case VirtualKey.F2:
+                    args.Handled = true;
+                    if (args.KeyStatus.RepeatCount <= 1)
+                    {
+                        if (ViewModel.IsWriting)
+                        {
+                            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+                            return;
+                        }
+                        var renameTargets = ViewModel.SelectedMediaItems.ToList();
+                        if (renameTargets.Count > 0)
+                        {
+                            await ShowRenameDialogForItemsAsync(renameTargets, ViewModel.PrimarySelectedItem ?? renameTargets[0]);
+                        }
                     }
                     return;
                 case VirtualKey.Delete:
@@ -1469,6 +1514,7 @@ public sealed partial class MainPage : Page
         if (sender is Button { Tag: MediaGroup group })
         {
             ViewModel.ToggleGroupExpanded(group);
+            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
         }
     }
 
@@ -1641,6 +1687,315 @@ public sealed partial class MainPage : Page
     }
 
     private void MediaGridView_Loaded(object sender, RoutedEventArgs args) => SyncFlatGridItemSize();
+
+    // ───────────────────────────── Section Indicator Dot Rail ─────────────────────────────
+    private MediaGroup? _activeSectionGroup;
+    private bool _isScrubbingSectionRail;
+    private bool _isPointerOverSectionRail;
+    private int _lastScrubbedSectionIndex = -1;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _sectionRailFadeTimer;
+
+    private void WakeSectionDotRail()
+    {
+        if (!ViewModel.ShowSectionDotRail) return;
+        SectionDotRail.Opacity = 1.0;
+        SectionDotRailBackdrop.Opacity = 1.0;
+
+        if (_sectionRailFadeTimer is null)
+        {
+            _sectionRailFadeTimer = DispatcherQueue.CreateTimer();
+            // Matches AutoHideScrollBarHelper's 1.2s delay + 400ms ScalarTransition so both fade in sync.
+            _sectionRailFadeTimer.Interval = TimeSpan.FromSeconds(1.2);
+            _sectionRailFadeTimer.IsRepeating = false;
+            _sectionRailFadeTimer.Tick += (_, _) =>
+            {
+                if (_isPointerOverSectionRail || _isScrubbingSectionRail) return;
+                SectionDotRail.Opacity = 0.45;
+                SectionDotRailBackdrop.Opacity = 0.0;
+            };
+        }
+
+        _sectionRailFadeTimer.Stop();
+        if (!_isPointerOverSectionRail && !_isScrubbingSectionRail)
+        {
+            _sectionRailFadeTimer.Start();
+        }
+    }
+
+    private void SectionDotRail_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        _isPointerOverSectionRail = true;
+        WakeSectionDotRail();
+    }
+
+    private void SectionDotRail_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        _isPointerOverSectionRail = false;
+        if (!_isScrubbingSectionRail)
+        {
+            SectionDotScrubLabel.Visibility = Visibility.Collapsed;
+            _sectionRailFadeTimer?.Stop();
+            _sectionRailFadeTimer?.Start();
+        }
+    }
+
+    private void GroupedMediaScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
+    {
+        if (!_isScrubbingSectionRail)
+        {
+            UpdateActiveSectionDotFromScroll();
+        }
+    }
+
+    private void GroupedMediaScrollViewer_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (args.NewSize.Height > 0)
+        {
+            SectionDotRail.MaxHeight = Math.Clamp(args.NewSize.Height - 48, 120, 460);
+        }
+        if (!_isScrubbingSectionRail)
+        {
+            UpdateActiveSectionDotFromScroll();
+        }
+    }
+
+    private void ShowSectionDotFloatingLabel(string text, FrameworkElement anchorDot)
+    {
+        SectionDotScrubLabelText.Text = text;
+        SectionDotScrubLabel.Visibility = Visibility.Visible;
+
+        var dotPos = anchorDot.TransformToVisual(SectionDotRail).TransformPoint(new Point(0, 0));
+        double dotCenterY = dotPos.Y + (anchorDot.ActualHeight / 2.0);
+        double labelHeight = SectionDotScrubLabel.ActualHeight > 0 ? SectionDotScrubLabel.ActualHeight : 28.0;
+        double maxY = Math.Max(0, SectionDotRail.ActualHeight - labelHeight);
+        SectionDotScrubLabelTransform.Y = Math.Clamp(dotCenterY - (labelHeight / 2.0), 0, maxY);
+    }
+
+    private void SectionDot_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Grid { Children.Count: > 0 } dotHost && dotHost.Children[0] is FrameworkElement dotVisual)
+        {
+            float halfHeight = (float)Math.Max(3, dotVisual.ActualHeight / 2.0);
+            dotVisual.CenterPoint = new System.Numerics.Vector3(3f, halfHeight, 0f);
+            dotVisual.Scale = new System.Numerics.Vector3(1.35f, 1.35f, 1f);
+
+            if (!_isScrubbingSectionRail && dotHost.Tag is MediaGroup group)
+            {
+                ShowSectionDotFloatingLabel(group.HeaderText, dotHost);
+            }
+        }
+    }
+
+    private void SectionDot_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Grid { Children.Count: > 0 } dotHost && dotHost.Children[0] is FrameworkElement dotVisual)
+        {
+            dotVisual.Scale = new System.Numerics.Vector3(1f, 1f, 1f);
+        }
+        if (!_isScrubbingSectionRail)
+        {
+            SectionDotScrubLabel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void SectionDotRail_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        var props = args.GetCurrentPoint(SectionDotRail).Properties;
+        if (!props.IsLeftButtonPressed || !ViewModel.ShowSectionDotRail) return;
+
+        args.Handled = true;
+        _isScrubbingSectionRail = true;
+        _lastScrubbedSectionIndex = -1;
+        WakeSectionDotRail();
+        SectionDotRail.CapturePointer(args.Pointer);
+
+        int targetIndex = ResolveSectionDotIndexFromPointer(args);
+        if (targetIndex >= 0)
+        {
+            _lastScrubbedSectionIndex = targetIndex;
+            ScrollToSectionGroup(targetIndex, disableAnimation: false, autoExpand: true);
+        }
+    }
+
+    private void SectionDotRail_PointerMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isScrubbingSectionRail || !ViewModel.ShowSectionDotRail) return;
+
+        args.Handled = true;
+        int targetIndex = ResolveSectionDotIndexFromPointer(args);
+        if (targetIndex < 0 || targetIndex >= ViewModel.GroupedMediaItems.Count) return;
+
+        if (SectionDotRailRepeater.TryGetElement(targetIndex) is FrameworkElement dotHost)
+        {
+            ShowSectionDotFloatingLabel(ViewModel.GroupedMediaItems[targetIndex].HeaderText, dotHost);
+        }
+        else
+        {
+            SectionDotScrubLabelText.Text = ViewModel.GroupedMediaItems[targetIndex].HeaderText;
+            SectionDotScrubLabel.Visibility = Visibility.Visible;
+        }
+
+        if (targetIndex != _lastScrubbedSectionIndex)
+        {
+            _lastScrubbedSectionIndex = targetIndex;
+            ScrollToSectionGroup(targetIndex, disableAnimation: true, autoExpand: false);
+        }
+    }
+
+    private void SectionDotRail_PointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isScrubbingSectionRail) return;
+        args.Handled = true;
+        int finalIndex = _lastScrubbedSectionIndex;
+        EndSectionRailScrub(args.Pointer);
+        if (finalIndex >= 0 && finalIndex < ViewModel.GroupedMediaItems.Count && !ViewModel.GroupedMediaItems[finalIndex].IsExpanded)
+        {
+            ScrollToSectionGroup(finalIndex, disableAnimation: false, autoExpand: true);
+        }
+    }
+
+    private void SectionDotRail_PointerCaptureLost(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isScrubbingSectionRail) return;
+        EndSectionRailScrub(pointer: null);
+    }
+
+    private void EndSectionRailScrub(Pointer? pointer)
+    {
+        _isScrubbingSectionRail = false;
+        _lastScrubbedSectionIndex = -1;
+        SectionDotScrubLabel.Visibility = Visibility.Collapsed;
+        if (pointer is not null)
+        {
+            try { SectionDotRail.ReleasePointerCapture(pointer); } catch { }
+        }
+        if (!_isPointerOverSectionRail)
+        {
+            _sectionRailFadeTimer?.Stop();
+            _sectionRailFadeTimer?.Start();
+        }
+    }
+
+    private int ResolveSectionDotIndexFromPointer(PointerRoutedEventArgs args)
+    {
+        int count = ViewModel.GroupedMediaItems.Count;
+        if (count == 0) return -1;
+
+        double yInRepeater = args.GetCurrentPoint(SectionDotRailRepeater).Position.Y;
+        int bestIndex = 0;
+        double bestDistance = double.MaxValue;
+
+        for (int index = 0; index < count; index++)
+        {
+            if (SectionDotRailRepeater.TryGetElement(index) is not FrameworkElement dotElement) continue;
+            var topLeft = dotElement.TransformToVisual(SectionDotRailRepeater).TransformPoint(new Point(0, 0));
+            double centerY = topLeft.Y + (dotElement.ActualHeight / 2.0);
+            double distance = Math.Abs(yInRepeater - centerY);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                bestIndex = index;
+            }
+        }
+
+        return bestIndex;
+    }
+
+    private void ScrollToSectionGroup(int index, bool disableAnimation, bool autoExpand)
+    {
+        if (index < 0 || index >= ViewModel.GroupedMediaItems.Count) return;
+
+        var group = ViewModel.GroupedMediaItems[index];
+        SetActiveSectionGroup(index);
+
+        if (autoExpand && !group.IsExpanded)
+        {
+            ViewModel.ToggleGroupExpanded(group);
+            // Wait one layout pass so the newly expanded section is measured before scrolling it into view.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!ViewModel.ShowSectionDotRail) return;
+                int currentIndex = ViewModel.GroupedMediaItems.IndexOf(group);
+                if (currentIndex < 0) return;
+
+                GroupedSectionsRepeater.UpdateLayout();
+                if (GroupedSectionsRepeater.TryGetElement(currentIndex) is not FrameworkElement expandedElement) return;
+                var topPoint = expandedElement.TransformToVisual(GroupedSectionsRepeater).TransformPoint(new Point(0, 0));
+                double maxOffset = Math.Max(0, GroupedMediaScrollViewer.ScrollableHeight);
+                double targetOffset = Math.Clamp(topPoint.Y, 0, maxOffset);
+                SetActiveSectionGroup(currentIndex);
+                GroupedMediaScrollViewer.ChangeView(null, targetOffset, null, disableAnimation);
+            });
+            return;
+        }
+
+        if (GroupedSectionsRepeater.TryGetElement(index) is not FrameworkElement sectionElement) return;
+
+        var top = sectionElement.TransformToVisual(GroupedSectionsRepeater).TransformPoint(new Point(0, 0));
+        double maxScroll = Math.Max(0, GroupedMediaScrollViewer.ScrollableHeight);
+        double offset = Math.Clamp(top.Y, 0, maxScroll);
+        GroupedMediaScrollViewer.ChangeView(null, offset, null, disableAnimation);
+    }
+
+    private void UpdateActiveSectionDotFromScroll()
+    {
+        if (!ViewModel.ShowSectionDotRail || ViewModel.GroupedMediaItems.Count == 0) return;
+
+        double viewportTop = GroupedMediaScrollViewer.VerticalOffset;
+        double viewportBottom = viewportTop + Math.Max(1.0, GroupedMediaScrollViewer.ViewportHeight);
+        int firstVisibleExpandedIndex = -1;
+        int fallbackTopmostIndex = 0;
+        int count = ViewModel.GroupedMediaItems.Count;
+
+        for (int index = 0; index < count; index++)
+        {
+            if (GroupedSectionsRepeater.TryGetElement(index) is not FrameworkElement sectionElement) continue;
+            var topPoint = sectionElement.TransformToVisual(GroupedSectionsRepeater).TransformPoint(new Point(0, 0));
+            double sectionTop = topPoint.Y;
+            double sectionBottom = sectionTop + sectionElement.ActualHeight;
+
+            if (sectionTop <= viewportTop + 28.0)
+            {
+                fallbackTopmostIndex = index;
+            }
+
+            if (firstVisibleExpandedIndex < 0 &&
+                ViewModel.GroupedMediaItems[index].IsExpanded &&
+                sectionBottom > viewportTop + 28.0 &&
+                sectionTop < viewportBottom)
+            {
+                firstVisibleExpandedIndex = index;
+            }
+
+            if (sectionTop >= viewportBottom)
+            {
+                break;
+            }
+        }
+
+        SetActiveSectionGroup(firstVisibleExpandedIndex >= 0 ? firstVisibleExpandedIndex : fallbackTopmostIndex);
+    }
+
+    private void SetActiveSectionGroup(int activeIndex)
+    {
+        if (activeIndex < 0 || activeIndex >= ViewModel.GroupedMediaItems.Count) return;
+
+        var nextActive = ViewModel.GroupedMediaItems[activeIndex];
+        if (ReferenceEquals(_activeSectionGroup, nextActive)) return;
+
+        if (_activeSectionGroup is not null)
+        {
+            _activeSectionGroup.IsActiveSection = false;
+        }
+        _activeSectionGroup = nextActive;
+        _activeSectionGroup.IsActiveSection = true;
+
+        if (SectionDotRailScrollViewer.ScrollableHeight > 0.5 &&
+            SectionDotRailRepeater.TryGetElement(activeIndex) is FrameworkElement dotElement)
+        {
+            dotElement.StartBringIntoView();
+        }
+    }
 
     // The grid follows what is typed after a short pause; Enter says "now".
     private void MediaSearchBox_KeyDown(object sender, KeyRoutedEventArgs args)
@@ -3943,6 +4298,12 @@ public sealed partial class MainPage : Page
         if (targets.Count == 0) return;
 
         var primaryTarget = _contextMenuTarget ?? ViewModel.PrimarySelectedItem ?? targets[0];
+        await ShowRenameDialogForItemsAsync(targets, primaryTarget);
+    }
+
+    private async Task ShowRenameDialogForItemsAsync(IReadOnlyList<MediaItemViewModel> targets, MediaItemViewModel primaryTarget)
+    {
+        if (targets.Count == 0) return;
 
         if (targets.Count == 1)
         {
@@ -5071,12 +5432,19 @@ public sealed partial class MainPage : Page
         return rootStack;
     }
 
+    private double? _cachedSettingsTabHeight;
+
     private async void SettingsButton_Click(object sender, RoutedEventArgs args)
+    {
+        await OpenSettingsDialogAsync(initialTabIndex: 1);
+    }
+
+    private async Task OpenSettingsDialogAsync(int initialTabIndex = 1)
     {
         CloseAppearancePanel();
         Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
         ContentDialog? settingsDialog = null;
-        int currentTabIndex = 1;
+        int currentTabIndex = Math.Clamp(initialTabIndex, 0, 3);
         bool openDiagnosticsAfterClose = false;
 
         void RequestOpenDiagnostics()
@@ -5139,13 +5507,17 @@ public sealed partial class MainPage : Page
             Child = tabGrid
         };
 
-        double modalContentHeight = Math.Max(360, GetAdaptiveDialogMaxHeight() - 170);
+        double maxModalContentHeight = Math.Max(340.0, GetAdaptiveDialogMaxHeight() - 180.0);
+        double modalContentWidth = Math.Min(612, Math.Max(420, RootGrid.ActualWidth - 96));
         var libraryTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var helpTabHost = new Grid();
         var aboutTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var settingsTabHost = new Grid();
 
-        var contentHost = new Grid { MinWidth = 540, Height = modalContentHeight, Margin = new Thickness(0, 14, 0, 0) };
+        double initialContentHeight = _cachedSettingsTabHeight.HasValue
+            ? Math.Min(_cachedSettingsTabHeight.Value, maxModalContentHeight)
+            : Math.Min(700.0, maxModalContentHeight);
+        var contentHost = new Grid { Width = modalContentWidth, Height = initialContentHeight, Margin = new Thickness(0, 14, 0, 0) };
         contentHost.Children.Add(libraryTabView);
         contentHost.Children.Add(settingsTabHost);
         contentHost.Children.Add(helpTabHost);
@@ -5186,15 +5558,57 @@ public sealed partial class MainPage : Page
             helpTabHost.Children.Add(BuildHelpTabContent());
             aboutTabView.Content = BuildAboutTabContent();
             settingsTabHost.Children.Clear();
-            settingsTabHost.Children.Add(BuildSettingsTabContent(
+            var settingsElement = BuildSettingsTabContent(
                 theme =>
                 {
                     if (settingsDialog is not null) settingsDialog.RequestedTheme = theme;
                     Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
                     RebuildDialogTabs();
                 },
-                RequestOpenDiagnostics));
+                RequestOpenDiagnostics);
+            settingsTabHost.Children.Add(settingsElement);
+
+            // Size all 4 tabs to the Settings tab's exact laid-out height once it enters the live visual tree.
+            // VerticalAlignment.Top prevents ScrollViewer from stretching settingsInner to fill contentHost.Height.
+            // When opening directly on another tab (e.g. F1 -> Help) before the height is cached, briefly keep
+            // settingsTabHost Visible at Opacity=0 so WinUI lays out settingsInner immediately on open.
+            bool measuringHiddenSettings = currentTabIndex != 1 && !_cachedSettingsTabHeight.HasValue;
+            if (settingsElement is ScrollViewer { Content: FrameworkElement settingsInner })
+            {
+                settingsInner.VerticalAlignment = VerticalAlignment.Top;
+                void SyncDialogHeightToSettings()
+                {
+                    if (settingsInner.ActualHeight > 100)
+                    {
+                        double natural = Math.Ceiling(settingsInner.ActualHeight) + 2.0;
+                        _cachedSettingsTabHeight = natural;
+                        double target = Math.Min(natural, maxModalContentHeight);
+                        if (Math.Abs(contentHost.Height - target) > 1.0)
+                        {
+                            contentHost.Height = target;
+                        }
+                        if (measuringHiddenSettings)
+                        {
+                            measuringHiddenSettings = false;
+                            settingsTabHost.Opacity = 1.0;
+                            settingsTabHost.IsHitTestVisible = true;
+                            if (currentTabIndex != 1)
+                            {
+                                settingsTabHost.Visibility = Visibility.Collapsed;
+                            }
+                        }
+                    }
+                }
+                settingsInner.Loaded += (_, _) => SyncDialogHeightToSettings();
+                settingsInner.SizeChanged += (_, _) => SyncDialogHeightToSettings();
+            }
             SelectTab(currentTabIndex);
+            if (measuringHiddenSettings)
+            {
+                settingsTabHost.Opacity = 0.0;
+                settingsTabHost.IsHitTestVisible = false;
+                settingsTabHost.Visibility = Visibility.Visible;
+            }
         }
 
         libraryTabBtn.Click += (_, _) => SelectTab(0);
@@ -5653,7 +6067,7 @@ public sealed partial class MainPage : Page
             PlaceholderText = Strings.HelpSearchPlaceholder,
             Margin = new Thickness(0, 0, 0, 10)
         };
-        var resultsStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 4, 6) };
+        var resultsStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 10, 24) };
 
         static TextBlock CreateFormattedTextBlock(string text, Style baseStyle)
         {
@@ -5859,14 +6273,51 @@ public sealed partial class MainPage : Page
                 if (matchingItems.Count == 0 && !introMatches) continue;
                 renderedSections++;
 
-                var sectionStack = new StackPanel { Spacing = 6 };
-                sectionStack.Children.Add(new TextBlock
+                bool categoryExpanded = isSearching || renderedSections == 1;
+                var categoryChevron = new FontIcon
+                {
+                    Glyph = categoryExpanded ? "\uE70D" : "\uE76C",
+                    FontSize = 10,
+                    Foreground = secondaryTextBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var categoryHeaderRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8
+                };
+                categoryHeaderRow.Children.Add(categoryChevron);
+                categoryHeaderRow.Children.Add(new TextBlock
                 {
                     Text = section.Title,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = secondaryTextBrush,
-                    Margin = new Thickness(2, 0, 0, 0)
+                    VerticalAlignment = VerticalAlignment.Center
                 });
+                if (matchingItems.Count > 0)
+                {
+                    categoryHeaderRow.Children.Add(new TextBlock
+                    {
+                        Text = $"({matchingItems.Count})",
+                        Style = captionStyle,
+                        Foreground = secondaryTextBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+
+                var categoryHeaderButton = new Button
+                {
+                    Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(6, 5, 6, 5),
+                    CornerRadius = new CornerRadius(6),
+                    UseSystemFocusVisuals = false,
+                    Content = categoryHeaderRow
+                };
+
+                var sectionStack = new StackPanel { Spacing = 6 };
+                sectionStack.Children.Add(categoryHeaderButton);
 
                 var cardStack = new StackPanel();
                 bool hasRow = false;
@@ -5962,14 +6413,24 @@ public sealed partial class MainPage : Page
                     hasRow = true;
                 }
 
-                sectionStack.Children.Add(new Border
+                var cardBorder = new Border
                 {
                     Background = cardBackgroundBrush,
                     BorderBrush = cardStrokeBrush,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(10),
+                    Visibility = categoryExpanded ? Visibility.Visible : Visibility.Collapsed,
                     Child = cardStack
-                });
+                };
+
+                categoryHeaderButton.Click += (_, _) =>
+                {
+                    categoryExpanded = !categoryExpanded;
+                    cardBorder.Visibility = categoryExpanded ? Visibility.Visible : Visibility.Collapsed;
+                    categoryChevron.Glyph = categoryExpanded ? "\uE70D" : "\uE76C";
+                };
+
+                sectionStack.Children.Add(cardBorder);
                 resultsStack.Children.Add(sectionStack);
             }
 

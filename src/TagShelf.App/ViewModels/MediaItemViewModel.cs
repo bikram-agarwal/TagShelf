@@ -477,6 +477,22 @@ public sealed class MediaGroup : ObservableObject
         }
     } = true;
 
+    public bool IsActiveSection
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(DotHeight));
+                OnPropertyChanged(nameof(ActiveDotOpacity));
+            }
+        }
+    }
+
+    public double DotHeight => IsActiveSection ? 16 : 6;
+    public double ActiveDotOpacity => IsActiveSection ? 1.0 : 0.0;
+
     public string ChevronGlyph => IsExpanded ? "\uE70D" : "\uE76C";
 
     public MediaGroup(string folderPath, string displayPath, string iconGlyph, TileSizing sizing, IEnumerable<MediaItemViewModel> items, string badgeText = "")

@@ -63,14 +63,14 @@
 ### How do sidebar filters work?
 - **All Media:** Shows every indexed photo and video across all library folders you've added to the app.
 - **Untagged:** Shows files that currently have no tags — useful for working through unorganized media.
-- **Tags:** Click a tag to filter by it. Hold `Ctrl` and click additional tags (or use the **•••** menu → **Add to active filter (AND)**) to show only files that have **all** selected tags. Click **×** on an active tag chip above the grid to remove it.
+- **Tags:** Click a tag to filter by it. Hold `Ctrl` and click additional tags, folders, or ratings (or use a tag's **•••** menu → **Add to active filter (AND)**) to combine filters. When multiple filters are active, the filter bar above the grid displays removable filter chips and the live filtered file count on the right. Click **×** on any chip (or **Clear**) to remove it.
 - **Folders:** Browse your library's folder hierarchy. By default, clicking a folder shows only direct files inside it (like Windows Explorer). Enable **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to include nested subfolders.
 - **Ratings:** Filter by `5★` down to `1★`, or **Unrated**.
 
 ### How do search, type, grouping, and sorting work?
 - **Search box:** Filters the current view live by filename or tag name.
 - **Type dropdown:** Narrow to **All types**, **Photos**, or **Videos**.
-- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Ratings**, or **Tag**. Click any group header to collapse or expand it.
+- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Ratings**, or **Tag**. Click any group header to collapse or expand it. When 2 or more groups are visible, a floating **Section Indicator Dot Rail** appears on the right edge — hover any dot for an instant group preview, click to jump directly to that group (auto-expanding it if collapsed), or drag vertically to scrub across groups.
 - **Sort dropdown & direction button:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (available when **Videos** is selected), or **Size**.
 - **Top-right sort chips:** When sorting by a non-name field, thumbnails display the sort value at the top-right. In **Card view**, if your primary or secondary card label already displays that exact same field, the redundant top-right chip is hidden automatically.
 
@@ -78,15 +78,25 @@
 
 | Shortcut | Action |
 |---|---|
+| `F1` | Open Help |
+| `Arrow keys` *(grid)* | Move selection across thumbnails |
 | `Ctrl+A` | Select all visible items in the current view |
-| `Ctrl+Click` (media) | Toggle individual files in selection |
-| `Shift+Click` (media) | Select a continuous range of files |
+| `Ctrl+Click` *(media)* | Toggle individual files in selection |
+| `Shift+Click` *(media)* | Select a continuous range of files |
 | `Click empty space` | Deselect all files |
-| `Ctrl+Click` (sidebar tag) | Add/remove tag in active multi-tag AND filter |
-| `Ctrl+Scroll` (grid) | Increase or decrease thumbnail size (grid density) |
+| `Ctrl+Click` *(sidebar filter)* | Combine filters (tags, folder, untagged, rating) |
+| `Ctrl+Scroll` *(grid)* | Increase or decrease thumbnail size (grid density) |
+| `Drag & Drop` *(media ↔ tag)* | Drag files onto a sidebar tag (or a tag onto files) to add it |
+| `T` | Edit tags (selected files in grid, or current file in Lightbox) |
+| `0` – `5` | Clear rating (`0`) or set `1★`–`5★` (selection or Lightbox) |
+| `F2` | Rename file(s) (batch rename on multi-select; current file in Lightbox) |
+| `i` | Open Windows Properties (selection in grid; current file in Lightbox) |
+| `Delete` | Move selected file(s) (or current Lightbox file) to Recycle Bin |
 | `Double-click` / `Enter` | Open selected media in Lightbox (or default app) |
-| `Left` / `Right` / `Scroll` (lightbox) | Previous / Next item |
-| `Ctrl+Scroll` (lightbox) | Zoom in / out |
+| `Space` *(Lightbox video)* | Play / pause video (or replay when finished) |
+| `Left` / `Right` / `Scroll` *(Lightbox)* | Previous / Next item |
+| `Ctrl+Scroll` *(Lightbox)* | Zoom in / out (photos and videos) |
+| `Click + Drag` *(Lightbox, zoomed)* | Pan zoomed photo or video |
 | `Esc` | Close Lightbox or Appearance panel |
 | `Ctrl+Z` | Undo tag and rating edits |
 | `Ctrl+Y` / `Ctrl+Shift+Z` | Redo tag and rating edits |
@@ -119,24 +129,41 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 
 ## Built-in viewer (Lightbox)
 
+### How do I open and navigate media in the Lightbox?
 - **Open:** Double-click a thumbnail, press `Enter`, or click **View** in the Preview or context menu.
 - **Multi-select viewing:** If you have multiple files selected and click **View** (or press `Enter`), the lightbox scopes navigation to just your selected items (shown as `1 / N selected`).
 - **Navigate:** Use `Left` / `Right` arrow keys, the on-screen arrows, or scroll your mouse wheel.
-- **Zoom & Pan:** Switch between **Fit** and **100%** (1:1 pixels), use `Ctrl+Scroll` or the `+`/`-` buttons to zoom, and click-drag to pan when zoomed in.
+- **Video playback:** Press `Space` to play/pause (or replay after a video ends), and click the speed badge (`0.25×–2×`) on the transport bar to change playback speed (your chosen speed persists across videos).
+- **Quick actions:** Press `T` to edit tags, `0`–`5` to set/clear rating, `F2` to rename, `I` for Windows Properties, or `Delete` to recycle the current file.
 - **Close:** Press `Esc` or click **×**.
-- **Viewer preferences:** Open **Settings → Media Viewer** to configure double-click behavior (in-app viewer vs default Windows app), floating controls position (5 positions), and whether **Fit** mode upscales small images.
+
+### How do I zoom and pan inside the Lightbox?
+- Switch between **Fit** and **100%** (1:1 pixels) using the toolbar toggle.
+- Use `Ctrl+Scroll` or the `+`/`-` buttons to zoom in and out on both photos and videos.
+- Click and drag anywhere on the media to pan when zoomed in.
+
+### How can I customize Lightbox behavior?
+- Open **Settings → Media Viewer** to configure double-click behavior (in-app viewer vs. default Windows app), floating HUD controls position (5 positions), and whether **Fit** mode upscales small images.
 
 ---
 
 ## Settings & session state
 
-Open **Settings** from the gear icon in the title bar:
-- **Startup & Browsing:**
-  - **Remember last session on startup:** Restores your last active folder, tags, rating filter, grouping, and sort order when reopening TagShelf (falls back cleanly to **All Media** if a saved folder or tag no longer exists). Turn off to always start fresh on **All Media**.
-  - **Include subfolders when browsing folders:** Toggles whether clicking a folder in the sidebar shows only direct files or includes nested subfolders.
+### How does session restore work on startup?
+- Enable **Remember last session on startup** in **Settings → Startup & Browsing** to restore your last active folder, tags, rating filter, grouping, and sort order when reopening TagShelf (falls back cleanly to **All Media** if a saved folder or tag no longer exists).
+- TagShelf also registers with **Windows Application Restart** — if Windows' *"Automatically save my restartable apps and restart them when I sign back in"* setting is enabled, Windows automatically reopens TagShelf after an OS restart and resumes your last session.
+- Turn **Remember last session on startup** off to always start fresh on **All Media**.
+
+### How do I control subfolder browsing?
+- Toggle **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to choose whether clicking a folder in the sidebar shows only direct files or includes nested subfolders.
+
+### Where do I configure file watching, Date Modified, viewer options, and diagnostics?
+- **Files & Metadata:** Toggle **Preserve original Date Modified** (keeps original file timestamps intact when writing tags/ratings) and **Watch folders for external file changes** (auto-syncs changes made outside TagShelf).
 - **Media Viewer:** Configure double-click action, HUD controls position, and Fit mode scaling for small images.
-- **Files & Metadata:** Toggle **Preserve original Date Modified** and **Watch folders for external file changes**.
-- **Sidebar layout:** Drag the vertical splitters between panes, resize the Tags/Folders panels (or toggle **Fit** / **Fixed** sizing), and collapse/expand sidebar sections — all layout adjustments are saved automatically.
+- **Troubleshooting & Diagnostics:** Enable **Verbose diagnostic logging**, open the logs folder, export privacy-scrubbed diagnostic logs, or report a bug on GitHub.
+
+### Are my sidebar and pane sizes saved automatically?
+- Yes — drag the vertical splitters between panes, resize the Tags/Folders panels (or toggle **Fit** / **Fixed** sizing), and collapse or expand sidebar sections. All layout adjustments are saved automatically across sessions.
 
 ---
 

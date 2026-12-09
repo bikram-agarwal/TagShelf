@@ -28,7 +28,7 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 - **Windows Installer (`TagShelf-v*-win-x64-setup.exe`)** — Recommended self-contained installer with Start Menu shortcuts and uninstaller (no extra runtime needed; stores app data in `%LocalAppData%\TagShelf`).
 - **Portable Zip (`TagShelf-v*-win-x64-portable.zip`)** — Self-contained zero-install zip (no extra runtime needed; stores settings and cache in a local `Data\` folder next to `TagShelf.exe`).
-- **Lite Zip (`TagShelf-v*-win-x64-lite.zip`)** — Lightweight  framework-dependent zip for systems that already have the .NET Desktop Runtime and Windows App Runtime installed (also stores settings and cache locally in `Data\`).
+- **Lite Zip (`TagShelf-v*-win-x64-lite.zip`)** — Lightweight framework-dependent zip for systems that already have the .NET Desktop Runtime and Windows App Runtime installed (also stores settings and cache locally in `Data\`).
 
 > **Requirements:** Windows 11 (22H2 / build 22621+), 64-bit (`x64`).
 
@@ -38,13 +38,13 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 ### 🏷️ Native File Tagging & Ratings
 - **Writes directly to your files:** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever.
-- **Fast batch editing:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags or set star ratings across dozens of files at once — with a live combined file count and size banner (`N items selected • X.X MB`).
+- **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set star ratings (`0`–`5`), batch rename (`F2`), or drag files directly onto sidebar tags (or tags onto files).
 - **Global tag cleanup & renaming:** Spot a typo'd tag or decide to standardize a tag name across thousands of files? Hover any tag in the sidebar and click `•••` (or right-click) to combine tags with an AND filter, rename a tag globally across every file in one shot, or delete a stray tag from your entire library.
 - **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Reverses tag and rating writes directly on disk.
 - **Preserve Date Modified:** Keeps original file timestamps intact when editing tags or ratings (enabled by default).
 
 ### 🔍 Tag-First Browsing & Organization
-- **Sidebar navigation:** Jump straight into **All Media**, **Untagged**, **Tags** (sortable by Count or A–Z, searchable, with `Ctrl+Click` multi-tag AND filtering), **Folders** (with optional subfolder inclusion), or **Ratings** (`5★` down to `1★` + Unrated).
+- **Sidebar navigation & combinable filters:** Jump straight into **All Media**, **Untagged**, **Tags** (sortable by Count or A–Z, searchable), **Folders** (with optional subfolder inclusion), or **Ratings** (`5★` down to `1★` + Unrated). Hold `Ctrl+Click` to combine multiple filters (tags, folder, untagged, rating) with removable chips and a live filtered file count.
 - **Live search & filtering:** Filter instantaneously by filename or tag, and narrow by media type (**All types**, **Photos**, **Videos**).
 - **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag** (with collapsible sections).
 - **Sorting:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**.
@@ -63,14 +63,15 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 ### 🖼️ Built-In Immersive Viewer
 - **Smooth lightbox:** Open any photo or video in the full-window lightbox with smooth thumbnail-to-fullscreen morph transitions.
-- **Fit & 100% pan/zoom:** Toggle between Fit-to-window and 1:1 original size, zoom with `Ctrl+Scroll`, drag to pan, and step through images with arrow keys or mouse wheel.
+- **Fit & 100% pan/zoom:** Toggle between Fit-to-window and 1:1 original size, zoom photos and videos with `Ctrl+Scroll`, drag to pan, and step through media with arrow keys or mouse wheel.
+- **Video playback controls:** Play/pause/replay with `Space`, adjust playback speed (`0.25×–2×`), and tag (`T`), rate (`0`–`5`), rename (`F2`), or inspect Properties (`I`) right inside the viewer.
 - **Multi-select scoped viewing:** Open the viewer with multiple files selected to cycle cleanly through only your selected subset.
 - **Configurable HUD:** Dock the floating viewer controls to any of 5 screen positions.
 
 ### 🛡️ Safety & Windows Integration
 - **Large-batch guardrail:** Prompts for confirmation (defaulting to Cancel) before writing metadata across 50+ files at once, with a notice if any selected files are OneDrive online-only.
 - **OneDrive aware:** Displays cloud-only indicators and avoids accidentally hydrating online-only files during scans.
-- **Recycle Bin delete & Shell actions:** Rename files, open with any installed Windows app, reveal in File Explorer, copy filename/path, open multi-file Windows Properties, or move files safely to the Recycle Bin.
+- **Recycle Bin delete, Shell actions & Diagnostics:** Rename or batch-rename files (`F2`), open with any installed Windows app, reveal in File Explorer, copy filename/path, open single or multi-file Windows Properties (`I`), move files safely to the Recycle Bin, and export privacy-scrubbed diagnostic logs for bug reports.
 
 ---
 
