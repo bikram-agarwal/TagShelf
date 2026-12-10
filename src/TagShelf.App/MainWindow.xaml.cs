@@ -13,6 +13,8 @@ public sealed partial class MainWindow : Window
     private readonly MainPage _rootPage;
     private readonly TopFrameRowCover _topFrameRowCover;
     private int _appliedBackdropKind = -1;
+    private bool _isFlushingBeforeClose;
+    private bool _allowCloseAfterFlush;
 
     public MainWindow()
     {
@@ -48,6 +50,22 @@ public sealed partial class MainWindow : Window
         _topFrameRowCover = new TopFrameRowCover(this);
 
         _rootPage.AttachWindow(this);
+        AppWindow.Closing += async (_, args) =>
+        {
+            if (_allowCloseAfterFlush || !_rootPage.HasPendingDeferredEdits) return;
+            args.Cancel = true;
+            if (_isFlushingBeforeClose) return;
+            _isFlushingBeforeClose = true;
+            try
+            {
+                await _rootPage.FlushPendingEditsBeforeCloseAsync();
+            }
+            finally
+            {
+                _allowCloseAfterFlush = true;
+                Close();
+            }
+        };
         Closed += (_, _) =>
         {
             _topFrameRowCover.Dispose();

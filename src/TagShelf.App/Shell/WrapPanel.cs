@@ -38,8 +38,8 @@ public sealed class WrapPanel : Panel
             lineHeight = Math.Max(lineHeight, desired.Height);
         }
 
-        maxLineWidth = Math.Max(maxLineWidth, Math.Max(0, currentX - HorizontalSpacing));
-        double totalHeight = currentY + lineHeight;
+        maxLineWidth = Math.Ceiling(Math.Max(maxLineWidth, Math.Max(0, currentX - HorizontalSpacing)));
+        double totalHeight = Math.Ceiling(currentY + lineHeight);
         return new Size(maxLineWidth, totalHeight);
     }
 
@@ -52,7 +52,7 @@ public sealed class WrapPanel : Panel
         foreach (var child in Children)
         {
             var desired = child.DesiredSize;
-            if (currentX > 0 && currentX + desired.Width > finalSize.Width)
+            if (currentX > 0 && currentX + desired.Width > finalSize.Width + 1.0)
             {
                 currentX = 0;
                 currentY += lineHeight + VerticalSpacing;

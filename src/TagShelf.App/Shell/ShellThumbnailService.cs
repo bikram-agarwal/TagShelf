@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Media.Editing;
 using Windows.Storage;
@@ -162,11 +163,12 @@ public sealed class ShellThumbnailService
         return await completion.Task;
     }
 
-    public async Task<WriteableBitmap?> GetThumbnailAsync(
+    public async Task<ImageSource?> GetThumbnailAsync(
         string filePath,
         int size,
         bool isCloudOnly,
         DispatcherQueue dispatcher,
+        bool isVideo = false,
         CancellationToken cancellationToken = default)
     {
         var cacheKey = $"{size}|{filePath}";
@@ -179,11 +181,19 @@ public sealed class ShellThumbnailService
         try
         {
             var rawResult = await Task.Run(() => ExtractThumbnailPixels(filePath, size, isCloudOnly), cancellationToken);
-            if (rawResult is null) return null;
+            if (rawResult is null && !isCloudOnly)
+            {
+                // Transient lock or Shell cache invalidation right after a metadata write: retry once briefly.
+                await Task.Delay(250, cancellationToken);
+                rawResult = await Task.Run(() => ExtractThumbnailPixels(filePath, size, isCloudOnly), cancellationToken);
+            }
 
-            var (pixels, width, height) = rawResult.Value;
-            CachePixels(cacheKey, pixels, width, height);
-            return await CreateBitmapOnUiThreadAsync(dispatcher, pixels, width, height);
+            if (rawResult is not null)
+            {
+                var (pixels, width, height) = rawResult.Value;
+                CachePixels(cacheKey, pixels, width, height);
+                return await CreateBitmapOnUiThreadAsync(dispatcher, pixels, width, height);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -193,6 +203,14 @@ public sealed class ShellThumbnailService
         {
             _concurrencyGate.Release();
         }
+
+        // If Windows Shell has no cached thumbnail for an edited local video, extract a frame directly via MediaComposition.
+        if (!isCloudOnly && isVideo)
+        {
+            return await ExtractVideoFrameAsync(filePath, size, size, dispatcher, cancellationToken);
+        }
+
+        return null;
     }
 
     private void CachePixels(string cacheKey, byte[] pixels, int width, int height)

@@ -31,6 +31,42 @@
 
         <ThemeShadow x:Key="SharedFlyoutShadow" />
 
+        <Flyout x:Key="LightboxAddTagFlyoutResource" x:Name="LightboxAddTagFlyout"
+                Opening="LightboxAddTagFlyout_Opening"
+                Opened="LightboxAddTagFlyout_Opened"
+                Closed="LightboxAddTagFlyout_Closed">
+            <Flyout.FlyoutPresenterStyle>
+                <Style TargetType="FlyoutPresenter">
+                    <Setter Property="RequestedTheme" Value="Dark" />
+                    <Setter Property="Padding" Value="12" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="CornerRadius" Value="10" />
+                    <Setter Property="MaxHeight" Value="10000" />
+                </Style>
+            </Flyout.FlyoutPresenterStyle>
+            <StackPanel Spacing="8" Width="280" RequestedTheme="Dark"
+                        PreviewKeyDown="LightboxAddTagFlyoutContent_PreviewKeyDown">
+                <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="LightboxAddTagFilterBox" Grid.Column="0"
+                             PlaceholderText="{res:Loc Key=DialogEditTagsPlaceholder}"
+                             TextChanged="LightboxAddTagFilterBox_TextChanged"
+                             KeyDown="LightboxAddTagFilterBox_KeyDown" />
+                    <Button Grid.Column="1" Content="{res:Loc Key=DialogEditTagsAddNew}"
+                            Click="LightboxAddTagCreateNew_Click" Padding="10,5" />
+                </Grid>
+                <ScrollViewer x:Name="LightboxAddTagScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              MinHeight="60">
+                    <StackPanel x:Name="LightboxAddTagListPanel" Spacing="2" />
+                </ScrollViewer>
+            </StackPanel>
+        </Flyout>
+
         <!-- One context menu for every tile (it used to be built again, 19 items deep, for each realized tile).
              The handlers take the clicked tile from _contextMenuTarget, set on RightTapped, not from the flyout. -->
         <MenuFlyout x:Key="FileContextFlyout" Opening="FileContextMenu_Opening">
@@ -1582,7 +1618,7 @@
             <ScrollViewer x:Name="LightboxZoomViewer"
                           IsTabStop="False"
                           ZoomMode="Enabled" MinZoomFactor="0.25" MaxZoomFactor="8.0"
-                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
                           HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                           SizeChanged="LightboxZoomViewer_SizeChanged"
                           ViewChanged="LightboxZoomViewer_ViewChanged"
@@ -1593,7 +1629,10 @@
                 <ScrollViewer.RenderTransform>
                     <TranslateTransform x:Name="LightboxZoomSlideTransform" />
                 </ScrollViewer.RenderTransform>
-                <Image x:Name="LightboxImage" Stretch="Uniform" />
+                <Grid MinWidth="{x:Bind LightboxZoomViewer.ViewportWidth, Mode=OneWay}"
+                      MinHeight="{x:Bind LightboxZoomViewer.ViewportHeight, Mode=OneWay}">
+                    <Image x:Name="LightboxImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
             </ScrollViewer>
 
             <MediaPlayerElement x:Name="LightboxVideoPlayer" AreTransportControlsEnabled="True"
@@ -1632,25 +1671,51 @@
                 </Image>
             </Canvas>
 
-            <!-- Floating Top-Left HUD Pill: Filename + Counter + Mode/Zoom Badge (borderless) -->
-            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,12,0,0"
-                    Background="#B8161616" CornerRadius="8" Padding="12,6">
+            <!-- 0x0 element passed to Window.SetTitleBar while Lightbox is open so top HUD clicks never hit caption drag -->
+            <Border x:Name="LightboxNoDragTitleBar" Width="0" Height="0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
+
+            <!-- Floating Top-Left HUD Pill: Filename + Counter (plus Fit/100%/-/+/Close in Expanded layout; muted until hovered) -->
+            <Border x:Name="LightboxTopLeftHud" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,12,16,0"
+                    Background="#B8161616" CornerRadius="8" Padding="12,6"
+                    Opacity="0.45"
+                    SizeChanged="LightboxHud_SizeChanged"
+                    PointerEntered="LightboxTopLeftHud_PointerEntered"
+                    PointerExited="LightboxTopLeftHud_PointerExited">
+                <Border.OpacityTransition>
+                    <ScalarTransition Duration="0:0:0.18" />
+                </Border.OpacityTransition>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind ViewModel.LightboxItem.FileName, Mode=OneWay}"
                                Foreground="White" Style="{StaticResource BodyStrongTextBlockStyle}"
-                               MaxWidth="420" TextTrimming="CharacterEllipsis" />
+                               MaxWidth="420" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     <TextBlock Text="{x:Bind ViewModel.LightboxCounterText, Mode=OneWay}"
-                               Foreground="#B0FFFFFF" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                    <Border Background="#38FFFFFF" CornerRadius="4" Padding="7,1" VerticalAlignment="Center">
-                        <TextBlock x:Name="LightboxZoomBadgeText" Text="{res:Loc Key=CommonFit}" Foreground="White"
-                                   Style="{StaticResource CaptionTextBlockStyle}" />
-                    </Border>
+                               Foreground="#B0FFFFFF" Style="{StaticResource CaptionTextBlockStyle}"
+                               VerticalAlignment="Center" Margin="0,2,0,0" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                Visibility="{x:Bind ViewModel.IsLightboxExpandedLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" VerticalAlignment="Center" />
+                        <ToggleButton x:Name="LightboxExpandedFitButton" IsChecked="True" Click="LightboxFit_Click" Content="{res:Loc Key=CommonFit}" RequestedTheme="Dark" Padding="8,4" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxFit}" />
+                        <ToggleButton x:Name="LightboxExpandedOriginalButton" IsChecked="False" Click="LightboxOriginal_Click" Content="{res:Loc Key=LightboxOriginalPercent}" RequestedTheme="Dark" Padding="8,4" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxOriginal}" />
+                        <Button Click="LightboxZoomOut_Click" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxZoomOut}" Padding="7,5">
+                            <FontIcon Glyph="&#xE71F;" FontSize="12" />
+                        </Button>
+                        <Button Click="LightboxZoomIn_Click" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxZoomIn}" Padding="7,5">
+                            <FontIcon Glyph="&#xE8A3;" FontSize="12" />
+                        </Button>
+                        <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" VerticalAlignment="Center" />
+                        <Button x:Name="LightboxExpandedCloseButton" Click="LightboxClose_Click" RequestedTheme="Dark"
+                                UseSystemFocusVisuals="False" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxClose}" Padding="8,5">
+                            <FontIcon Glyph="&#xE711;" FontSize="13" />
+                        </Button>
+                    </StackPanel>
                 </StackPanel>
             </Border>
 
-            <!-- Floating Controls HUD Pill (borderless, position configurable in Settings: 5 positions) -->
+            <!-- Compact Layout: Floating Controls HUD Pill (position configurable in Settings: 5 positions) -->
             <Border x:Name="LightboxControlsHud" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,20"
-                    Background="#CC161616" CornerRadius="10" Padding="8,6">
+                    Background="#CC161616" CornerRadius="10" Padding="8,6"
+                    SizeChanged="LightboxHud_SizeChanged"
+                    Visibility="{x:Bind ViewModel.IsLightboxCompactLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <ToggleButton x:Name="LightboxFitButton" IsChecked="True" Click="LightboxFit_Click" Content="{res:Loc Key=CommonFit}" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxFit}" />
                     <ToggleButton x:Name="LightboxOriginalButton" IsChecked="False" Click="LightboxOriginal_Click" Content="{res:Loc Key=LightboxOriginalPercent}" RequestedTheme="Dark" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxOriginal}" />
@@ -1725,12 +1790,84 @@
                         </StackPanel>
                     </Button>
                     <Border Width="1" Height="18" Background="#33FFFFFF" Margin="2,0" VerticalAlignment="Center" />
-                    <Button Click="LightboxOpenDefault_Click" Content="{res:Loc Key=InspectorDefaultApp}" RequestedTheme="Dark" />
                     <Button x:Name="LightboxCloseButton" Click="LightboxClose_Click" RequestedTheme="Dark"
                             UseSystemFocusVisuals="False" ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxClose}" Padding="10,6">
                         <FontIcon Glyph="&#xE711;" FontSize="14" />
                     </Button>
                 </StackPanel>
+            </Border>
+
+            <!-- Expanded Layout: Bottom Bar with Wrapping Inline Tag Chips + "+ Tag" Picker + Star Rating -->
+            <Border x:Name="LightboxExpandedBottomHud" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20,0,20,20"
+                    Background="#CC161616" CornerRadius="10" Padding="12,8" RequestedTheme="Dark"
+                    SizeChanged="LightboxHud_SizeChanged"
+                    Visibility="{x:Bind ViewModel.IsLightboxExpandedLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Inline Assigned Tag Chips (wraps to 2nd row if needed without pushing Stars off-screen) -->
+                    <ItemsControl Grid.Column="0" ItemsSource="{x:Bind ViewModel.LightboxAssignedTags, Mode=OneWay}" VerticalAlignment="Center">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <shell:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1" CornerRadius="14" Padding="10,4">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="{x:Bind}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Button Click="LightboxRemoveTagChip_Click" Tag="{x:Bind}"
+                                                IsTabStop="False" AllowFocusOnInteraction="False"
+                                                Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0"
+                                                ToolTipService.ToolTip="{res:Loc Key=TooltipRemoveTag}">
+                                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Button x:Name="LightboxAddTagButton" Grid.Column="1" Click="LightboxAddTagButton_Click"
+                            IsTabStop="False" AllowFocusOnInteraction="False"
+                            RequestedTheme="Dark" CornerRadius="14" Padding="10,4" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="{res:Loc Key=TooltipLightboxAddTag}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE710;" FontSize="11" />
+                            <TextBlock Text="{res:Loc Key=LightboxAddTagButton}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Grid.Column="2" Width="1" Height="22" Background="#33FFFFFF" Margin="2,0" VerticalAlignment="Center" />
+
+                    <!-- Inline Star Rating Section (matching Preview Panel) -->
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <RatingControl x:Name="LightboxExpandedRatingControl"
+                                       RequestedTheme="Dark"
+                                       IsClearEnabled="True"
+                                       Value="{x:Bind ViewModel.LightboxRatingValue, Mode=OneWay}"
+                                       ValueChanged="LightboxExpandedRatingControl_ValueChanged">
+                            <RatingControl.Resources>
+                                <ResourceDictionary>
+                                    <SolidColorBrush x:Key="RatingControlSelectedForeground" Color="#F0F0F0" />
+                                    <SolidColorBrush x:Key="RatingControlPointerOverForeground" Color="#FFFFFF" />
+                                    <SolidColorBrush x:Key="RatingControlPointerOverPlaceholderForeground" Color="#C8C8C8" />
+                                </ResourceDictionary>
+                            </RatingControl.Resources>
+                        </RatingControl>
+                        <Button Content="{res:Loc Key=CommonClear}" Click="LightboxClearRating_Click"
+                                IsTabStop="False" AllowFocusOnInteraction="False"
+                                RequestedTheme="Dark" Style="{StaticResource SubtleButtonStyle}" Padding="6,2" />
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <!-- Previous / Next Navigation Buttons -->

@@ -442,6 +442,30 @@ Open Microsoft's official download page now?</value>
   <data name="ConflictSkipButton" xml:space="preserve">
     <value>Skip conflicting</value>
   </data>
+  <data name="SettingsViewerToolbarStyle" xml:space="preserve">
+    <value>Viewer toolbar style</value>
+  </data>
+  <data name="ViewerToolbarStyleUnified" xml:space="preserve">
+    <value>Unified pill</value>
+  </data>
+  <data name="ViewerToolbarStyleUnifiedSubtitle" xml:space="preserve">
+    <value>Single floating pill combining zoom, tags, and rating</value>
+  </data>
+  <data name="ViewerToolbarStyleSplit" xml:space="preserve">
+    <value>Split pills</value>
+  </data>
+  <data name="ViewerToolbarStyleSplitSubtitle" xml:space="preserve">
+    <value>Separate zoom controls and inline tags/ratings bar</value>
+  </data>
+  <data name="LightboxAddTagButton" xml:space="preserve">
+    <value>Tag</value>
+  </data>
+  <data name="TooltipLightboxAddTag" xml:space="preserve">
+    <value>Add tag (T)</value>
+  </data>
+  <data name="LightboxNoAvailableTags" xml:space="preserve">
+    <value>All tags assigned — type to create a new one</value>
+  </data>
   <data name="LayoutTooltipCard" xml:space="preserve">
     <value>Layout: Card view (click to switch)</value>
   </data>
@@ -971,8 +995,8 @@ Open Microsoft's official download page now?</value>
   <data name="SettingsDoubleClickViewerSubtitle" xml:space="preserve">
     <value>Use built-in lightbox viewer</value>
   </data>
-  <data name="SettingsViewerControlsPosition" xml:space="preserve">
-    <value>Viewer controls position</value>
+  <data name="SettingsViewerToolbarPosition" xml:space="preserve">
+    <value>Viewer toolbar position</value>
   </data>
   <data name="HudPositionTopCenter" xml:space="preserve">
     <value>Top Center</value>

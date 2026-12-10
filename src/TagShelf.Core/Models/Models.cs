@@ -85,11 +85,14 @@ public sealed class AppSettings
     public double LeftSidebarWidth { get; set; } = 270;
     public double RightInspectorWidth { get; set; } = 400;
     public int LightboxControlsPosition { get; set; } = 4; // 0=TopCenter, 1=TopRight, 2=BottomLeft, 3=BottomCenter, 4=BottomRight
+    public int LightboxViewerLayout { get; set; } = 0; // 0=Compact, 1=Expanded
     public bool LightboxFitToWindow { get; set; } = true;
     public bool LightboxFitSmallImages { get; set; } = false;
+    public double VideoPlaybackRate { get; set; } = 1.0;
     public int LastViewMode { get; set; } = 0; // 0=AllMedia, 1=Untagged, 2=Tags, 3=Folder, 4=Rating
     public string LastSelectedTags { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string LastCollapsedGroups { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
+    public string LastCollapsedRootFolders { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string? LastSelectedFolderPath { get; set; }
     public int? LastSelectedRating { get; set; }
     public int KindFilterIndex { get; set; } = 0; // 0=All types, 1=Photos, 2=Videos

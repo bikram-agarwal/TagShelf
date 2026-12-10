@@ -146,6 +146,14 @@ public static class Strings
     public static string ConflictReplaceButton => Get(nameof(ConflictReplaceButton));
     public static string ConflictKeepBothButton => Get(nameof(ConflictKeepBothButton));
     public static string ConflictSkipButton => Get(nameof(ConflictSkipButton));
+    public static string SettingsViewerToolbarStyle => Get(nameof(SettingsViewerToolbarStyle));
+    public static string ViewerToolbarStyleUnified => Get(nameof(ViewerToolbarStyleUnified));
+    public static string ViewerToolbarStyleUnifiedSubtitle => Get(nameof(ViewerToolbarStyleUnifiedSubtitle));
+    public static string ViewerToolbarStyleSplit => Get(nameof(ViewerToolbarStyleSplit));
+    public static string ViewerToolbarStyleSplitSubtitle => Get(nameof(ViewerToolbarStyleSplitSubtitle));
+    public static string LightboxAddTagButton => Get(nameof(LightboxAddTagButton));
+    public static string TooltipLightboxAddTag => Get(nameof(TooltipLightboxAddTag));
+    public static string LightboxNoAvailableTags => Get(nameof(LightboxNoAvailableTags));
     public static string LayoutTooltipCard => Get(nameof(LayoutTooltipCard));
     public static string LayoutTooltipTile => Get(nameof(LayoutTooltipTile));
     public static string LayoutTooltipJustified => Get(nameof(LayoutTooltipJustified));
@@ -317,7 +325,7 @@ public static class Strings
     public static string SettingsSectionMediaViewer => Get(nameof(SettingsSectionMediaViewer));
     public static string SettingsDoubleClickViewerTitle => Get(nameof(SettingsDoubleClickViewerTitle));
     public static string SettingsDoubleClickViewerSubtitle => Get(nameof(SettingsDoubleClickViewerSubtitle));
-    public static string SettingsViewerControlsPosition => Get(nameof(SettingsViewerControlsPosition));
+    public static string SettingsViewerToolbarPosition => Get(nameof(SettingsViewerToolbarPosition));
     public static string HudPositionTopCenter => Get(nameof(HudPositionTopCenter));
     public static string HudPositionTopRight => Get(nameof(HudPositionTopRight));
     public static string HudPositionBottomLeft => Get(nameof(HudPositionBottomLeft));

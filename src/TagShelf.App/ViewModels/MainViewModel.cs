@@ -534,12 +534,58 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ? $"{item.Rating}"
         : Strings.InspectorRating;
     public string LightboxRatingGlyph => LightboxItem is { Rating: > 0 } ? "\uE735" : "\uE734";
+    public double LightboxRatingValue => LightboxItem is { Rating: > 0 } item ? item.Rating : -1;
+    public ObservableCollection<string> LightboxAssignedTags { get; } = [];
+    public bool IsLightboxExpandedLayout => Settings.LightboxViewerLayout == 1;
+    public bool IsLightboxCompactLayout => Settings.LightboxViewerLayout == 0;
+
+    public void NotifyLightboxLayoutChanged()
+    {
+        OnPropertyChanged(nameof(IsLightboxExpandedLayout));
+        OnPropertyChanged(nameof(IsLightboxCompactLayout));
+    }
 
     public void NotifyLightboxToolbarState()
     {
         OnPropertyChanged(nameof(LightboxTagsButtonLabel));
         OnPropertyChanged(nameof(LightboxRatingButtonLabel));
         OnPropertyChanged(nameof(LightboxRatingGlyph));
+        OnPropertyChanged(nameof(LightboxRatingValue));
+
+        var desired = LightboxItem?.Model.Tags
+            .OrderBy(tag => tag, StringComparer.OrdinalIgnoreCase)
+            .ToList() ?? [];
+
+        for (int index = LightboxAssignedTags.Count - 1; index >= 0; index--)
+        {
+            if (!desired.Contains(LightboxAssignedTags[index], StringComparer.OrdinalIgnoreCase))
+            {
+                LightboxAssignedTags.RemoveAt(index);
+            }
+        }
+
+        for (int targetIndex = 0; targetIndex < desired.Count; targetIndex++)
+        {
+            string tag = desired[targetIndex];
+            int currentIndex = -1;
+            for (int searchIndex = 0; searchIndex < LightboxAssignedTags.Count; searchIndex++)
+            {
+                if (string.Equals(LightboxAssignedTags[searchIndex], tag, StringComparison.OrdinalIgnoreCase))
+                {
+                    currentIndex = searchIndex;
+                    break;
+                }
+            }
+
+            if (currentIndex < 0)
+            {
+                LightboxAssignedTags.Insert(targetIndex, tag);
+            }
+            else if (currentIndex != targetIndex)
+            {
+                LightboxAssignedTags.Move(currentIndex, targetIndex);
+            }
+        }
     }
 
     public MainViewModel(DispatcherQueue dispatcher)
@@ -1131,6 +1177,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         RebuildInspectorTags();
         RefreshMiscMetadata();
+    }
+
+    public void RefreshInspectorTagsAndRating()
+    {
+        if (SelectedMediaItems.Count == 0)
+        {
+            InspectorRatingValue = -1;
+        }
+        else
+        {
+            int firstRating = SelectedMediaItems[0].Rating;
+            bool allSame = SelectedMediaItems.All(item => item.Rating == firstRating);
+            InspectorRatingValue = allSame && firstRating > 0 ? firstRating : -1;
+        }
+        RebuildInspectorTags();
     }
 
     private int _miscMetadataVersion;
@@ -1906,6 +1967,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             TileSizing.HoverLabel != updated.HoverLabel;
 
         Settings = updated;
+        NotifyLightboxLayoutChanged();
         _settingsSaveTimer.Stop();
         _settingsSavePending = false;
         _database.SaveSettings(updated);
@@ -2540,10 +2602,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public string GetCollapsedRootFoldersSetting() =>
+        string.Join('\u001F', FolderTreeRoots.Where(node => !node.IsExpanded).Select(node => node.FullPath));
+
     private void RebuildFolderTree()
     {
+        bool isInitialBuild = FolderTreeRoots.Count == 0;
         var expandedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CollectExpandedFolderPaths(FolderTreeRoots, expandedPaths);
+
+        HashSet<string>? savedCollapsedRoots = null;
+        if (isInitialBuild && Settings.RememberLastSession && !string.IsNullOrEmpty(Settings.LastCollapsedRootFolders))
+        {
+            savedCollapsedRoots = new HashSet<string>(
+                Settings.LastCollapsedRootFolders.Split('\u001F', StringSplitOptions.RemoveEmptyEntries),
+                StringComparer.OrdinalIgnoreCase);
+        }
 
         var directCounts = _database.GetFolderFileCounts();
 
@@ -2557,11 +2631,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var root in RootFolders)
         {
             var rootPath = PathNormalizer.TrimFolder(root.FolderPath);
+            bool rootExpanded = isInitialBuild
+                ? !(savedCollapsedRoots?.Contains(rootPath) ?? false)
+                : expandedPaths.Contains(rootPath);
             var rootNode = new FolderTreeNode
             {
                 Name = root.DisplayName,
                 FullPath = rootPath,
-                IsExpanded = expandedPaths.Contains(rootPath)
+                IsExpanded = rootExpanded
             };
 
             var nodeMap = new Dictionary<string, FolderTreeNode>(StringComparer.OrdinalIgnoreCase)

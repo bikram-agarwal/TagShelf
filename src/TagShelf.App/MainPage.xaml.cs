@@ -91,6 +91,8 @@ public sealed partial class MainPage : Page
     }
 
     private DeferredLightboxVideoEdit? _deferredLightboxVideoEdit;
+    private DeferredInspectorEdit? _deferredInspectorEdit;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _inspectorEditDebounceTimer;
     private MediaItemViewModel? _lightboxTagsFlyoutTarget;
     private Dictionary<string, bool>? _lightboxTagsInitialState;
     private Dictionary<string, bool>? _lightboxTagsCurrentState;
@@ -199,8 +201,16 @@ public sealed partial class MainPage : Page
         ViewModel.FilteredTags.CollectionChanged += (_, _) => QueueTagsFitCapCheck();
         ViewModel.FolderTreeRebuilt += UpdateFoldersFitCap;
         // The node's IsExpanded is updated after these events fire (it is bound two-way), so the count is taken a moment later.
-        FolderTreeView.Expanding += (_, _) => DispatcherQueue.TryEnqueue(UpdateFoldersFitCap);
-        FolderTreeView.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(UpdateFoldersFitCap);
+        FolderTreeView.Expanding += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            UpdateFoldersFitCap();
+            PersistCollapsedRootFolders();
+        });
+        FolderTreeView.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            UpdateFoldersFitCap();
+            PersistCollapsedRootFolders();
+        });
         ViewModel.FolderTreeRebuilt += SyncFolderTreeSelection;
         ViewModel.InspectorPreviewInvalidated += OnInspectorPreviewInvalidated;
         ViewModel.FileHandlesReleaseRequested += ReleaseActiveVideoHandles;
@@ -218,6 +228,8 @@ public sealed partial class MainPage : Page
         LoadCustomPanCursors();
         ApplySavedSidebarLayout();
         ApplyLightboxControlsPosition(ViewModel.Settings.LightboxControlsPosition);
+        VideoPlaybackSpeedHelper.CurrentPlaybackRate = Math.Clamp(ViewModel.Settings.VideoPlaybackRate, 0.25, 4.0);
+        VideoPlaybackSpeedHelper.PlaybackRateChanged += OnVideoPlaybackRateChanged;
         VideoPlaybackSpeedHelper.Attach(LightboxVideoTransportControls, LightboxVideoPlayer);
         VideoPlaybackSpeedHelper.Attach(InspectorVideoTransportControls, InspectorVideoPlayer);
 
@@ -252,6 +264,15 @@ public sealed partial class MainPage : Page
         LightboxOverlay.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(LightboxOverlay_PointerReleased), handledEventsToo: true);
         FocusManager.LostFocus += OnGlobalFocusLost;
         Clipboard.ContentChanged += OnSystemClipboardContentChanged;
+        ViewModel.PropertyChanged += (_, propArgs) =>
+        {
+            if ((propArgs.PropertyName is nameof(MainViewModel.PrimarySelectedItem) or nameof(MainViewModel.SelectedCount)) &&
+                _deferredInspectorEdit is { HasChanges: true } &&
+                !_deferredInspectorEdit.MatchesTargets(ViewModel.SelectedMediaItems))
+            {
+                _ = FlushDeferredInspectorEditAsync();
+            }
+        };
         Loaded += async (_, _) =>
         {
             Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
@@ -361,6 +382,14 @@ public sealed partial class MainPage : Page
         ApplyAdaptiveSidebarLayout();
     }
 
+    private void PersistCollapsedRootFolders()
+    {
+        string serialized = ViewModel.GetCollapsedRootFoldersSetting();
+        if (string.Equals(ViewModel.Settings.LastCollapsedRootFolders, serialized, StringComparison.Ordinal)) return;
+        ViewModel.Settings.LastCollapsedRootFolders = serialized;
+        ViewModel.PersistCurrentSettings();
+    }
+
     private void SyncFolderTreeSelection()
     {
         if (ViewModel.ViewMode != LibraryViewMode.Folder || string.IsNullOrWhiteSpace(ViewModel.ActiveFolderPath))
@@ -383,15 +412,34 @@ public sealed partial class MainPage : Page
                 }
 
                 var matchedNode = pathChain[^1];
-                DispatcherQueue.TryEnqueue(() =>
+                void ApplySelection(int remainingRetries)
                 {
-                    if (ViewModel.ViewMode == LibraryViewMode.Folder &&
-                        ViewModel.ActiveFolderPath is { } activeFolder &&
-                        string.Equals(TagShelf.Core.Storage.PathNormalizer.TrimFolder(activeFolder), targetPath, StringComparison.OrdinalIgnoreCase))
+                    if (ViewModel.ViewMode != LibraryViewMode.Folder ||
+                        ViewModel.ActiveFolderPath is not { } activeFolder ||
+                        !string.Equals(TagShelf.Core.Storage.PathNormalizer.TrimFolder(activeFolder), targetPath, StringComparison.OrdinalIgnoreCase))
                     {
-                        FolderTreeView.SelectedItem = matchedNode;
+                        return;
                     }
-                });
+
+                    FolderTreeView.UpdateLayout();
+                    if (FolderTreeView.ContainerFromItem(matchedNode) is null && remainingRetries > 0)
+                    {
+                        DispatcherQueue.TryEnqueue(
+                            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                            () => ApplySelection(remainingRetries - 1));
+                        return;
+                    }
+
+                    if (ReferenceEquals(FolderTreeView.SelectedItem, matchedNode))
+                    {
+                        FolderTreeView.SelectedItem = null;
+                    }
+                    FolderTreeView.SelectedItem = matchedNode;
+                }
+
+                DispatcherQueue.TryEnqueue(
+                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                    () => ApplySelection(remainingRetries: 3));
                 return;
             }
         }
@@ -505,34 +553,55 @@ public sealed partial class MainPage : Page
 
     private void ApplyLightboxControlsPosition(int positionIndex)
     {
+        HorizontalAlignment horizontalAlignment;
+        VerticalAlignment verticalAlignment;
+        Thickness compactMargin;
+        Thickness expandedMargin;
+
         switch (positionIndex)
         {
             case 0: // Top Center
-                LightboxControlsHud.HorizontalAlignment = HorizontalAlignment.Center;
-                LightboxControlsHud.VerticalAlignment = VerticalAlignment.Top;
-                LightboxControlsHud.Margin = new Thickness(0, 12, 0, 0);
+                horizontalAlignment = HorizontalAlignment.Center;
+                verticalAlignment = VerticalAlignment.Top;
+                compactMargin = new Thickness(0, 12, 0, 0);
+                expandedMargin = new Thickness(20, 12, 20, 0);
                 break;
             case 1: // Top Right
-                LightboxControlsHud.HorizontalAlignment = HorizontalAlignment.Right;
-                LightboxControlsHud.VerticalAlignment = VerticalAlignment.Top;
-                LightboxControlsHud.Margin = new Thickness(0, 12, 16, 0);
+                horizontalAlignment = HorizontalAlignment.Right;
+                verticalAlignment = VerticalAlignment.Top;
+                compactMargin = new Thickness(0, 12, 16, 0);
+                expandedMargin = new Thickness(20, 12, 16, 0);
                 break;
             case 2: // Bottom Left
-                LightboxControlsHud.HorizontalAlignment = HorizontalAlignment.Left;
-                LightboxControlsHud.VerticalAlignment = VerticalAlignment.Bottom;
-                LightboxControlsHud.Margin = new Thickness(16, 0, 0, 20);
+                horizontalAlignment = HorizontalAlignment.Left;
+                verticalAlignment = VerticalAlignment.Bottom;
+                compactMargin = new Thickness(16, 0, 0, 20);
+                expandedMargin = new Thickness(16, 0, 20, 20);
                 break;
             case 4: // Bottom Right
-                LightboxControlsHud.HorizontalAlignment = HorizontalAlignment.Right;
-                LightboxControlsHud.VerticalAlignment = VerticalAlignment.Bottom;
-                LightboxControlsHud.Margin = new Thickness(0, 0, 16, 20);
+                horizontalAlignment = HorizontalAlignment.Right;
+                verticalAlignment = VerticalAlignment.Bottom;
+                compactMargin = new Thickness(0, 0, 16, 20);
+                expandedMargin = new Thickness(20, 0, 16, 20);
                 break;
             default: // 3 = Bottom Center
-                LightboxControlsHud.HorizontalAlignment = HorizontalAlignment.Center;
-                LightboxControlsHud.VerticalAlignment = VerticalAlignment.Bottom;
-                LightboxControlsHud.Margin = new Thickness(0, 0, 0, 20);
+                horizontalAlignment = HorizontalAlignment.Center;
+                verticalAlignment = VerticalAlignment.Bottom;
+                compactMargin = new Thickness(0, 0, 0, 20);
+                expandedMargin = new Thickness(20, 0, 20, 20);
                 break;
         }
+
+        LightboxControlsHud.HorizontalAlignment = horizontalAlignment;
+        LightboxControlsHud.VerticalAlignment = verticalAlignment;
+        LightboxControlsHud.Margin = compactMargin;
+
+        LightboxExpandedBottomHud.HorizontalAlignment = horizontalAlignment;
+        LightboxExpandedBottomHud.VerticalAlignment = verticalAlignment;
+        LightboxExpandedBottomHud.Margin = expandedMargin;
+
+        UpdateLightboxTopLeftHudPosition();
+        UpdateLightboxVideoBottomClearance();
     }
 
     private double GetAdaptiveDialogMaxHeight() => Math.Max(420, RootGrid.ActualHeight - 64);
@@ -680,8 +749,21 @@ public sealed partial class MainPage : Page
 
     public void AttachWindow(Window window) => _hostWindow = window;
 
+    public bool HasPendingDeferredEdits =>
+        (_deferredLightboxVideoEdit is { HasChanges: true }) ||
+        (_deferredInspectorEdit is { HasChanges: true });
+
+    public async Task FlushPendingEditsBeforeCloseAsync()
+    {
+        await FlushDeferredLightboxVideoEditAsync();
+        await FlushDeferredInspectorEditAsync();
+    }
+
     public void Cleanup()
     {
+        _inspectorEditDebounceTimer?.Stop();
+        _inspectorEditDebounceTimer = null;
+        VideoPlaybackSpeedHelper.PlaybackRateChanged -= OnVideoPlaybackRateChanged;
         FocusManager.LostFocus -= OnGlobalFocusLost;
         Clipboard.ContentChanged -= OnSystemClipboardContentChanged;
         _grabCursor?.Dispose();
@@ -839,6 +921,13 @@ public sealed partial class MainPage : Page
 
         DiagnosticsHudTransform.X = Math.Clamp(targetX, minX, maxX);
         DiagnosticsHudTransform.Y = Math.Clamp(targetY, minY, maxY);
+    }
+
+    private void OnVideoPlaybackRateChanged(double rate)
+    {
+        if (Math.Abs(ViewModel.Settings.VideoPlaybackRate - rate) < 0.001) return;
+        ViewModel.Settings.VideoPlaybackRate = rate;
+        ViewModel.PersistCurrentSettings();
     }
 
     private void AllMediaButton_Click(object sender, RoutedEventArgs args)
@@ -1545,7 +1634,15 @@ public sealed partial class MainPage : Page
         bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
         bool modalOpen = DialogBackdropScrim.Visibility == Visibility.Visible;
 
-        if (ViewModel.IsLightboxOpen && !modalOpen && !_isLightboxRatingFlyoutOpen && !_isLightboxTagsFlyoutOpen && !inTextInput && !ctrlDown && !altDown)
+        if (args.Key == VirtualKey.Escape && _isLightboxTagsFlyoutOpen)
+        {
+            args.Handled = true;
+            LightboxAddTagFlyout.Hide();
+            LightboxTagsFlyout.Hide();
+            return;
+        }
+
+        if (ViewModel.IsLightboxOpen && !modalOpen && !_isLightboxRatingFlyoutOpen && !_isLightboxTagsFlyoutOpen && !ctrlDown && !altDown)
         {
             switch (args.Key)
             {
@@ -1619,7 +1716,7 @@ public sealed partial class MainPage : Page
                         ViewModel.DeleteFilesToRecycleBin(new[] { lightboxTarget });
                         if (ViewModel.IsLightboxOpen)
                         {
-                            DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+                            DispatcherQueue.TryEnqueue(() => FocusActiveLightboxCloseButton());
                         }
                     }
                     else if (ViewModel.IsWriting)
@@ -1689,6 +1786,7 @@ public sealed partial class MainPage : Page
                 bool shiftDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
                 args.Handled = true;
                 await FlushDeferredLightboxVideoEditAsync();
+                await FlushDeferredInspectorEditAsync();
                 if (shiftDown) await ViewModel.RedoAsync();
                 else await ViewModel.UndoAsync();
                 return;
@@ -1697,6 +1795,7 @@ public sealed partial class MainPage : Page
             {
                 args.Handled = true;
                 await FlushDeferredLightboxVideoEditAsync();
+                await FlushDeferredInspectorEditAsync();
                 await ViewModel.RedoAsync();
                 return;
             }
@@ -3627,6 +3726,11 @@ public sealed partial class MainPage : Page
         }
 
         StopLightboxSlideAnimation();
+        UpdateLightboxTitleBarPassthrough();
+        if (_deferredInspectorEdit is { HasChanges: true })
+        {
+            _ = FlushDeferredInspectorEditAsync();
+        }
         ReleaseVideoPlayerSource(InspectorVideoPlayer);
         InspectorVideoPlayer.Visibility = Visibility.Collapsed;
         _lightboxFitToWindow = ViewModel.Settings.LightboxFitToWindow;
@@ -3691,7 +3795,7 @@ public sealed partial class MainPage : Page
             LightboxOverlay.Opacity = 1.0;
         }
 
-        DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+        DispatcherQueue.TryEnqueue(() => FocusActiveLightboxCloseButton());
     }
 
     /// <summary>
@@ -3979,7 +4083,7 @@ public sealed partial class MainPage : Page
         ScheduleLightboxAdjacentPrefetch(item, preferredPrefetchDirection);
     }
 
-    private void StartLightboxVideoPlayback(MediaItemViewModel item)
+    private void StartLightboxVideoPlayback(MediaItemViewModel item, float initialZoomFactor = 1.0f)
     {
         if (!File.Exists(item.FilePath)) return;
 
@@ -3992,7 +4096,10 @@ public sealed partial class MainPage : Page
         var mediaSource = MediaSource.CreateFromUri(new Uri(item.FilePath));
         LightboxVideoPlayer.Source = mediaSource;
         LightboxVideoPlayer.Visibility = Visibility.Visible;
-        ApplyLightboxVideoViewMode(resetPan: true);
+        _lightboxVideoZoomFactor = Math.Clamp(initialZoomFactor, 0.25f, 8.0f);
+        _lightboxVideoPanCenterX = 0.5;
+        _lightboxVideoPanCenterY = 0.5;
+        ApplyLightboxVideoViewMode(resetPan: false);
 
         if (LightboxVideoPlayer.MediaPlayer is { } player)
         {
@@ -4057,7 +4164,9 @@ public sealed partial class MainPage : Page
         {
             LightboxImage.Source = item.Thumbnail;
             LightboxZoomViewer.Visibility = Visibility.Visible;
-            ApplyLightboxViewMode(resetScroll: true);
+            LightboxZoomViewer.UpdateLayout();
+            ApplyLightboxViewMode(resetScroll: false);
+            RestoreReplayFrameZoom();
         }
         LightboxVideoReplayOverlay.Visibility = Visibility.Visible;
 
@@ -4098,7 +4207,9 @@ public sealed partial class MainPage : Page
 
             LightboxImage.Source = frame;
             LightboxZoomViewer.Visibility = Visibility.Visible;
-            ApplyLightboxViewMode(resetScroll: true);
+            LightboxZoomViewer.UpdateLayout();
+            ApplyLightboxViewMode(resetScroll: false);
+            RestoreReplayFrameZoom();
         }
         catch
         {
@@ -4106,12 +4217,31 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void RestoreReplayFrameZoom()
+    {
+        float targetZoom = Math.Clamp(_lightboxVideoZoomFactor, 0.25f, 8.0f);
+        if (Math.Abs(targetZoom - 1.0f) >= 0.02f)
+        {
+            double viewportWidth = LightboxZoomViewer.ViewportWidth;
+            double viewportHeight = LightboxZoomViewer.ViewportHeight;
+            double targetOffsetX = Math.Max(0, (viewportWidth / 2.0) * targetZoom - viewportWidth / 2.0);
+            double targetOffsetY = Math.Max(0, (viewportHeight / 2.0) * targetZoom - viewportHeight / 2.0);
+            LightboxZoomViewer.ChangeView(targetOffsetX, targetOffsetY, targetZoom, disableAnimation: true);
+        }
+        else
+        {
+            LightboxZoomViewer.ChangeView(0, 0, 1.0f, disableAnimation: true);
+        }
+        UpdateLightboxModeIndicator();
+    }
+
     private void LightboxVideoReplay_Click(object sender, RoutedEventArgs args)
     {
         if (ViewModel.IsLightboxOpen && ViewModel.LightboxItem is { IsVideo: true } item)
         {
-            StartLightboxVideoPlayback(item);
-            DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+            float preservedZoom = LightboxZoomViewer.ZoomFactor;
+            StartLightboxVideoPlayback(item, preservedZoom);
+            DispatcherQueue.TryEnqueue(FocusActiveLightboxCloseButton);
         }
     }
 
@@ -4137,6 +4267,124 @@ public sealed partial class MainPage : Page
         return ViewModel.LightboxItem is { } item ? (item.Model.Width, item.Model.Height) : (0, 0);
     }
 
+    private void UpdateLightboxTopLeftHudPosition()
+    {
+        if (!ViewModel.IsLightboxOpen)
+        {
+            LightboxTopLeftHud.VerticalAlignment = VerticalAlignment.Top;
+            LightboxTopLeftHud.Margin = new Thickness(16, 12, 16, 0);
+            return;
+        }
+
+        FrameworkElement activeHud = ViewModel.IsLightboxExpandedLayout
+            ? LightboxExpandedBottomHud
+            : LightboxControlsHud;
+
+        bool hudAtTop = activeHud.Visibility == Visibility.Visible && activeHud.VerticalAlignment == VerticalAlignment.Top;
+        if (!hudAtTop)
+        {
+            LightboxTopLeftHud.VerticalAlignment = VerticalAlignment.Top;
+            LightboxTopLeftHud.Margin = new Thickness(16, 12, 16, 0);
+            return;
+        }
+
+        double overlayWidth = LightboxOverlay.ActualWidth;
+        double topLeftWidth = LightboxTopLeftHud.ActualWidth;
+        double hudWidth = activeHud.ActualWidth;
+        if (overlayWidth <= 0 || topLeftWidth <= 0 || hudWidth <= 0)
+        {
+            return;
+        }
+
+        double topLeftRight = 16 + topLeftWidth;
+        double hudLeft = activeHud.HorizontalAlignment switch
+        {
+            HorizontalAlignment.Right => overlayWidth - 16 - hudWidth,
+            HorizontalAlignment.Center => (overlayWidth - hudWidth) / 2.0,
+            _ => 16
+        };
+
+        if (hudLeft < topLeftRight + 12)
+        {
+            LightboxTopLeftHud.VerticalAlignment = VerticalAlignment.Bottom;
+            LightboxTopLeftHud.Margin = new Thickness(16, 0, 16, 20);
+        }
+        else
+        {
+            LightboxTopLeftHud.VerticalAlignment = VerticalAlignment.Top;
+            LightboxTopLeftHud.Margin = new Thickness(16, 12, 16, 0);
+        }
+    }
+
+    private void UpdateLightboxVideoBottomClearance()
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem?.IsVideo != true)
+        {
+            LightboxVideoTransportControls.Margin = new Thickness(0);
+            return;
+        }
+
+        double overlayWidth = LightboxOverlay.ActualWidth;
+        double overlayHeight = LightboxOverlay.ActualHeight;
+        if (overlayWidth <= 0 || overlayHeight <= 0)
+        {
+            LightboxVideoTransportControls.Margin = new Thickness(0);
+            return;
+        }
+
+        var transportBar = FindDescendantByName(LightboxVideoTransportControls, "ControlPanelGrid");
+        double barLeft = 0;
+        double barRight = overlayWidth;
+        double barHeight = 88;
+        if (transportBar is { ActualWidth: > 0, ActualHeight: > 0 })
+        {
+            var barTopLeft = transportBar.TransformToVisual(LightboxOverlay).TransformPoint(new Point(0, 0));
+            barLeft = barTopLeft.X;
+            barRight = barTopLeft.X + transportBar.ActualWidth;
+            barHeight = transportBar.ActualHeight;
+        }
+
+        double naturalBarTop = overlayHeight - barHeight;
+        double naturalBarBottom = overlayHeight;
+        double maxClearance = 0;
+
+        FrameworkElement activeHud = ViewModel.IsLightboxExpandedLayout
+            ? LightboxExpandedBottomHud
+            : LightboxControlsHud;
+
+        FrameworkElement[] bottomCandidates = [activeHud, LightboxTopLeftHud];
+        foreach (var candidate in bottomCandidates)
+        {
+            if (candidate.Visibility != Visibility.Visible || candidate.VerticalAlignment != VerticalAlignment.Bottom) continue;
+            double candWidth = candidate.ActualWidth;
+            double candHeight = candidate.ActualHeight;
+            if (candWidth <= 0 || candHeight <= 0) continue;
+
+            var candTopLeft = candidate.TransformToVisual(LightboxOverlay).TransformPoint(new Point(0, 0));
+            double candLeft = candTopLeft.X;
+            double candRight = candTopLeft.X + candWidth;
+            double candTop = candTopLeft.Y;
+            double candBottom = candTopLeft.Y + candHeight;
+
+            bool overlapsHorizontally = candLeft < barRight && candRight > barLeft;
+            bool overlapsVertically = candTop < naturalBarBottom && candBottom > naturalBarTop;
+            if (overlapsHorizontally && overlapsVertically)
+            {
+                maxClearance = Math.Max(maxClearance, Math.Max(0, overlayHeight - candTop) + 8);
+            }
+        }
+
+        LightboxVideoTransportControls.Margin = maxClearance > 0
+            ? new Thickness(0, 0, 0, maxClearance)
+            : new Thickness(0);
+    }
+
+    private void LightboxHud_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        UpdateLightboxTopLeftHudPosition();
+        UpdateLightboxVideoBottomClearance();
+    }
+
     private void ApplyLightboxVideoViewMode(bool resetPan)
     {
         if (resetPan)
@@ -4146,6 +4394,7 @@ public sealed partial class MainPage : Page
             _lightboxVideoPanCenterY = 0.5;
         }
 
+        UpdateLightboxVideoBottomClearance();
         double hostW = Math.Max(320, LightboxOverlay.ActualWidth > 32 ? LightboxOverlay.ActualWidth : RootGrid.ActualWidth);
         double hostH = Math.Max(240, LightboxOverlay.ActualHeight > 32 ? LightboxOverlay.ActualHeight : RootGrid.ActualHeight);
         var (pixelW, pixelH) = GetLightboxVideoPixelSize();
@@ -4186,41 +4435,65 @@ public sealed partial class MainPage : Page
             fitScale = 1.0;
         }
 
-        double displayScale = _lightboxFitToWindow ? fitScale * _lightboxVideoZoomFactor : _lightboxVideoZoomFactor;
-        double desiredW = natW * displayScale;
-        double desiredH = natH * displayScale;
+        double baseScale = _lightboxFitToWindow ? fitScale : 1.0;
+        double baseW = natW * baseScale;
+        double baseH = natH * baseScale;
+        double desiredW = baseW * _lightboxVideoZoomFactor;
+        double desiredH = baseH * _lightboxVideoZoomFactor;
         _lightboxVideoDesiredWidth = desiredW;
         _lightboxVideoDesiredHeight = desiredH;
 
-        if (desiredW <= hostW + 0.5 && desiredH <= hostH + 0.5)
+        // Always keep Stretch.Uniform and full NormalizedSourceRect so aspect ratio is never distorted or letterboxed,
+        // and apply uniform GPU scale + pan via CompositeTransform on MediaPlayerPresenter.
+        LightboxVideoPlayer.Stretch = Stretch.Uniform;
+        TrySetVideoNormalizedSourceRect(new Rect(0, 0, 1, 1));
+
+        var playerVisual = ElementCompositionPreview.GetElementVisual(LightboxVideoPlayer);
+        playerVisual.Clip ??= playerVisual.Compositor.CreateInsetClip();
+
+        if (presenter is not null)
         {
-            if (presenter is not null)
+            presenter.HorizontalAlignment = HorizontalAlignment.Center;
+            presenter.VerticalAlignment = VerticalAlignment.Center;
+            presenter.Width = baseW;
+            presenter.Height = baseH;
+
+            double translateX = 0;
+            if (desiredW > hostW + 0.5)
             {
-                presenter.HorizontalAlignment = HorizontalAlignment.Center;
-                presenter.VerticalAlignment = VerticalAlignment.Center;
-                presenter.Width = desiredW;
-                presenter.Height = desiredH;
+                double halfVisibleW = (hostW / desiredW) / 2.0;
+                _lightboxVideoPanCenterX = Math.Clamp(_lightboxVideoPanCenterX, halfVisibleW, 1.0 - halfVisibleW);
+                translateX = (0.5 - _lightboxVideoPanCenterX) * desiredW;
             }
-            TrySetVideoNormalizedSourceRect(new Rect(0, 0, 1, 1));
-        }
-        else
-        {
-            if (presenter is not null)
+            else
             {
-                presenter.HorizontalAlignment = HorizontalAlignment.Center;
-                presenter.VerticalAlignment = VerticalAlignment.Center;
-                presenter.Width = Math.Min(hostW, desiredW);
-                presenter.Height = Math.Min(hostH, desiredH);
+                _lightboxVideoPanCenterX = 0.5;
             }
 
-            double visibleW = Math.Clamp(hostW / desiredW, 0.01, 1.0);
-            double visibleH = Math.Clamp(hostH / desiredH, 0.01, 1.0);
-            double left = Math.Clamp(_lightboxVideoPanCenterX - visibleW / 2.0, 0.0, 1.0 - visibleW);
-            double top = Math.Clamp(_lightboxVideoPanCenterY - visibleH / 2.0, 0.0, 1.0 - visibleH);
-            _lightboxVideoPanCenterX = left + visibleW / 2.0;
-            _lightboxVideoPanCenterY = top + visibleH / 2.0;
+            double translateY = 0;
+            if (desiredH > hostH + 0.5)
+            {
+                double halfVisibleH = (hostH / desiredH) / 2.0;
+                _lightboxVideoPanCenterY = Math.Clamp(_lightboxVideoPanCenterY, halfVisibleH, 1.0 - halfVisibleH);
+                translateY = (0.5 - _lightboxVideoPanCenterY) * desiredH;
+            }
+            else
+            {
+                _lightboxVideoPanCenterY = 0.5;
+            }
 
-            TrySetVideoNormalizedSourceRect(new Rect(left, top, visibleW, visibleH));
+            if (presenter.RenderTransform is not CompositeTransform videoTransform)
+            {
+                videoTransform = new CompositeTransform();
+                presenter.RenderTransform = videoTransform;
+            }
+
+            videoTransform.CenterX = baseW / 2.0;
+            videoTransform.CenterY = baseH / 2.0;
+            videoTransform.ScaleX = _lightboxVideoZoomFactor;
+            videoTransform.ScaleY = _lightboxVideoZoomFactor;
+            videoTransform.TranslateX = translateX;
+            videoTransform.TranslateY = translateY;
         }
 
         UpdateLightboxModeIndicator();
@@ -4307,22 +4580,36 @@ public sealed partial class MainPage : Page
         if (!resetScroll || !_lightboxFitToWindow) SharpenLightboxImageIfNeeded();
     }
 
+    private bool IsLightboxVideoPlayerActive =>
+        ViewModel.LightboxItem?.IsVideo == true && LightboxVideoPlayer.Visibility == Visibility.Visible;
+
+    private bool _lightboxTitleBarDisabled;
+
+    private void UpdateLightboxTitleBarPassthrough()
+    {
+        if (_hostWindow is null) return;
+        bool shouldDisable = ViewModel.IsLightboxOpen;
+        if (shouldDisable == _lightboxTitleBarDisabled) return;
+        _lightboxTitleBarDisabled = shouldDisable;
+
+        // Swap Window.SetTitleBar to a 0x0 element while Lightbox is open so rapid clicks on top HUD
+        // buttons never trigger titlebar double-click, then restore AppTitleBar cleanly on close.
+        _hostWindow.SetTitleBar(shouldDisable ? LightboxNoDragTitleBar : AppTitleBar);
+    }
+
     private void UpdateLightboxModeIndicator()
     {
-        float zoom = ViewModel.LightboxItem?.IsVideo == true ? _lightboxVideoZoomFactor : LightboxZoomViewer.ZoomFactor;
+        float zoom = IsLightboxVideoPlayerActive ? _lightboxVideoZoomFactor : LightboxZoomViewer.ZoomFactor;
         bool isDefaultZoom = Math.Abs(zoom - 1.0f) < 0.02f;
 
         LightboxFitButton.IsChecked = _lightboxFitToWindow && isDefaultZoom;
         LightboxOriginalButton.IsChecked = !_lightboxFitToWindow && isDefaultZoom;
+        LightboxExpandedFitButton.IsChecked = _lightboxFitToWindow && isDefaultZoom;
+        LightboxExpandedOriginalButton.IsChecked = !_lightboxFitToWindow && isDefaultZoom;
 
-        if (_lightboxFitToWindow)
-        {
-            LightboxZoomBadgeText.Text = isDefaultZoom ? "Fit" : $"Fit · {Math.Round(zoom * 100)}%";
-        }
-        else
-        {
-            LightboxZoomBadgeText.Text = $"{Math.Round(zoom * 100)}%";
-        }
+        string zoomLabel = isDefaultZoom ? Strings.LightboxOriginalPercent : $"{Math.Round(zoom * 100)}%";
+        LightboxOriginalButton.Content = zoomLabel;
+        LightboxExpandedOriginalButton.Content = zoomLabel;
 
         UpdateLightboxPanCursor();
     }
@@ -4350,10 +4637,10 @@ public sealed partial class MainPage : Page
         if (!ViewModel.Settings.LightboxFitToWindow)
         {
             ViewModel.Settings.LightboxFitToWindow = true;
-            ViewModel.SaveSettings(ViewModel.Settings);
+            ViewModel.PersistCurrentSettings();
         }
         ApplyLightboxViewMode(resetScroll: true);
-        LightboxCloseButton.Focus(FocusState.Programmatic);
+        FocusActiveLightboxCloseButton();
     }
 
     private void LightboxOriginal_Click(object sender, RoutedEventArgs args)
@@ -4362,48 +4649,65 @@ public sealed partial class MainPage : Page
         if (ViewModel.Settings.LightboxFitToWindow)
         {
             ViewModel.Settings.LightboxFitToWindow = false;
-            ViewModel.SaveSettings(ViewModel.Settings);
+            ViewModel.PersistCurrentSettings();
         }
         ApplyLightboxViewMode(resetScroll: true);
-        LightboxCloseButton.Focus(FocusState.Programmatic);
+        FocusActiveLightboxCloseButton();
     }
+
+    private void LightboxTopLeftHud_PointerEntered(object sender, PointerRoutedEventArgs args) => LightboxTopLeftHud.Opacity = 1.0;
+    private void LightboxTopLeftHud_PointerExited(object sender, PointerRoutedEventArgs args) => LightboxTopLeftHud.Opacity = 0.45;
 
     private void LightboxOverlay_SizeChanged(object sender, SizeChangedEventArgs args)
     {
+        UpdateLightboxTopLeftHudPosition();
+        UpdateLightboxVideoBottomClearance();
         if (ViewModel.IsLightboxOpen && ViewModel.LightboxItem?.IsVideo == true)
         {
             ApplyLightboxVideoViewMode(resetPan: false);
         }
     }
 
+    private void ZoomLightboxImageCentered(float nextZoom)
+    {
+        float oldZoom = Math.Max(0.01f, LightboxZoomViewer.ZoomFactor);
+        double viewportWidth = LightboxZoomViewer.ViewportWidth;
+        double viewportHeight = LightboxZoomViewer.ViewportHeight;
+        double centerX = (LightboxZoomViewer.HorizontalOffset + viewportWidth / 2.0) / oldZoom;
+        double centerY = (LightboxZoomViewer.VerticalOffset + viewportHeight / 2.0) / oldZoom;
+        double targetOffsetX = Math.Max(0, centerX * nextZoom - viewportWidth / 2.0);
+        double targetOffsetY = Math.Max(0, centerY * nextZoom - viewportHeight / 2.0);
+        LightboxZoomViewer.ChangeView(targetOffsetX, targetOffsetY, nextZoom);
+    }
+
     private void LightboxZoomIn_Click(object sender, RoutedEventArgs args)
     {
-        if (ViewModel.LightboxItem?.IsVideo == true)
+        if (IsLightboxVideoPlayerActive)
         {
             _lightboxVideoZoomFactor = Math.Min(8.0f, _lightboxVideoZoomFactor * 1.25f);
             ApplyLightboxVideoViewMode(resetPan: false);
-            LightboxCloseButton.Focus(FocusState.Programmatic);
+            FocusActiveLightboxCloseButton();
             return;
         }
         float nextZoom = Math.Min(8.0f, LightboxZoomViewer.ZoomFactor * 1.25f);
-        LightboxZoomViewer.ChangeView(null, null, nextZoom);
+        ZoomLightboxImageCentered(nextZoom);
         UpdateLightboxModeIndicator();
-        LightboxCloseButton.Focus(FocusState.Programmatic);
+        FocusActiveLightboxCloseButton();
     }
 
     private void LightboxZoomOut_Click(object sender, RoutedEventArgs args)
     {
-        if (ViewModel.LightboxItem?.IsVideo == true)
+        if (IsLightboxVideoPlayerActive)
         {
             _lightboxVideoZoomFactor = Math.Max(0.25f, _lightboxVideoZoomFactor / 1.25f);
             ApplyLightboxVideoViewMode(resetPan: false);
-            LightboxCloseButton.Focus(FocusState.Programmatic);
+            FocusActiveLightboxCloseButton();
             return;
         }
         float nextZoom = Math.Max(0.25f, LightboxZoomViewer.ZoomFactor / 1.25f);
-        LightboxZoomViewer.ChangeView(null, null, nextZoom);
+        ZoomLightboxImageCentered(nextZoom);
         UpdateLightboxModeIndicator();
-        LightboxCloseButton.Focus(FocusState.Programmatic);
+        FocusActiveLightboxCloseButton();
     }
 
     private void LightboxZoomViewer_PointerEntered(object sender, PointerRoutedEventArgs args)
@@ -4466,7 +4770,7 @@ public sealed partial class MainPage : Page
         }
 
         // Defer focus restore until after ScrollViewer finishes its internal pointer handling
-        DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+        DispatcherQueue.TryEnqueue(() => FocusActiveLightboxCloseButton());
     }
 
     private void LightboxZoomViewer_PointerMoved(object sender, PointerRoutedEventArgs args)
@@ -4495,7 +4799,7 @@ public sealed partial class MainPage : Page
             LightboxZoomViewer.ReleasePointerCapture(args.Pointer);
             UpdateLightboxPanCursor();
         }
-        DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+        DispatcherQueue.TryEnqueue(() => FocusActiveLightboxCloseButton());
     }
 
     private void LightboxZoomViewer_PointerCaptureLost(object sender, PointerRoutedEventArgs args)
@@ -4567,7 +4871,7 @@ public sealed partial class MainPage : Page
             }
         }
 
-        LightboxCloseButton.Focus(FocusState.Programmatic);
+        FocusActiveLightboxCloseButton();
     }
 
     private bool HasOpenLightDismissPopup()
@@ -4611,7 +4915,7 @@ public sealed partial class MainPage : Page
         {
             if (ViewModel.IsLightboxOpen && !_isLightboxRatingFlyoutOpen && !_isLightboxTagsFlyoutOpen)
             {
-                LightboxCloseButton.Focus(FocusState.Programmatic);
+                FocusActiveLightboxCloseButton();
             }
         });
     }
@@ -4680,6 +4984,11 @@ public sealed partial class MainPage : Page
     private void CloseLightboxViewer()
     {
         StopLightboxSlideAnimation();
+        UpdateLightboxTitleBarPassthrough();
+        if (_deferredInspectorEdit is { HasChanges: true })
+        {
+            _ = FlushDeferredInspectorEditAsync();
+        }
         var closingItem = ViewModel.LightboxItem;
         Rect? fromRect = null;
         ImageSource? morphSource = null;
@@ -4702,6 +5011,8 @@ public sealed partial class MainPage : Page
         _lightboxTagsCurrentState = null;
         LightboxRatingFlyout.Hide();
         LightboxTagsFlyout.Hide();
+        LightboxAddTagFlyout.Hide();
+        UpdateLightboxTitleBarPassthrough();
         ProtectedCursor = null;
 
         CancelLightboxPrefetch();
@@ -4814,6 +5125,11 @@ public sealed partial class MainPage : Page
     private void LoadAndSlideLightbox(ImageSource? outgoingSource, Rect? outgoingRect, int delta)
     {
         StopLightboxSlideAnimation();
+        UpdateLightboxTitleBarPassthrough();
+        if (_deferredInspectorEdit is { HasChanges: true })
+        {
+            _ = FlushDeferredInspectorEditAsync();
+        }
         LoadLightboxContent(delta);
 
         double slideDistance = Math.Clamp(RootGrid.ActualWidth * 0.24, 160, 420);
@@ -4892,6 +5208,11 @@ public sealed partial class MainPage : Page
             if (ReferenceEquals(_activeSlideStoryboard, slideStoryboard))
             {
                 StopLightboxSlideAnimation();
+        UpdateLightboxTitleBarPassthrough();
+        if (_deferredInspectorEdit is { HasChanges: true })
+        {
+            _ = FlushDeferredInspectorEditAsync();
+        }
             }
         };
 
@@ -4940,6 +5261,12 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void FocusActiveLightboxCloseButton()
+    {
+        var button = ViewModel.IsLightboxExpandedLayout ? LightboxExpandedCloseButton : LightboxCloseButton;
+        button.Focus(FocusState.Programmatic);
+    }
+
     private void OpenLightboxTagsFlyout()
     {
         if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is null) return;
@@ -4948,7 +5275,232 @@ public sealed partial class MainPage : Page
             ShowStatusToast(Strings.StatusStillSavingPreviousChange);
             return;
         }
-        LightboxTagsFlyout.ShowAt(LightboxTagsButton);
+        if (ViewModel.IsLightboxExpandedLayout)
+        {
+            ShowLightboxAddTagFlyoutAtFixedPosition();
+        }
+        else
+        {
+            LightboxTagsFlyout.ShowAt(LightboxTagsButton);
+        }
+    }
+
+    private void LightboxAddTagButton_Click(object sender, RoutedEventArgs args)
+    {
+        ShowLightboxAddTagFlyoutAtFixedPosition();
+    }
+
+    private void ShowLightboxAddTagFlyoutAtFixedPosition()
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is null) return;
+        // Anchor to LightboxOverlay at a fixed point so adding chips (which widens the bar) never shifts the flyout.
+        bool isAtTop = ViewModel.Settings.LightboxControlsPosition < 2;
+        double anchorY = isAtTop ? LightboxAddTagButton.ActualHeight : 0;
+        var anchor = LightboxAddTagButton.TransformToVisual(LightboxOverlay)
+            .TransformPoint(new Point(LightboxAddTagButton.ActualWidth / 2, anchorY));
+        LightboxAddTagFlyout.ShowAt(LightboxOverlay, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+        {
+            Position = new Point(anchor.X, isAtTop ? anchor.Y + 8 : Math.Max(16, anchor.Y - 8)),
+            Placement = isAtTop
+                ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom
+                : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top
+        });
+    }
+
+    private async void LightboxRemoveTagChip_Click(object sender, RoutedEventArgs args)
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is not { } item) return;
+        if (sender is not Button { Tag: string tagName } || string.IsNullOrWhiteSpace(tagName)) return;
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
+
+        if (ShouldDeferLightboxVideoEdit(item))
+        {
+            QueueDeferredLightboxVideoTags(item, Array.Empty<string>(), new[] { tagName });
+        }
+        else
+        {
+            await ViewModel.ApplyTagDiffToItemsAsync(new[] { item }, Array.Empty<string>(), new[] { tagName });
+        }
+
+        ViewModel.NotifyLightboxToolbarState();
+        // Removing a chip destroys the clicked Button; restore focus so Left/Right/Esc shortcuts keep working.
+        DispatcherQueue.TryEnqueue(FocusActiveLightboxCloseButton);
+    }
+
+    private void LightboxAddTagFlyout_Opening(object sender, object args)
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is null)
+        {
+            LightboxAddTagFlyout.Hide();
+            return;
+        }
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            LightboxAddTagFlyout.Hide();
+            return;
+        }
+
+        _isLightboxTagsFlyoutOpen = true;
+        LightboxAddTagFilterBox.Text = string.Empty;
+        LightboxAddTagScrollViewer.MaxHeight = Math.Max(200, RootGrid.ActualHeight - 210);
+        RebuildLightboxAddTagList();
+    }
+
+    private void LightboxAddTagFlyout_Opened(object sender, object args)
+    {
+        LightboxAddTagFilterBox.Focus(FocusState.Programmatic);
+    }
+
+    private void LightboxAddTagFlyout_Closed(object sender, object args)
+    {
+        _isLightboxTagsFlyoutOpen = false;
+        if (ViewModel.IsLightboxOpen)
+        {
+            DispatcherQueue.TryEnqueue(FocusActiveLightboxCloseButton);
+        }
+    }
+
+    private void LightboxAddTagFilterBox_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        RebuildLightboxAddTagList();
+    }
+
+    private void LightboxAddTagFlyoutContent_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            LightboxAddTagFlyout.Hide();
+        }
+    }
+
+    private async void LightboxAddTagFilterBox_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Enter)
+        {
+            args.Handled = true;
+            await AssignTypedTagFromExpandedFlyoutAsync();
+        }
+        else if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            LightboxAddTagFlyout.Hide();
+        }
+    }
+
+    private async void LightboxAddTagCreateNew_Click(object sender, RoutedEventArgs args)
+    {
+        await AssignTypedTagFromExpandedFlyoutAsync();
+    }
+
+    private async Task AssignTypedTagFromExpandedFlyoutAsync()
+    {
+        string typed = LightboxAddTagFilterBox.Text.Trim();
+        if (typed.Length == 0) return;
+
+        await AssignSingleTagInLightboxAsync(typed);
+        LightboxAddTagFilterBox.Text = string.Empty;
+        RebuildLightboxAddTagList();
+    }
+
+    private async Task AssignSingleTagInLightboxAsync(string tagName)
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is not { } item) return;
+        if (string.IsNullOrWhiteSpace(tagName)) return;
+        if (item.Model.Tags.Contains(tagName, StringComparer.OrdinalIgnoreCase)) return;
+
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
+
+        if (ShouldDeferLightboxVideoEdit(item))
+        {
+            QueueDeferredLightboxVideoTags(item, new[] { tagName }, Array.Empty<string>());
+        }
+        else
+        {
+            await ViewModel.ApplyTagDiffToItemsAsync(new[] { item }, new[] { tagName }, Array.Empty<string>());
+        }
+
+        ViewModel.NotifyLightboxToolbarState();
+        // Removing a chip destroys the clicked Button; restore focus so Left/Right/Esc shortcuts keep working.
+        DispatcherQueue.TryEnqueue(FocusActiveLightboxCloseButton);
+    }
+
+    private void RebuildLightboxAddTagList()
+    {
+        LightboxAddTagListPanel.Children.Clear();
+        if (ViewModel.LightboxItem is not { } item) return;
+
+        var assigned = new HashSet<string>(item.Model.Tags, StringComparer.OrdinalIgnoreCase);
+        string filter = LightboxAddTagFilterBox.Text.Trim();
+
+        var availableTags = ViewModel.AllTagNames
+            .Where(tag => !assigned.Contains(tag) &&
+                          (filter.Length == 0 || tag.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(tag => tag, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (availableTags.Count == 0)
+        {
+            LightboxAddTagListPanel.Children.Add(new TextBlock
+            {
+                Text = Strings.LightboxNoAvailableTags,
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 6, 4, 6)
+            });
+            return;
+        }
+
+        foreach (string tag in availableTags)
+        {
+            var tagButton = new Button
+            {
+                Content = tag,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                IsTabStop = false,
+                AllowFocusOnInteraction = false,
+                RequestedTheme = ElementTheme.Dark,
+                Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+                Padding = new Thickness(8, 6, 8, 6),
+                Tag = tag
+            };
+            tagButton.Click += async (btnSender, _) =>
+            {
+                if (btnSender is Button { Tag: string chosenTag })
+                {
+                    LightboxAddTagFilterBox.Focus(FocusState.Programmatic);
+                    await AssignSingleTagInLightboxAsync(chosenTag);
+                    RebuildLightboxAddTagList();
+                }
+            };
+            LightboxAddTagListPanel.Children.Add(tagButton);
+        }
+    }
+
+    private async void LightboxExpandedRatingControl_ValueChanged(RatingControl sender, object args)
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is not { } item) return;
+        int stars = sender.Value > 0 ? (int)Math.Round(sender.Value) : 0;
+        if (item.Rating == stars) return;
+        await ApplyLightboxRatingAsync(stars);
+        DispatcherQueue.TryEnqueue(FocusActiveLightboxCloseButton);
+    }
+
+    private async void LightboxClearRating_Click(object sender, RoutedEventArgs args)
+    {
+        await ApplyLightboxRatingAsync(0);
+        DispatcherQueue.TryEnqueue(FocusActiveLightboxCloseButton);
     }
 
     private void LightboxTagsFlyout_Opening(object sender, object args)
@@ -5039,7 +5591,7 @@ public sealed partial class MainPage : Page
 
         if (ViewModel.IsLightboxOpen)
         {
-            DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
+            DispatcherQueue.TryEnqueue(() => FocusActiveLightboxCloseButton());
         }
     }
 
@@ -5171,9 +5723,6 @@ public sealed partial class MainPage : Page
 
     private bool ShouldDeferLightboxVideoEdit(MediaItemViewModel item) =>
         ViewModel.IsLightboxOpen &&
-        item.IsVideo &&
-        LightboxVideoPlayer.Visibility == Visibility.Visible &&
-        LightboxVideoPlayer.Source is not null &&
         ReferenceEquals(ViewModel.LightboxItem, item);
 
     private DeferredLightboxVideoEdit GetOrCreateDeferredVideoEdit(MediaItemViewModel item)
@@ -5636,6 +6185,11 @@ public sealed partial class MainPage : Page
             return;
         }
 
+        if (_deferredInspectorEdit is { HasChanges: true })
+        {
+            await FlushDeferredInspectorEditAsync();
+        }
+
         string normalizedDest = Path.GetFullPath(destinationFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (isMove)
         {
@@ -5702,6 +6256,7 @@ public sealed partial class MainPage : Page
     private async void InspectorPickTags_Click(object sender, RoutedEventArgs args)
     {
         if (ViewModel.SelectedMediaItems.Count == 0) return;
+        await FlushDeferredInspectorEditAsync();
         await ShowTagsPickerDialogAsync(ViewModel.SelectedMediaItems.ToList());
     }
 
@@ -6415,7 +6970,14 @@ public sealed partial class MainPage : Page
             }
             return;
         }
-        await ViewModel.SetRatingOnItemsAsync(targets, stars);
+        if (targets.Count >= LargeBatchConfirmThreshold)
+        {
+            await ViewModel.SetRatingOnItemsAsync(targets, stars);
+        }
+        else
+        {
+            await QueueDeferredInspectorRatingAsync(targets, stars);
+        }
     }
 
     private async void ClearRatingButton_Click(object sender, RoutedEventArgs args)
@@ -6423,7 +6985,167 @@ public sealed partial class MainPage : Page
         if (ViewModel.SelectedMediaItems.Count == 0) return;
         var targets = ViewModel.SelectedMediaItems.ToList();
         if (!await ConfirmLargeBatchEditAsync(targets, "clear the star rating")) return;
-        await ViewModel.SetRatingOnItemsAsync(targets, 0);
+        if (targets.Count >= LargeBatchConfirmThreshold)
+        {
+            await ViewModel.SetRatingOnItemsAsync(targets, 0);
+        }
+        else
+        {
+            await QueueDeferredInspectorRatingAsync(targets, 0);
+        }
+    }
+
+    private sealed class DeferredInspectorEdit
+    {
+        public required List<MediaItemViewModel> Targets { get; init; }
+        public required Dictionary<MediaItemViewModel, List<string>> OriginalTagsByItem { get; init; }
+        public required Dictionary<MediaItemViewModel, int> OriginalRatingsByItem { get; init; }
+        public HashSet<string> PendingTagsToRemove { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int? PendingRating { get; set; }
+        public bool HasChanges => PendingTagsToRemove.Count > 0 || PendingRating.HasValue;
+
+        public bool MatchesTargets(IReadOnlyList<MediaItemViewModel> current)
+        {
+            if (current.Count != Targets.Count) return false;
+            var targetSet = new HashSet<MediaItemViewModel>(Targets);
+            foreach (var item in current)
+            {
+                if (!targetSet.Contains(item)) return false;
+            }
+            return true;
+        }
+    }
+
+    private void RestartInspectorEditDebounceTimer()
+    {
+        if (_inspectorEditDebounceTimer is null)
+        {
+            _inspectorEditDebounceTimer = DispatcherQueue.CreateTimer();
+            _inspectorEditDebounceTimer.Interval = TimeSpan.FromMilliseconds(1500);
+            _inspectorEditDebounceTimer.IsRepeating = false;
+            _inspectorEditDebounceTimer.Tick += async (_, _) => await FlushDeferredInspectorEditAsync();
+        }
+        _inspectorEditDebounceTimer.Stop();
+        _inspectorEditDebounceTimer.Start();
+    }
+
+    private async Task<DeferredInspectorEdit> GetOrCreateDeferredInspectorEditAsync(List<MediaItemViewModel> targets)
+    {
+        if (_deferredInspectorEdit is not null)
+        {
+            if (_deferredInspectorEdit.MatchesTargets(targets))
+            {
+                return _deferredInspectorEdit;
+            }
+            await FlushDeferredInspectorEditAsync();
+        }
+
+        var originalTags = new Dictionary<MediaItemViewModel, List<string>>(targets.Count);
+        var originalRatings = new Dictionary<MediaItemViewModel, int>(targets.Count);
+        foreach (var item in targets)
+        {
+            originalTags[item] = item.Model.Tags.ToList();
+            originalRatings[item] = item.Model.Rating;
+        }
+
+        _deferredInspectorEdit = new DeferredInspectorEdit
+        {
+            Targets = targets,
+            OriginalTagsByItem = originalTags,
+            OriginalRatingsByItem = originalRatings
+        };
+        return _deferredInspectorEdit;
+    }
+
+    private async Task QueueDeferredInspectorRatingAsync(List<MediaItemViewModel> targets, int stars)
+    {
+        var edit = await GetOrCreateDeferredInspectorEditAsync(targets);
+        bool differsFromOriginal = edit.OriginalRatingsByItem.Values.Any(original => original != stars);
+        edit.PendingRating = differsFromOriginal ? stars : null;
+
+        foreach (var item in edit.Targets)
+        {
+            item.Model.Rating = stars;
+            item.NotifyMetadataChanged();
+        }
+
+        _suppressRatingEvent = true;
+        try
+        {
+            ViewModel.RefreshInspectorTagsAndRating();
+        }
+        finally
+        {
+            _suppressRatingEvent = false;
+        }
+
+        if (!edit.HasChanges)
+        {
+            _deferredInspectorEdit = null;
+            _inspectorEditDebounceTimer?.Stop();
+            return;
+        }
+
+        RestartInspectorEditDebounceTimer();
+    }
+
+    private async Task QueueDeferredInspectorTagRemoveAsync(List<MediaItemViewModel> targets, string tagName)
+    {
+        var edit = await GetOrCreateDeferredInspectorEditAsync(targets);
+        edit.PendingTagsToRemove.Add(tagName);
+
+        foreach (var item in edit.Targets)
+        {
+            if (item.Model.Tags.RemoveAll(tag => string.Equals(tag, tagName, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                item.NotifyMetadataChanged();
+            }
+        }
+
+        ViewModel.RefreshInspectorTagsAndRating();
+        RestartInspectorEditDebounceTimer();
+    }
+
+    private async Task FlushDeferredInspectorEditAsync()
+    {
+        _inspectorEditDebounceTimer?.Stop();
+        var pending = _deferredInspectorEdit;
+        _deferredInspectorEdit = null;
+        if (pending is null || !pending.HasChanges) return;
+
+        // Release Inspector video handle if one of the edited targets is currently loaded in InspectorVideoPlayer.
+        if (InspectorVideoPlayer.Source is not null &&
+            ViewModel.PrimarySelectedItem is { IsVideo: true } inspectorVideo &&
+            pending.Targets.Contains(inspectorVideo))
+        {
+            ReleaseVideoPlayerSource(InspectorVideoPlayer);
+        }
+
+        // Restore pre-edit in-memory values right before committing so Undo/Redo records the exact before->after diff.
+        foreach (var item in pending.Targets)
+        {
+            if (pending.OriginalTagsByItem.TryGetValue(item, out var originalTags))
+            {
+                item.Model.Tags = originalTags.ToList();
+            }
+            if (pending.OriginalRatingsByItem.TryGetValue(item, out int originalRating))
+            {
+                item.Model.Rating = originalRating;
+            }
+        }
+
+        if (pending.PendingRating.HasValue)
+        {
+            await ViewModel.SetRatingOnItemsAsync(pending.Targets, pending.PendingRating.Value);
+        }
+
+        if (pending.PendingTagsToRemove.Count > 0)
+        {
+            await ViewModel.ApplyTagDiffToItemsAsync(
+                pending.Targets,
+                Array.Empty<string>(),
+                pending.PendingTagsToRemove.ToList());
+        }
     }
 
     private void ContextProperties_Click(object sender, RoutedEventArgs args)
@@ -6503,7 +7225,14 @@ public sealed partial class MainPage : Page
         {
             var targets = ViewModel.SelectedMediaItems.ToList();
             if (!await ConfirmLargeBatchEditAsync(targets, $"remove tag '{tagName}'")) return;
-            await ViewModel.RemoveTagFromSelectionAsync(tagName);
+            if (targets.Count >= LargeBatchConfirmThreshold)
+            {
+                await ViewModel.RemoveTagFromSelectionAsync(tagName);
+            }
+            else
+            {
+                await QueueDeferredInspectorTagRemoveAsync(targets, tagName);
+            }
         }
     }
 
@@ -6922,11 +7651,14 @@ public sealed partial class MainPage : Page
                 LeftSidebarWidth = current.LeftSidebarWidth,
                 RightInspectorWidth = current.RightInspectorWidth,
                 LightboxControlsPosition = current.LightboxControlsPosition,
+                LightboxViewerLayout = current.LightboxViewerLayout,
                 LightboxFitToWindow = current.LightboxFitToWindow,
                 LightboxFitSmallImages = current.LightboxFitSmallImages,
+                VideoPlaybackRate = current.VideoPlaybackRate,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
                 LastCollapsedGroups = ViewModel.GetCollapsedGroupsSetting(),
+                LastCollapsedRootFolders = ViewModel.GetCollapsedRootFoldersSetting(),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
@@ -7449,6 +8181,46 @@ public sealed partial class MainPage : Page
             Strings.SettingsDoubleClickViewerSubtitle,
             ViewModel.Settings.OpenInAppViewerOnDoubleClick);
 
+        var viewerLayoutCombo = new ComboBox
+        {
+            MinWidth = 160,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            SelectedIndex = Math.Clamp(ViewModel.Settings.LightboxViewerLayout, 0, 1)
+        };
+        viewerLayoutCombo.Items.Add(Strings.ViewerToolbarStyleUnified);
+        viewerLayoutCombo.Items.Add(Strings.ViewerToolbarStyleSplit);
+
+        var viewerLayoutRow = new Grid
+        {
+            ColumnSpacing = 16,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        viewerLayoutRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        viewerLayoutRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        static string ViewerToolbarStyleSubtitle(int layoutIndex) =>
+            layoutIndex == 1 ? Strings.ViewerToolbarStyleSplitSubtitle : Strings.ViewerToolbarStyleUnifiedSubtitle;
+
+        var viewerLayoutLabelStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        viewerLayoutLabelStack.Children.Add(new TextBlock
+        {
+            Text = Strings.SettingsViewerToolbarStyle,
+            Style = bodyStrongStyle,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var viewerLayoutSubtitle = new TextBlock
+        {
+            Text = ViewerToolbarStyleSubtitle(viewerLayoutCombo.SelectedIndex),
+            Style = captionStyle,
+            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        viewerLayoutLabelStack.Children.Add(viewerLayoutSubtitle);
+        Grid.SetColumn(viewerLayoutLabelStack, 0);
+        Grid.SetColumn(viewerLayoutCombo, 1);
+        viewerLayoutRow.Children.Add(viewerLayoutLabelStack);
+        viewerLayoutRow.Children.Add(viewerLayoutCombo);
+
         var hudPositionCombo = new ComboBox
         {
             MinWidth = 160,
@@ -7471,7 +8243,7 @@ public sealed partial class MainPage : Page
         hudPositionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var hudPositionLabel = new TextBlock
         {
-            Text = Strings.SettingsViewerControlsPosition,
+            Text = Strings.SettingsViewerToolbarPosition,
             Style = bodyStrongStyle,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap
@@ -7598,11 +8370,14 @@ public sealed partial class MainPage : Page
                 LeftSidebarWidth = current.LeftSidebarWidth,
                 RightInspectorWidth = current.RightInspectorWidth,
                 LightboxControlsPosition = newHudPos,
+                LightboxViewerLayout = Math.Clamp(viewerLayoutCombo.SelectedIndex, 0, 1),
                 LightboxFitToWindow = current.LightboxFitToWindow,
                 LightboxFitSmallImages = fitBehaviorCombo.SelectedIndex == 0,
+                VideoPlaybackRate = current.VideoPlaybackRate,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
                 LastCollapsedGroups = ViewModel.GetCollapsedGroupsSetting(),
+                LastCollapsedRootFolders = ViewModel.GetCollapsedRootFoldersSetting(),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
@@ -7623,6 +8398,12 @@ public sealed partial class MainPage : Page
             SaveInstant();
         };
         doubleClickToggle.Toggled += (_, _) => SaveInstant();
+        viewerLayoutCombo.SelectionChanged += (_, _) =>
+        {
+            viewerLayoutSubtitle.Text = ViewerToolbarStyleSubtitle(viewerLayoutCombo.SelectedIndex);
+            SaveInstant();
+            UpdateLightboxVideoBottomClearance();
+        };
         hudPositionCombo.SelectionChanged += (_, _) => SaveInstant();
         fitBehaviorCombo.SelectionChanged += (_, _) => SaveInstant();
         preserveToggle.Toggled += (_, _) => SaveInstant();
@@ -7635,7 +8416,7 @@ public sealed partial class MainPage : Page
             Padding = new Thickness(0, 0, 4, 4)
         };
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionStartupBrowsing, rememberRow, subfoldersRow));
-        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionMediaViewer, doubleClickRow, hudPositionRow, fitBehaviorRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionMediaViewer, doubleClickRow, viewerLayoutRow, hudPositionRow, fitBehaviorRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, preserveRow, watchRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionTroubleshooting, verboseRow, reportBugRow));
 

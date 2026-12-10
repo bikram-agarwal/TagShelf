@@ -349,13 +349,13 @@ public sealed partial class MediaItemViewModel : ObservableObject
         LoadViaShellThumbnail(dispatcher, generation);
     }
 
-    private void LoadViaShellThumbnail(DispatcherQueue dispatcher, int generation)
+    private void LoadViaShellThumbnail(DispatcherQueue dispatcher, int generation, int retryAttempt = 0)
     {
         bool isCloudOnly = Model.IsCloudOnly;
         int requestedSize = isCloudOnly ? 256 : 512;
         _ = Task.Run(async () =>
         {
-            var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, requestedSize, isCloudOnly, dispatcher);
+            var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, requestedSize, isCloudOnly, dispatcher, IsVideo);
             if (generation != Volatile.Read(ref _thumbnailGeneration)) return;
 
             if (bitmap is not null)
@@ -365,10 +365,32 @@ public sealed partial class MediaItemViewModel : ObservableObject
                     if (generation == Volatile.Read(ref _thumbnailGeneration)) ReplaceThumbnail(bitmap);
                 });
             }
+            else if (retryAttempt == 0 && !isCloudOnly)
+            {
+                // Transient write/lock race: clear any dead failed BitmapImage and retry once after a brief delay while visible.
+                await Task.Delay(600);
+                if (generation != Volatile.Read(ref _thumbnailGeneration)) return;
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (generation != Volatile.Read(ref _thumbnailGeneration)) return;
+                    ReplaceThumbnail(null);
+                    if (_liveTiles > 0)
+                    {
+                        LoadViaShellThumbnail(dispatcher, generation, retryAttempt: 1);
+                    }
+                    else
+                    {
+                        Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
+                    }
+                });
+            }
             else
             {
-                // Transient extraction failure: allow a later pass (scroll/refresh/selection) to retry instead of
-                // leaving this item permanently blank for the rest of the session.
+                // Allow a later pass (scroll/refresh/selection) to retry instead of leaving a dead BitmapImage.
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (generation == Volatile.Read(ref _thumbnailGeneration)) ReplaceThumbnail(null);
+                });
                 Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
             }
         });

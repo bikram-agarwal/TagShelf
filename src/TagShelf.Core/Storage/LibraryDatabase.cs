@@ -279,11 +279,18 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.LightboxControlsPosition):
                     if (int.TryParse(value, out var hudPos)) settings.LightboxControlsPosition = Math.Clamp(hudPos, 0, 4);
                     break;
+                case nameof(AppSettings.LightboxViewerLayout):
+                    if (int.TryParse(value, out var viewerLayout)) settings.LightboxViewerLayout = Math.Clamp(viewerLayout, 0, 1);
+                    break;
                 case nameof(AppSettings.LightboxFitToWindow):
                     if (bool.TryParse(value, out var fitToWindow)) settings.LightboxFitToWindow = fitToWindow;
                     break;
                 case nameof(AppSettings.LightboxFitSmallImages):
                     if (bool.TryParse(value, out var fitSmall)) settings.LightboxFitSmallImages = fitSmall;
+                    break;
+                case nameof(AppSettings.VideoPlaybackRate):
+                    if (double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var playbackRate))
+                        settings.VideoPlaybackRate = Math.Clamp(playbackRate, 0.25, 4.0);
                     break;
                 case nameof(AppSettings.LastViewMode):
                     if (int.TryParse(value, out var lastViewMode)) settings.LastViewMode = Math.Clamp(lastViewMode, 0, 4);
@@ -293,6 +300,9 @@ public sealed class LibraryDatabase : IDisposable
                     break;
                 case nameof(AppSettings.LastCollapsedGroups):
                     settings.LastCollapsedGroups = value;
+                    break;
+                case nameof(AppSettings.LastCollapsedRootFolders):
+                    settings.LastCollapsedRootFolders = value;
                     break;
                 case nameof(AppSettings.LastSelectedFolderPath):
                     settings.LastSelectedFolderPath = string.IsNullOrWhiteSpace(value) ? null : value;
@@ -348,11 +358,14 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.LeftSidebarWidth), settings.LeftSidebarWidth.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.RightInspectorWidth), settings.RightInspectorWidth.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.LightboxControlsPosition), settings.LightboxControlsPosition.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LightboxViewerLayout), settings.LightboxViewerLayout.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LightboxFitToWindow), settings.LightboxFitToWindow.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LightboxFitSmallImages), settings.LightboxFitSmallImages.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.VideoPlaybackRate), settings.VideoPlaybackRate.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.LastViewMode), settings.LastViewMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedTags), settings.LastSelectedTags ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedGroups), settings.LastCollapsedGroups ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedRootFolders), settings.LastCollapsedRootFolders ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedFolderPath), settings.LastSelectedFolderPath ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedRating), settings.LastSelectedRating.HasValue ? settings.LastSelectedRating.Value.ToString() : "-1");
             UpsertSetting(connection, transaction, nameof(AppSettings.KindFilterIndex), settings.KindFilterIndex.ToString());

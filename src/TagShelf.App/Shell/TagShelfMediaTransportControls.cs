@@ -32,6 +32,7 @@ public static class VideoPlaybackSpeedHelper
     private static readonly List<Action> SpeedDisplayUpdaters = [];
 
     public static double CurrentPlaybackRate { get; set; } = 1.0;
+    public static event Action<double>? PlaybackRateChanged;
 
     private static string FormatSpeedLabel(double rate)
     {
@@ -84,6 +85,12 @@ public static class VideoPlaybackSpeedHelper
         SpeedDisplayUpdaters.Add(UpdateSpeedBadge);
 
         FrameworkElement? controlPanelGrid = null;
+        Slider? progressSlider = null;
+        Grid? sliderHorizontalTemplate = null;
+        FrameworkElement? sliderHorizontalThumb = null;
+        FrameworkElement? sliderHorizontalDecreaseRect = null;
+        bool isUserScrubbingSlider = false;
+        bool isSmoothSeekHooked = false;
         MediaPlayer? hookedPlayer = null;
         bool isPointerOverBar = false;
         bool isFlyoutOpen = false;
@@ -128,8 +135,80 @@ public static class VideoPlaybackSpeedHelper
             }
         };
 
+        void UpdateSmoothSeekRenderingSubscription(bool shouldRun)
+        {
+            if (shouldRun && !isSmoothSeekHooked)
+            {
+                CompositionTarget.Rendering += OnSmoothSeekRendering;
+                isSmoothSeekHooked = true;
+            }
+            else if (!shouldRun && isSmoothSeekHooked)
+            {
+                CompositionTarget.Rendering -= OnSmoothSeekRendering;
+                isSmoothSeekHooked = false;
+            }
+        }
+
+        void OnSmoothSeekRendering(object? sender, object args)
+        {
+            if (isUserScrubbingSlider || hostPlayer.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
+            var session = hostPlayer.MediaPlayer?.PlaybackSession;
+            if (session is null || session.PlaybackState != MediaPlaybackState.Playing)
+            {
+                UpdateSmoothSeekRenderingSubscription(false);
+                return;
+            }
+
+            double durationSeconds = session.NaturalDuration.TotalSeconds;
+            if (durationSeconds <= 0) return;
+
+            if (progressSlider is null)
+            {
+                HookProgressSlider();
+            }
+            if (sliderHorizontalTemplate is null && progressSlider is not null)
+            {
+                sliderHorizontalTemplate = FindDescendantByName<Grid>(progressSlider, "HorizontalTemplate");
+                sliderHorizontalThumb = FindDescendantByName<FrameworkElement>(progressSlider, "HorizontalThumb");
+                sliderHorizontalDecreaseRect = FindDescendantByName<FrameworkElement>(progressSlider, "HorizontalDecreaseRect");
+            }
+
+            if (sliderHorizontalTemplate is null || sliderHorizontalTemplate.ColumnDefinitions.Count < 3) return;
+            double totalWidth = sliderHorizontalTemplate.ActualWidth;
+            double thumbWidth = sliderHorizontalThumb?.ActualWidth ?? 0;
+            double travelWidth = totalWidth - thumbWidth;
+            if (travelWidth <= 0) return;
+
+            double fraction = Math.Clamp(session.Position.TotalSeconds / durationSeconds, 0.0, 1.0);
+            double elapsedPixels = fraction * travelWidth;
+            sliderHorizontalTemplate.ColumnDefinitions[0].Width = new GridLength(elapsedPixels);
+            if (sliderHorizontalDecreaseRect is not null)
+            {
+                sliderHorizontalDecreaseRect.Width = elapsedPixels;
+            }
+        }
+
+        void HookProgressSlider()
+        {
+            if (progressSlider is not null) return;
+            var slider = FindDescendantByName<Slider>(controls, "ProgressSlider");
+            if (slider is null) return;
+
+            progressSlider = slider;
+            slider.StepFrequency = 0.001;
+            slider.SmallChange = 0.001;
+            slider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => isUserScrubbingSlider = true), handledEventsToo: true);
+            slider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => isUserScrubbingSlider = false), handledEventsToo: true);
+            slider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => isUserScrubbingSlider = false), handledEventsToo: true);
+        }
+
         void HookControlPanelGrid()
         {
+            HookProgressSlider();
             if (controlPanelGrid is not null) return;
             var panel = FindDescendantByName<FrameworkElement>(controls, "ControlPanelGrid");
             if (panel is null) return;
@@ -166,9 +245,11 @@ public static class VideoPlaybackSpeedHelper
                     if (state == MediaPlaybackState.Playing)
                     {
                         ShowControlsAndResetTimer();
+                        UpdateSmoothSeekRenderingSubscription(true);
                     }
                     else
                     {
+                        UpdateSmoothSeekRenderingSubscription(false);
                         hideTimer.Stop();
                         controls.Show();
                     }
@@ -208,6 +289,7 @@ public static class VideoPlaybackSpeedHelper
                     {
                         CurrentPlaybackRate = capturedRate;
                         ApplyPlaybackRate(hostPlayer.MediaPlayer);
+                        PlaybackRateChanged?.Invoke(capturedRate);
                         NotifySpeedDisplayChanged();
                     };
                     flyout.Items.Add(menuItem);
