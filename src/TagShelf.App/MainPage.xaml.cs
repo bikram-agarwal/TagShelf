@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -27,6 +28,37 @@ namespace TagShelf.App;
 public sealed partial class MainPage : Page
 {
     private const int LargeBatchConfirmThreshold = 50;
+    private const double WideLayoutMinWidth = 1280;
+    private const double MediumLayoutMinWidth = 900;
+    private const double FilterToolbarSingleRowMinWidth = 940;
+    private const double MinCenterPaneWidth = 420;
+
+    private enum LayoutTier
+    {
+        Wide,
+        Medium,
+        Compact
+    }
+
+    private enum MediumPinnedPane
+    {
+        None,
+        Left,
+        Right
+    }
+
+    private LayoutTier _layoutTier = LayoutTier.Wide;
+    private bool _wideLeftVisible = true;
+    private bool _wideRightVisible = true;
+    private MediumPinnedPane _mediumPinnedPane = MediumPinnedPane.None;
+    private bool _leftDrawerOpen;
+    private bool _rightDrawerOpen;
+    private bool _isFilterToolbarWrapped;
+    private ProcessDiagnosticsSampler? _diagnosticsSampler;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _diagnosticsTimer;
+    private bool _isDraggingDiagnosticsHud;
+    private Point _diagnosticsDragStartPointer;
+    private Point _diagnosticsDragStartOffset;
 
     private Window? _hostWindow;
     private IntPtr _cursorModuleHandle;
@@ -85,6 +117,7 @@ public sealed partial class MainPage : Page
     private double _pendingThumbnailWidth = double.NaN;
     private Storyboard? _activeMorphStoryboard;
     private Storyboard? _activeSlideStoryboard;
+    private readonly Dictionary<FrameworkElement, (Storyboard Storyboard, int Generation)> _groupBodyAnimations = [];
 
     // Resizable sidebar panel height & side column width state
     private Border? _resizingPanel;
@@ -197,6 +230,14 @@ public sealed partial class MainPage : Page
             await OpenSettingsDialogAsync(initialTabIndex: 2);
         };
         KeyboardAccelerators.Add(helpAccelerator);
+
+        var diagnosticsAccelerator = new KeyboardAccelerator { Key = VirtualKey.F12 };
+        diagnosticsAccelerator.Invoked += (_, accArgs) =>
+        {
+            accArgs.Handled = true;
+            ToggleDiagnosticsHud();
+        };
+        KeyboardAccelerators.Add(diagnosticsAccelerator);
         CenterPaneGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(CenterPaneGrid_PointerWheelChanged), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(LightboxZoomViewer_PointerPressed), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(LightboxZoomViewer_PointerReleased), handledEventsToo: true);
@@ -232,6 +273,7 @@ public sealed partial class MainPage : Page
         {
             Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
             ViewModel.RefreshSelectionThemeBindings();
+            ApplyAdaptiveSidebarLayout();
         };
     }
 
@@ -309,6 +351,7 @@ public sealed partial class MainPage : Page
 
         ApplyTagsPanelSizing();
         ApplyFoldersPanelSizing();
+        ApplyAdaptiveSidebarLayout();
     }
 
     private void SyncFolderTreeSelection()
@@ -642,7 +685,152 @@ public sealed partial class MainPage : Page
         }
         ReleaseVideoPlayerSource(InspectorVideoPlayer);
         ReleaseVideoPlayerSource(LightboxVideoPlayer);
+        StopDiagnosticsHud();
         ViewModel.Dispose();
+    }
+
+    private void ToggleDiagnosticsHud()
+    {
+        if (DiagnosticsHudOverlay.Visibility == Visibility.Visible)
+        {
+            StopDiagnosticsHud();
+        }
+        else
+        {
+            StartDiagnosticsHud();
+        }
+    }
+
+    private void StartDiagnosticsHud()
+    {
+        _diagnosticsSampler ??= new ProcessDiagnosticsSampler();
+        if (_diagnosticsTimer is null)
+        {
+            _diagnosticsTimer = DispatcherQueue.CreateTimer();
+            _diagnosticsTimer.Interval = TimeSpan.FromSeconds(1);
+            _diagnosticsTimer.Tick += (_, _) => RefreshDiagnosticsHud();
+        }
+
+        DiagnosticsHudOverlay.Visibility = Visibility.Visible;
+        RefreshDiagnosticsHud();
+        _diagnosticsTimer.Start();
+    }
+
+    private void StopDiagnosticsHud()
+    {
+        _diagnosticsTimer?.Stop();
+        _diagnosticsTimer = null;
+        _diagnosticsSampler?.Dispose();
+        _diagnosticsSampler = null;
+        DiagnosticsHudOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void RefreshDiagnosticsHud()
+    {
+        if (_diagnosticsSampler is null || DiagnosticsHudOverlay.Visibility != Visibility.Visible) return;
+
+        var sample = _diagnosticsSampler.Sample();
+        var (visibleItems, loadedThumbnails, cachedThumbnails, cachedThumbBytes, activeThumbJobs) = ViewModel.GetDiagnosticCounts();
+
+        DiagCpuValueText.Text = $"{sample.CpuPercent:0.0}%";
+        DiagRamPrivateValueText.Text = $"{FormatMegabytes(sample.PrivateBytes)} (WS {FormatMegabytes(sample.WorkingSetBytes)})";
+        DiagManagedValueText.Text = $"{FormatMegabytes(sample.ManagedHeapBytes)} (G{sample.Gen0Collections}/{sample.Gen1Collections}/{sample.Gen2Collections})";
+        DiagGpuVramValueText.Text = sample.GpuVramUsageBytes is ulong usage
+            ? FormatMegabytes((long)usage)
+            : "N/A";
+        DiagThumbsValueText.Text = activeThumbJobs > 0
+            ? $"{loadedThumbnails} live · {cachedThumbnails} ({FormatMegabytes(cachedThumbBytes)}) · {activeThumbJobs} busy"
+            : $"{loadedThumbnails} live · {cachedThumbnails} ({FormatMegabytes(cachedThumbBytes)})";
+        DiagItemsValueText.Text = $"{visibleItems:N0} visible";
+    }
+
+    private static string FormatMegabytes(long bytes) => $"{bytes / (1024.0 * 1024.0):0.0} MB";
+
+    private void DiagnosticsForceGcButton_Click(object sender, RoutedEventArgs args)
+    {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        RefreshDiagnosticsHud();
+    }
+
+    private void DiagnosticsCloseButton_Click(object sender, RoutedEventArgs args) => StopDiagnosticsHud();
+
+    private void DiagnosticsHudOverlay_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isDraggingDiagnosticsHud && _resizingColumn == 0 && _resizingPanel is null)
+        {
+            ProtectedCursor = _grabCursor ?? InputSystemCursor.Create(InputSystemCursorShape.SizeAll);
+        }
+    }
+
+    private void DiagnosticsHudOverlay_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isDraggingDiagnosticsHud && _resizingColumn == 0 && _resizingPanel is null && !_isPanning)
+        {
+            ProtectedCursor = null;
+        }
+    }
+
+    private void DiagnosticsHudOverlay_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (!args.GetCurrentPoint(MainBodyGrid).Properties.IsLeftButtonPressed) return;
+        _isDraggingDiagnosticsHud = true;
+        _diagnosticsDragStartPointer = args.GetCurrentPoint(MainBodyGrid).Position;
+        _diagnosticsDragStartOffset = new Point(DiagnosticsHudTransform.X, DiagnosticsHudTransform.Y);
+        DiagnosticsHudOverlay.CapturePointer(args.Pointer);
+        ProtectedCursor = _grabbingCursor ?? InputSystemCursor.Create(InputSystemCursorShape.SizeAll);
+        args.Handled = true;
+    }
+
+    private void DiagnosticsHudOverlay_PointerMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isDraggingDiagnosticsHud) return;
+        Point currentPointer = args.GetCurrentPoint(MainBodyGrid).Position;
+        double targetX = _diagnosticsDragStartOffset.X + (currentPointer.X - _diagnosticsDragStartPointer.X);
+        double targetY = _diagnosticsDragStartOffset.Y + (currentPointer.Y - _diagnosticsDragStartPointer.Y);
+        ClampDiagnosticsHudPosition(targetX, targetY);
+        args.Handled = true;
+    }
+
+    private void DiagnosticsHudOverlay_PointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isDraggingDiagnosticsHud) return;
+        _isDraggingDiagnosticsHud = false;
+        DiagnosticsHudOverlay.ReleasePointerCapture(args.Pointer);
+        ProtectedCursor = _grabCursor ?? InputSystemCursor.Create(InputSystemCursorShape.SizeAll);
+        args.Handled = true;
+    }
+
+    private void DiagnosticsHudOverlay_PointerCaptureLost(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_isDraggingDiagnosticsHud) return;
+        _isDraggingDiagnosticsHud = false;
+        ProtectedCursor = null;
+    }
+
+    private void ClampDiagnosticsHudPosition(double targetX, double targetY)
+    {
+        double bodyWidth = MainBodyGrid.ActualWidth;
+        double bodyHeight = MainBodyGrid.ActualHeight;
+        double hudWidth = DiagnosticsHudOverlay.ActualWidth;
+        double hudHeight = DiagnosticsHudOverlay.ActualHeight;
+
+        if (bodyWidth <= 0 || bodyHeight <= 0 || hudWidth <= 0 || hudHeight <= 0)
+        {
+            DiagnosticsHudTransform.X = targetX;
+            DiagnosticsHudTransform.Y = targetY;
+            return;
+        }
+
+        // Anchored top-right with Margin="0,10,14,0"
+        double minX = Math.Min(0, -(bodyWidth - hudWidth - 20));
+        double maxX = 8;
+        double minY = -4;
+        double maxY = Math.Max(0, bodyHeight - hudHeight - 16);
+
+        DiagnosticsHudTransform.X = Math.Clamp(targetX, minX, maxX);
+        DiagnosticsHudTransform.Y = Math.Clamp(targetY, minY, maxY);
     }
 
     private void AllMediaButton_Click(object sender, RoutedEventArgs args)
@@ -666,6 +854,79 @@ public sealed partial class MainPage : Page
 
     private void ToggleTagSort_Click(object sender, RoutedEventArgs args) => ViewModel.ToggleTagSortOrder();
     private void ToggleSortDirection_Click(object sender, RoutedEventArgs args) => ViewModel.ToggleSortDirection();
+    private void ToggleAllGroups_Click(object sender, RoutedEventArgs args)
+    {
+        if (ViewModel.GroupedMediaItems.Count == 0) return;
+
+        bool willExpand = !ViewModel.AnyGroupExpanded;
+        double viewportHeight = GroupedMediaScrollViewer.ViewportHeight;
+        if (viewportHeight <= 0) viewportHeight = 800;
+
+        var visibleGroups = new List<(MediaGroup Group, int Index)>();
+        var deferredAboveGroups = new List<MediaGroup>();
+
+        for (int groupIndex = 0; groupIndex < ViewModel.GroupedMediaItems.Count; groupIndex++)
+        {
+            var group = ViewModel.GroupedMediaItems[groupIndex];
+            if (group.IsExpanded == willExpand) continue;
+
+            if (GroupedSectionsRepeater.TryGetElement(groupIndex) is FrameworkElement container)
+            {
+                double top = container.TransformToVisual(GroupedMediaScrollViewer).TransformPoint(new Point(0, 0)).Y;
+                double bottom = top + container.ActualHeight;
+                if (bottom >= -100 && top <= viewportHeight + 100)
+                {
+                    visibleGroups.Add((group, groupIndex));
+                }
+                else if (!willExpand && bottom < -100)
+                {
+                    deferredAboveGroups.Add(group);
+                }
+            }
+        }
+
+        ViewModel.ToggleAllGroupsExpanded(deferCollapseBody: true);
+
+        if (!willExpand)
+        {
+            var animatedOrDeferred = new HashSet<MediaGroup>(visibleGroups.Select(entry => entry.Group));
+            foreach (var aboveGroup in deferredAboveGroups) animatedOrDeferred.Add(aboveGroup);
+            foreach (var group in ViewModel.GroupedMediaItems)
+            {
+                if (!animatedOrDeferred.Contains(group))
+                {
+                    group.CommitCollapsedBody();
+                }
+            }
+        }
+
+        int animatedCount = willExpand ? Math.Min(visibleGroups.Count, 6) : visibleGroups.Count;
+        if (animatedCount == 0)
+        {
+            foreach (var aboveGroup in deferredAboveGroups) aboveGroup.CommitCollapsedBody();
+            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+            return;
+        }
+
+        int remainingAnimations = animatedCount;
+        void OnGroupAnimationFinished()
+        {
+            remainingAnimations--;
+            if (remainingAnimations > 0) return;
+
+            foreach (var aboveGroup in deferredAboveGroups)
+            {
+                aboveGroup.CommitCollapsedBody();
+            }
+            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+        }
+
+        for (int visibleIndex = 0; visibleIndex < animatedCount; visibleIndex++)
+        {
+            var (group, groupIndex) = visibleGroups[visibleIndex];
+            AnimateGroupExpandCollapse(group, groupIndex, expanding: willExpand, onCompleted: OnGroupAnimationFinished);
+        }
+    }
     private void CycleLayoutStyle_Click(object sender, RoutedEventArgs args)
     {
         ViewModel.CycleLayoutStyle();
@@ -866,15 +1127,24 @@ public sealed partial class MainPage : Page
     {
         if (_resizingColumn == 0) return;
         double deltaX = args.GetCurrentPoint(MainBodyGrid).Position.X - _columnResizeStartX;
+        double totalWidth = MainBodyGrid.ActualWidth;
 
         if (_resizingColumn == 1)
         {
-            double nextW = Math.Clamp(_columnResizeStartWidth + deltaX, 210, 420);
+            double otherSidebarWidth = RightInspectorColumn.ActualWidth;
+            double maxAllowed = totalWidth > 0
+                ? Math.Min(420, Math.Max(210, totalWidth - otherSidebarWidth - MinCenterPaneWidth - 12))
+                : 420;
+            double nextW = Math.Clamp(_columnResizeStartWidth + deltaX, 210, maxAllowed);
             LeftSidebarColumn.Width = new GridLength(nextW);
         }
         else if (_resizingColumn == 2)
         {
-            double nextW = Math.Clamp(_columnResizeStartWidth - deltaX, 260, 560);
+            double otherSidebarWidth = LeftSidebarColumn.ActualWidth;
+            double maxAllowed = totalWidth > 0
+                ? Math.Min(560, Math.Max(260, totalWidth - otherSidebarWidth - MinCenterPaneWidth - 12))
+                : 560;
+            double nextW = Math.Clamp(_columnResizeStartWidth - deltaX, 260, maxAllowed);
             RightInspectorColumn.Width = new GridLength(nextW);
         }
     }
@@ -904,9 +1174,342 @@ public sealed partial class MainPage : Page
 
     private void PersistColumnWidths()
     {
-        ViewModel.Settings.LeftSidebarWidth = Math.Clamp(LeftSidebarColumn.ActualWidth, 210, 420);
-        ViewModel.Settings.RightInspectorWidth = Math.Clamp(RightInspectorColumn.ActualWidth, 260, 560);
+        if (LeftSidebarColumn.ActualWidth >= 210)
+        {
+            ViewModel.Settings.LeftSidebarWidth = Math.Clamp(LeftSidebarColumn.ActualWidth, 210, 420);
+        }
+        if (RightInspectorColumn.ActualWidth >= 260)
+        {
+            ViewModel.Settings.RightInspectorWidth = Math.Clamp(RightInspectorColumn.ActualWidth, 260, 560);
+        }
         ViewModel.PersistCurrentSettings();
+    }
+
+    private void MainBodyGrid_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        double bodyWidth = args.NewSize.Width;
+        LayoutTier nextTier = bodyWidth >= WideLayoutMinWidth
+            ? LayoutTier.Wide
+            : bodyWidth >= MediumLayoutMinWidth
+                ? LayoutTier.Medium
+                : LayoutTier.Compact;
+
+        if (nextTier != _layoutTier)
+        {
+            _layoutTier = nextTier;
+            _leftDrawerOpen = false;
+            _rightDrawerOpen = false;
+        }
+
+        TitleBarAppNameText.Visibility = bodyWidth < 580 ? Visibility.Collapsed : Visibility.Visible;
+        ApplyAdaptiveSidebarLayout();
+        if (DiagnosticsHudOverlay.Visibility == Visibility.Visible)
+        {
+            ClampDiagnosticsHudPosition(DiagnosticsHudTransform.X, DiagnosticsHudTransform.Y);
+        }
+    }
+
+    private void FilterToolbarGrid_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        bool shouldWrap = args.NewSize.Width < FilterToolbarSingleRowMinWidth;
+        if (shouldWrap == _isFilterToolbarWrapped) return;
+        _isFilterToolbarWrapped = shouldWrap;
+
+        if (shouldWrap)
+        {
+            Grid.SetColumnSpan(MediaSearchBox, 2);
+            Grid.SetRow(FilterControlsPanel, 1);
+            Grid.SetColumn(FilterControlsPanel, 0);
+            Grid.SetColumnSpan(FilterControlsPanel, 2);
+            FilterToolbarGrid.RowSpacing = 8;
+        }
+        else
+        {
+            Grid.SetColumnSpan(MediaSearchBox, 1);
+            Grid.SetRow(FilterControlsPanel, 0);
+            Grid.SetColumn(FilterControlsPanel, 1);
+            Grid.SetColumnSpan(FilterControlsPanel, 1);
+            FilterToolbarGrid.RowSpacing = 0;
+        }
+
+        FilterControlsPanel.InvalidateMeasure();
+        FilterToolbarGrid.InvalidateMeasure();
+    }
+
+    private void ToggleLeftPaneButton_Click(object sender, RoutedEventArgs args)
+    {
+        switch (_layoutTier)
+        {
+            case LayoutTier.Wide:
+                _wideLeftVisible = !_wideLeftVisible;
+                break;
+            case LayoutTier.Medium:
+                if (_mediumPinnedPane == MediumPinnedPane.Left)
+                {
+                    _mediumPinnedPane = MediumPinnedPane.None;
+                }
+                else
+                {
+                    _leftDrawerOpen = !_leftDrawerOpen;
+                    if (_leftDrawerOpen) _rightDrawerOpen = false;
+                }
+                break;
+            case LayoutTier.Compact:
+                _leftDrawerOpen = !_leftDrawerOpen;
+                if (_leftDrawerOpen) _rightDrawerOpen = false;
+                break;
+        }
+
+        ApplyAdaptiveSidebarLayout();
+    }
+
+    private void ToggleRightPaneButton_Click(object sender, RoutedEventArgs args)
+    {
+        switch (_layoutTier)
+        {
+            case LayoutTier.Wide:
+                _wideRightVisible = !_wideRightVisible;
+                break;
+            case LayoutTier.Medium:
+                if (_mediumPinnedPane == MediumPinnedPane.Right)
+                {
+                    _mediumPinnedPane = MediumPinnedPane.None;
+                }
+                else
+                {
+                    _rightDrawerOpen = !_rightDrawerOpen;
+                    if (_rightDrawerOpen) _leftDrawerOpen = false;
+                }
+                break;
+            case LayoutTier.Compact:
+                _rightDrawerOpen = !_rightDrawerOpen;
+                if (_rightDrawerOpen) _leftDrawerOpen = false;
+                break;
+        }
+
+        ApplyAdaptiveSidebarLayout();
+    }
+
+    private void PinLeftPaneButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_layoutTier != LayoutTier.Medium) return;
+        _mediumPinnedPane = _mediumPinnedPane == MediumPinnedPane.Left
+            ? MediumPinnedPane.None
+            : MediumPinnedPane.Left;
+        _leftDrawerOpen = false;
+        _rightDrawerOpen = false;
+        ApplyAdaptiveSidebarLayout();
+    }
+
+    private void PinRightPaneButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_layoutTier != LayoutTier.Medium) return;
+        _mediumPinnedPane = _mediumPinnedPane == MediumPinnedPane.Right
+            ? MediumPinnedPane.None
+            : MediumPinnedPane.Right;
+        _leftDrawerOpen = false;
+        _rightDrawerOpen = false;
+        ApplyAdaptiveSidebarLayout();
+    }
+
+    private void CloseLeftPaneButton_Click(object sender, RoutedEventArgs args) => CloseSidebarDrawers();
+    private void CloseRightPaneButton_Click(object sender, RoutedEventArgs args) => CloseSidebarDrawers();
+    private void SidebarDrawerScrim_Tapped(object sender, TappedRoutedEventArgs args) => CloseSidebarDrawers();
+
+    private void CloseSidebarDrawers()
+    {
+        if (!_leftDrawerOpen && !_rightDrawerOpen) return;
+        _leftDrawerOpen = false;
+        _rightDrawerOpen = false;
+        ApplyAdaptiveSidebarLayout();
+    }
+
+    private Brush ResolveSidebarBrush(bool isOverlayDrawer)
+    {
+        if (isOverlayDrawer)
+        {
+            return ActualTheme == ElementTheme.Dark
+                ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xF5, 0x20, 0x20, 0x20))
+                : new SolidColorBrush(Windows.UI.Color.FromArgb(0xFA, 0xF9, 0xF9, 0xF9));
+        }
+
+        string themeKey = ActualTheme == ElementTheme.Dark ? "Dark" : "Light";
+        if (Resources.ThemeDictionaries.TryGetValue(themeKey, out var dictObj) &&
+            dictObj is ResourceDictionary themeDict &&
+            themeDict.TryGetValue("SidePaneBackgroundBrush", out var sideResource) &&
+            sideResource is Brush sideBrush)
+        {
+            return sideBrush;
+        }
+
+        return (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"];
+    }
+
+    private void ApplyAdaptiveSidebarLayout()
+    {
+        double totalWidth = MainBodyGrid.ActualWidth > 0 ? MainBodyGrid.ActualWidth : 1400;
+        double savedLeftWidth = Math.Clamp(ViewModel.Settings.LeftSidebarWidth, 210, 420);
+        double savedRightWidth = Math.Clamp(ViewModel.Settings.RightInspectorWidth, 260, 560);
+
+        bool leftDocked;
+        bool rightDocked;
+        bool leftOverlay;
+        bool rightOverlay;
+
+        switch (_layoutTier)
+        {
+            case LayoutTier.Wide:
+                leftDocked = _wideLeftVisible;
+                rightDocked = _wideRightVisible;
+                leftOverlay = false;
+                rightOverlay = false;
+                break;
+            case LayoutTier.Medium:
+                leftDocked = _mediumPinnedPane == MediumPinnedPane.Left;
+                rightDocked = _mediumPinnedPane == MediumPinnedPane.Right;
+                leftOverlay = !leftDocked && _leftDrawerOpen;
+                rightOverlay = !rightDocked && _rightDrawerOpen;
+                break;
+            default:
+                leftDocked = false;
+                rightDocked = false;
+                leftOverlay = _leftDrawerOpen;
+                rightOverlay = _rightDrawerOpen;
+                break;
+        }
+
+        // Clamp docked sidebar widths so the center pane always keeps a usable minimum width.
+        if (leftDocked && rightDocked)
+        {
+            double maxCombined = Math.Max(470, totalWidth - MinCenterPaneWidth - 12);
+            if (savedLeftWidth + savedRightWidth > maxCombined)
+            {
+                double scale = maxCombined / (savedLeftWidth + savedRightWidth);
+                savedLeftWidth = Math.Max(210, Math.Floor(savedLeftWidth * scale));
+                savedRightWidth = Math.Max(260, Math.Floor(maxCombined - savedLeftWidth));
+            }
+        }
+        else if (leftDocked)
+        {
+            savedLeftWidth = Math.Clamp(savedLeftWidth, 210, Math.Max(210, totalWidth - MinCenterPaneWidth - 6));
+        }
+        else if (rightDocked)
+        {
+            savedRightWidth = Math.Clamp(savedRightWidth, 260, Math.Max(260, totalWidth - MinCenterPaneWidth - 6));
+        }
+
+        // Left pane
+        if (leftDocked)
+        {
+            LeftSidebarColumn.Width = new GridLength(savedLeftWidth);
+            LeftSplitterColumn.Width = new GridLength(6);
+            LeftColumnSplitter.Visibility = Visibility.Visible;
+
+            Grid.SetColumn(LeftSidebarBorder, 0);
+            Grid.SetColumnSpan(LeftSidebarBorder, 1);
+            Canvas.SetZIndex(LeftSidebarBorder, 0);
+            LeftSidebarBorder.HorizontalAlignment = HorizontalAlignment.Stretch;
+            LeftSidebarBorder.Width = double.NaN;
+            LeftSidebarBorder.Margin = new Thickness(6, 0, 0, 6);
+            LeftSidebarBorder.Background = ResolveSidebarBrush(isOverlayDrawer: false);
+            LeftSidebarBorder.Translation = Vector3.Zero;
+            LeftSidebarBorder.Visibility = Visibility.Visible;
+
+            bool showMediumPinHeader = _layoutTier == LayoutTier.Medium;
+            LeftPaneDrawerHeader.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
+            PinLeftPaneButton.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
+            PinLeftPaneGlyph.Glyph = "\uE77A"; // Unpin
+            ToolTipService.SetToolTip(PinLeftPaneButton, Strings.TooltipUnpinPane);
+            CloseLeftPaneButton.Visibility = Visibility.Collapsed;
+        }
+        else if (leftOverlay)
+        {
+            LeftSidebarColumn.Width = new GridLength(0);
+            LeftSplitterColumn.Width = new GridLength(0);
+            LeftColumnSplitter.Visibility = Visibility.Collapsed;
+
+            Grid.SetColumn(LeftSidebarBorder, 0);
+            Grid.SetColumnSpan(LeftSidebarBorder, 5);
+            Canvas.SetZIndex(LeftSidebarBorder, 25);
+            LeftSidebarBorder.HorizontalAlignment = HorizontalAlignment.Left;
+            LeftSidebarBorder.Width = Math.Min(savedLeftWidth, Math.Max(240, totalWidth - 48));
+            LeftSidebarBorder.Margin = new Thickness(6, 0, 0, 6);
+            LeftSidebarBorder.Background = ResolveSidebarBrush(isOverlayDrawer: true);
+            LeftSidebarBorder.Translation = Vector3.Zero;
+            LeftSidebarBorder.Visibility = Visibility.Visible;
+
+            LeftPaneDrawerHeader.Visibility = Visibility.Visible;
+            bool canPin = _layoutTier == LayoutTier.Medium;
+            PinLeftPaneButton.Visibility = canPin ? Visibility.Visible : Visibility.Collapsed;
+            PinLeftPaneGlyph.Glyph = "\uE718"; // Pin
+            ToolTipService.SetToolTip(PinLeftPaneButton, Strings.TooltipPinPane);
+            CloseLeftPaneButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            LeftSidebarColumn.Width = new GridLength(0);
+            LeftSplitterColumn.Width = new GridLength(0);
+            LeftColumnSplitter.Visibility = Visibility.Collapsed;
+            LeftSidebarBorder.Visibility = Visibility.Collapsed;
+        }
+
+        // Right pane
+        if (rightDocked)
+        {
+            RightInspectorColumn.Width = new GridLength(savedRightWidth);
+            RightSplitterColumn.Width = new GridLength(6);
+            RightColumnSplitter.Visibility = Visibility.Visible;
+
+            Grid.SetColumn(RightInspectorBorder, 4);
+            Grid.SetColumnSpan(RightInspectorBorder, 1);
+            Canvas.SetZIndex(RightInspectorBorder, 0);
+            RightInspectorBorder.HorizontalAlignment = HorizontalAlignment.Stretch;
+            RightInspectorBorder.Width = double.NaN;
+            RightInspectorBorder.Margin = new Thickness(0, 0, 6, 6);
+            RightInspectorBorder.Background = ResolveSidebarBrush(isOverlayDrawer: false);
+            RightInspectorBorder.Translation = Vector3.Zero;
+            RightInspectorBorder.Visibility = Visibility.Visible;
+
+            bool showMediumPinHeader = _layoutTier == LayoutTier.Medium;
+            RightPaneDrawerHeader.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
+            PinRightPaneButton.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
+            PinRightPaneGlyph.Glyph = "\uE77A"; // Unpin
+            ToolTipService.SetToolTip(PinRightPaneButton, Strings.TooltipUnpinPane);
+            CloseRightPaneButton.Visibility = Visibility.Collapsed;
+        }
+        else if (rightOverlay)
+        {
+            RightInspectorColumn.Width = new GridLength(0);
+            RightSplitterColumn.Width = new GridLength(0);
+            RightColumnSplitter.Visibility = Visibility.Collapsed;
+
+            Grid.SetColumn(RightInspectorBorder, 0);
+            Grid.SetColumnSpan(RightInspectorBorder, 5);
+            Canvas.SetZIndex(RightInspectorBorder, 25);
+            RightInspectorBorder.HorizontalAlignment = HorizontalAlignment.Right;
+            RightInspectorBorder.Width = Math.Min(savedRightWidth, Math.Max(260, totalWidth - 48));
+            RightInspectorBorder.Margin = new Thickness(0, 0, 6, 6);
+            RightInspectorBorder.Background = ResolveSidebarBrush(isOverlayDrawer: true);
+            RightInspectorBorder.Translation = Vector3.Zero;
+            RightInspectorBorder.Visibility = Visibility.Visible;
+
+            RightPaneDrawerHeader.Visibility = Visibility.Visible;
+            bool canPin = _layoutTier == LayoutTier.Medium;
+            PinRightPaneButton.Visibility = canPin ? Visibility.Visible : Visibility.Collapsed;
+            PinRightPaneGlyph.Glyph = "\uE718"; // Pin
+            ToolTipService.SetToolTip(PinRightPaneButton, Strings.TooltipPinPane);
+            CloseRightPaneButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RightInspectorColumn.Width = new GridLength(0);
+            RightSplitterColumn.Width = new GridLength(0);
+            RightColumnSplitter.Visibility = Visibility.Collapsed;
+            RightInspectorBorder.Visibility = Visibility.Collapsed;
+        }
+
+        CenterPaneBorder.Margin = new Thickness(leftDocked ? 0 : 6, 0, rightDocked ? 0 : 6, 6);
+        SidebarDrawerScrim.Visibility = (leftOverlay || rightOverlay) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void PersistResizedPanelHeight(Border panel)
@@ -1053,6 +1656,13 @@ public sealed partial class MainPage : Page
         {
             args.Handled = true;
             CloseAppearancePanel();
+            return;
+        }
+
+        if (args.Key == VirtualKey.Escape && (_leftDrawerOpen || _rightDrawerOpen))
+        {
+            args.Handled = true;
+            CloseSidebarDrawers();
             return;
         }
 
@@ -1459,6 +2069,11 @@ public sealed partial class MainPage : Page
     // them clears the tiles now; when the element is used again its x:Bind binds them to its new group.
     private void GroupedSectionsRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
     {
+        if (FindGroupBodyGrid(args.Element) is Grid bodyGrid)
+        {
+            StopGroupBodyAnimation(bodyGrid, resetVisualState: true);
+        }
+
         foreach (var tiles in GroupTileRepeaters(args.Element))
         {
             tiles.ItemsSource = null;
@@ -1605,9 +2220,200 @@ public sealed partial class MainPage : Page
     {
         if (sender is Button { Tag: MediaGroup group })
         {
-            ViewModel.ToggleGroupExpanded(group);
-            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+            bool willExpand = !group.IsExpanded;
+            int groupIndex = ViewModel.GroupedMediaItems.IndexOf(group);
+            ViewModel.ToggleGroupExpanded(group, deferCollapseBody: true);
+            AnimateGroupExpandCollapse(group, groupIndex, expanding: willExpand, onCompleted: () =>
+                DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll));
         }
+    }
+
+    private static Grid? FindGroupBodyGrid(DependencyObject groupElement)
+    {
+        if (groupElement is Panel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is Grid grid && Equals(grid.Tag, "GroupBody"))
+                {
+                    return grid;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void StopGroupBodyAnimation(FrameworkElement bodyGrid, bool resetVisualState)
+    {
+        if (_groupBodyAnimations.Remove(bodyGrid, out var active))
+        {
+            active.Storyboard.Stop();
+        }
+
+        if (resetVisualState)
+        {
+            bodyGrid.MaxHeight = double.PositiveInfinity;
+            bodyGrid.Opacity = 1.0;
+            if (bodyGrid.RenderTransform is TranslateTransform translate)
+            {
+                translate.Y = 0;
+            }
+            ElementCompositionPreview.GetElementVisual(bodyGrid).Clip = null;
+        }
+    }
+
+    private void AnimateGroupExpandCollapse(MediaGroup group, int groupIndex, bool expanding, Action? onCompleted = null)
+    {
+        if (groupIndex < 0 || GroupedSectionsRepeater.TryGetElement(groupIndex) is not FrameworkElement container ||
+            FindGroupBodyGrid(container) is not Grid bodyGrid)
+        {
+            if (!expanding) group.CommitCollapsedBody();
+            onCompleted?.Invoke();
+            return;
+        }
+
+        bool wasAnimating = _groupBodyAnimations.TryGetValue(bodyGrid, out var previous);
+        int nextGeneration = (wasAnimating ? previous.Generation : 0) + 1;
+
+        double currentHeight = bodyGrid.ActualHeight;
+        double currentOpacity = bodyGrid.Opacity;
+        double currentY = bodyGrid.RenderTransform is TranslateTransform existingTranslate ? existingTranslate.Y : 0;
+
+        if (wasAnimating)
+        {
+            previous.Storyboard.Stop();
+            _groupBodyAnimations.Remove(bodyGrid);
+        }
+
+        double viewportHeight = GroupedMediaScrollViewer.ViewportHeight;
+        if (viewportHeight <= 0) viewportHeight = 800;
+
+        double fromHeight;
+        double toHeight;
+        double fromOpacity;
+        double toOpacity;
+        double fromY;
+        double toY;
+
+        if (expanding)
+        {
+            bodyGrid.MaxHeight = double.PositiveInfinity;
+            double availableWidth = container.ActualWidth > 0 ? container.ActualWidth : GroupedMediaScrollViewer.ViewportWidth;
+            if (availableWidth <= 0) availableWidth = 800;
+            bodyGrid.Measure(new Size(availableWidth, double.PositiveInfinity));
+            double desiredHeight = bodyGrid.DesiredSize.Height;
+
+            if (desiredHeight <= 1)
+            {
+                StopGroupBodyAnimation(bodyGrid, resetVisualState: true);
+                onCompleted?.Invoke();
+                return;
+            }
+
+            double cappedTarget = Math.Min(desiredHeight, viewportHeight);
+            fromHeight = wasAnimating ? Math.Min(currentHeight, cappedTarget) : 0;
+            toHeight = cappedTarget;
+            fromOpacity = wasAnimating ? currentOpacity : 0;
+            toOpacity = 1;
+            fromY = wasAnimating ? currentY : -10;
+            toY = 0;
+        }
+        else
+        {
+            if (currentHeight <= 1)
+            {
+                StopGroupBodyAnimation(bodyGrid, resetVisualState: true);
+                group.CommitCollapsedBody();
+                onCompleted?.Invoke();
+                return;
+            }
+
+            fromHeight = Math.Min(currentHeight, viewportHeight);
+            toHeight = 0;
+            fromOpacity = wasAnimating ? currentOpacity : 1;
+            toOpacity = 0;
+            fromY = wasAnimating ? currentY : 0;
+            toY = -10;
+        }
+
+        var visual = ElementCompositionPreview.GetElementVisual(bodyGrid);
+        visual.Clip = visual.Compositor.CreateInsetClip();
+
+        if (bodyGrid.RenderTransform is not TranslateTransform translate)
+        {
+            translate = new TranslateTransform();
+            bodyGrid.RenderTransform = translate;
+        }
+
+        bodyGrid.MaxHeight = fromHeight;
+        bodyGrid.Opacity = fromOpacity;
+        translate.Y = fromY;
+
+        var duration = TimeSpan.FromMilliseconds(expanding ? 220 : 190);
+        var ease = new CubicEase { EasingMode = expanding ? EasingMode.EaseOut : EasingMode.EaseInOut };
+
+        var heightAnim = new DoubleAnimation
+        {
+            From = fromHeight,
+            To = toHeight,
+            Duration = duration,
+            EasingFunction = ease,
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(heightAnim, bodyGrid);
+        Storyboard.SetTargetProperty(heightAnim, "MaxHeight");
+
+        var opacityAnim = new DoubleAnimation
+        {
+            From = fromOpacity,
+            To = toOpacity,
+            Duration = duration,
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(opacityAnim, bodyGrid);
+        Storyboard.SetTargetProperty(opacityAnim, "Opacity");
+
+        var slideAnim = new DoubleAnimation
+        {
+            From = fromY,
+            To = toY,
+            Duration = duration,
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(slideAnim, translate);
+        Storyboard.SetTargetProperty(slideAnim, "Y");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(heightAnim);
+        storyboard.Children.Add(opacityAnim);
+        storyboard.Children.Add(slideAnim);
+
+        _groupBodyAnimations[bodyGrid] = (storyboard, nextGeneration);
+
+        storyboard.Completed += (_, _) =>
+        {
+            if (!_groupBodyAnimations.TryGetValue(bodyGrid, out var current) || current.Generation != nextGeneration)
+            {
+                return;
+            }
+
+            _groupBodyAnimations.Remove(bodyGrid);
+            storyboard.Stop();
+
+            if (!expanding)
+            {
+                group.CommitCollapsedBody();
+            }
+
+            bodyGrid.MaxHeight = double.PositiveInfinity;
+            bodyGrid.Opacity = 1.0;
+            translate.Y = 0;
+            ElementCompositionPreview.GetElementVisual(bodyGrid).Clip = null;
+
+            onCompleted?.Invoke();
+        };
+
+        storyboard.Begin();
     }
 
     private void AddTagToFilterMenu_Click(object sender, RoutedEventArgs args)

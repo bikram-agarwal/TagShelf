@@ -300,9 +300,15 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="ToggleLeftPaneButton" Click="ToggleLeftPaneButton_Click"
+                        IsTabStop="False" UseSystemFocusVisuals="False"
+                        ToolTipService.ToolTip="{res:Loc Key=TooltipToggleLibraryPane}"
+                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
+                    <FontIcon Glyph="&#xE8A0;" FontSize="14" />
+                </Button>
                 <Image Source="ms-appx:///Assets/AppIcon.png" Width="24" Height="24" />
-                <TextBlock Text="{res:Loc Key=AppName}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleBarAppNameText" Text="{res:Loc Key=AppName}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
 
             <!-- Scan progress pill -->
@@ -338,24 +344,66 @@
                         Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
+                <Button x:Name="ToggleRightPaneButton" Click="ToggleRightPaneButton_Click"
+                        IsTabStop="False" UseSystemFocusVisuals="False"
+                        ToolTipService.ToolTip="{res:Loc Key=TooltipToggleInspectorPane}"
+                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
+                    <FontIcon Glyph="&#xE89F;" FontSize="14" />
+                </Button>
             </StackPanel>
         </Grid>
 
-        <!-- Main 3-Pane Body with Resizable Left & Right Sidebars -->
-        <Grid x:Name="MainBodyGrid" Grid.Row="1">
+        <!-- Main 3-Pane Body with Adaptive Sidebars (Docked / Overlay Drawer / Pinned in Medium) -->
+        <Grid x:Name="MainBodyGrid" Grid.Row="1" SizeChanged="MainBodyGrid_SizeChanged">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftSidebarColumn" Width="270" MinWidth="210" MaxWidth="420" />
-                <ColumnDefinition Width="6" />
+                <ColumnDefinition x:Name="LeftSidebarColumn" Width="270" MinWidth="0" MaxWidth="420" />
+                <ColumnDefinition x:Name="LeftSplitterColumn" Width="6" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="6" />
-                <ColumnDefinition x:Name="RightInspectorColumn" Width="400" MinWidth="260" MaxWidth="560" />
+                <ColumnDefinition x:Name="RightSplitterColumn" Width="6" />
+                <ColumnDefinition x:Name="RightInspectorColumn" Width="400" MinWidth="0" MaxWidth="560" />
             </Grid.ColumnDefinitions>
 
+            <!-- Backdrop scrim shown behind overlay drawers in Medium / Compact widths -->
+            <Border x:Name="SidebarDrawerScrim" Grid.Column="0" Grid.ColumnSpan="5" Canvas.ZIndex="20"
+                    Background="#4D000000" Visibility="Collapsed"
+                    Tapped="SidebarDrawerScrim_Tapped" />
+
             <!-- LEFT PANE: Rounded Fluent 2 card -->
-            <Border Grid.Column="0" Margin="6,0,0,6" CornerRadius="8"
+            <Border x:Name="LeftSidebarBorder" Grid.Column="0" Margin="6,0,0,6" CornerRadius="8"
                     Background="{ThemeResource SidePaneBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                <ScrollViewer x:Name="LeftSidebarScrollViewer" VerticalScrollBarVisibility="Auto">
+                <Border.TranslationTransition>
+                    <Vector3Transition Duration="0:0:0.2" />
+                </Border.TranslationTransition>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Adaptive drawer/pin header (visible in Medium / Compact modes) -->
+                    <Grid x:Name="LeftPaneDrawerHeader" Grid.Row="0" Padding="12,8,8,6" Visibility="Collapsed"
+                          BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{res:Loc Key=PaneHeaderLibrary}"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                        <Button x:Name="PinLeftPaneButton" Grid.Column="1" Click="PinLeftPaneButton_Click"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="6,6"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipPinPane}">
+                            <FontIcon x:Name="PinLeftPaneGlyph" Glyph="&#xE718;" FontSize="12" />
+                        </Button>
+                        <Button x:Name="CloseLeftPaneButton" Grid.Column="2" Click="CloseLeftPaneButton_Click"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="6,6"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipClosePane}">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <ScrollViewer x:Name="LeftSidebarScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="LeftSidebarStack" Padding="8,10" Spacing="4">
                         <!-- Library shortcuts with full-row accent highlight -->
                         <StackPanel Spacing="2" Margin="0,0,0,6">
@@ -678,6 +726,7 @@
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
+                </Grid>
             </Border>
 
             <!-- LEFT COLUMN RESIZE SPLITTER (handle fades in on hover) -->
@@ -697,7 +746,7 @@
             </Grid>
 
             <!-- CENTER PANE: Rounded Fluent 2 surface with soft contrast against side panels -->
-            <Border Grid.Column="2" Margin="0,0,0,6" CornerRadius="8"
+            <Border x:Name="CenterPaneBorder" Grid.Column="2" Margin="0,0,0,6" CornerRadius="8"
                     Background="{ThemeResource CenterPaneBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Grid x:Name="CenterPaneGrid">
@@ -707,73 +756,86 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Filter Toolbar -->
-                <Grid Grid.Row="0" Padding="12,10" ColumnSpacing="8">
+                <!-- Filter Toolbar (1 row when wide; wraps cleanly into 2 rows when center pane narrows) -->
+                <Grid x:Name="FilterToolbarGrid" Grid.Row="0" Padding="12,10" ColumnSpacing="8" RowSpacing="0"
+                      SizeChanged="FilterToolbarGrid_SizeChanged">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                    <TextBox Grid.Column="0" PlaceholderText="{res:Loc Key=PlaceholderSearchMedia}"
+                    <TextBox x:Name="MediaSearchBox" Grid.Row="0" Grid.Column="0" MinWidth="140"
+                             PlaceholderText="{res:Loc Key=PlaceholderSearchMedia}"
                              KeyDown="MediaSearchBox_KeyDown"
                              Text="{x:Bind ViewModel.MediaSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                Margin="4,0,2,0">
-                        <Button Click="CycleLayoutStyle_Click"
-                                Style="{StaticResource SubtleButtonStyle}" Padding="6,6"
-                                ToolTipService.ToolTip="{x:Bind ViewModel.LayoutStyleTooltip, Mode=OneWay}">
-                            <FontIcon Glyph="{x:Bind ViewModel.LayoutStyleGlyph, Mode=OneWay}" FontSize="13" />
-                        </Button>
-                        <Slider x:Name="ThumbnailSizeSlider"
-                                Minimum="112" Maximum="320" StepFrequency="1" Width="96"
-                                VerticalAlignment="Center" IsThumbToolTipEnabled="False"
-                                ToolTipService.ToolTip="{res:Loc Key=TooltipThumbnailSize}"
-                                Value="{x:Bind ViewModel.TileSizing.Width, Mode=OneWay}"
-                                ValueChanged="ThumbnailSizeSlider_ValueChanged" />
-                    </StackPanel>
+                    <shell:WrapPanel x:Name="FilterControlsPanel" Grid.Row="0" Grid.Column="1"
+                                     HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                    Margin="4,0,2,0">
+                            <Button Click="CycleLayoutStyle_Click"
+                                    Style="{StaticResource SubtleButtonStyle}" Padding="6,6"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.LayoutStyleTooltip, Mode=OneWay}">
+                                <FontIcon Glyph="{x:Bind ViewModel.LayoutStyleGlyph, Mode=OneWay}" FontSize="13" />
+                            </Button>
+                            <Slider x:Name="ThumbnailSizeSlider"
+                                    Minimum="112" Maximum="320" StepFrequency="1" Width="96"
+                                    VerticalAlignment="Center" IsThumbToolTipEnabled="False"
+                                    ToolTipService.ToolTip="{res:Loc Key=TooltipThumbnailSize}"
+                                    Value="{x:Bind ViewModel.TileSizing.Width, Mode=OneWay}"
+                                    ValueChanged="ThumbnailSizeSlider_ValueChanged" />
+                        </StackPanel>
 
-                    <ComboBox Grid.Column="2" SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}" MinWidth="106">
-                        <ComboBoxItem Content="{res:Loc Key=FilterAllTypes}" />
-                        <ComboBoxItem Content="{res:Loc Key=FilterPhotos}" />
-                        <ComboBoxItem Content="{res:Loc Key=FilterVideos}" />
-                    </ComboBox>
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}" MinWidth="106">
+                            <ComboBoxItem Content="{res:Loc Key=FilterAllTypes}" />
+                            <ComboBoxItem Content="{res:Loc Key=FilterPhotos}" />
+                            <ComboBoxItem Content="{res:Loc Key=FilterVideos}" />
+                        </ComboBox>
 
-                    <ComboBox Grid.Column="3" SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}" MinWidth="172"
-                              ToolTipService.ToolTip="{res:Loc Key=TooltipGroupBy}">
-                        <ComboBoxItem Content="{res:Loc Key=GroupNone}" />
-                        <ComboBoxItem Content="{res:Loc Key=GroupDimension}" />
-                        <ComboBoxItem Content="{res:Loc Key=GroupFormat}" />
-                        <ComboBoxItem Content="{res:Loc Key=GroupOrientation}" />
-                        <ComboBoxItem Content="{res:Loc Key=GroupPath}" />
-                        <ComboBoxItem Content="{res:Loc Key=GroupStars}" />
-                        <ComboBoxItem Content="{res:Loc Key=GroupTag}" />
-                    </ComboBox>
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}" MinWidth="172"
+                                  ToolTipService.ToolTip="{res:Loc Key=TooltipGroupBy}">
+                            <ComboBoxItem Content="{res:Loc Key=GroupNone}" />
+                            <ComboBoxItem Content="{res:Loc Key=GroupDimension}" />
+                            <ComboBoxItem Content="{res:Loc Key=GroupFormat}" />
+                            <ComboBoxItem Content="{res:Loc Key=GroupOrientation}" />
+                            <ComboBoxItem Content="{res:Loc Key=GroupPath}" />
+                            <ComboBoxItem Content="{res:Loc Key=GroupStars}" />
+                            <ComboBoxItem Content="{res:Loc Key=GroupTag}" />
+                        </ComboBox>
 
-                    <ComboBox Grid.Column="4" SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}" MinWidth="122"
-                              ToolTipService.ToolTip="{res:Loc Key=TooltipSortBy}">
-                        <ComboBoxItem Content="{res:Loc Key=SortName}" />
-                        <ComboBoxItem Content="{res:Loc Key=SortCreated}" />
-                        <ComboBoxItem Content="{res:Loc Key=SortModified}" />
-                        <ComboBoxItem Content="{res:Loc Key=SortDimension}" />
-                        <ComboBoxItem Content="{res:Loc Key=SortDuration}" Visibility="{x:Bind ViewModel.IsVideosFilterActive, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
-                        <ComboBoxItem Content="{res:Loc Key=SortSize}" />
-                    </ComboBox>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ComboBox SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}" MinWidth="122"
+                                      ToolTipService.ToolTip="{res:Loc Key=TooltipSortBy}">
+                                <ComboBoxItem Content="{res:Loc Key=SortName}" />
+                                <ComboBoxItem Content="{res:Loc Key=SortCreated}" />
+                                <ComboBoxItem Content="{res:Loc Key=SortModified}" />
+                                <ComboBoxItem Content="{res:Loc Key=SortDimension}" />
+                                <ComboBoxItem Content="{res:Loc Key=SortDuration}" Visibility="{x:Bind ViewModel.IsVideosFilterActive, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                <ComboBoxItem Content="{res:Loc Key=SortSize}" />
+                            </ComboBox>
 
-                    <Button Grid.Column="5" Click="ToggleSortDirection_Click"
-                            ToolTipService.ToolTip="{x:Bind ViewModel.SortDirectionTooltip, Mode=OneWay}" Padding="8,6">
-                        <FontIcon Glyph="{x:Bind ViewModel.SortDirectionGlyph, Mode=OneWay}" FontSize="13" />
-                    </Button>
+                            <Button Click="ToggleSortDirection_Click"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.SortDirectionTooltip, Mode=OneWay}" Padding="8,6">
+                                <FontIcon Glyph="{x:Bind ViewModel.SortDirectionGlyph, Mode=OneWay}" FontSize="13" />
+                            </Button>
 
-                    <Button Grid.Column="6" Click="RescanButton_Click" IsEnabled="{x:Bind ViewModel.IsNotScanning, Mode=OneWay}"
-                            ToolTipService.ToolTip="{res:Loc Key=TooltipRescanFolders}">
-                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                    </Button>
+                            <Button Click="ToggleAllGroups_Click"
+                                    Visibility="{x:Bind ViewModel.IsGrouped, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                    IsEnabled="{x:Bind ViewModel.HasGroupedMediaItems, Mode=OneWay}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.ToggleAllGroupsTooltip, Mode=OneWay}" Padding="8,6">
+                                <FontIcon Glyph="{x:Bind ViewModel.ToggleAllGroupsGlyph, Mode=OneWay}" FontSize="13" />
+                            </Button>
+
+                            <Button Click="RescanButton_Click" IsEnabled="{x:Bind ViewModel.IsNotScanning, Mode=OneWay}"
+                                    ToolTipService.ToolTip="{res:Loc Key=TooltipRescanFolders}">
+                                <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                            </Button>
+                        </StackPanel>
+                    </shell:WrapPanel>
                 </Grid>
 
                 <!-- Active Filter Chips (Folder, Untagged, Tags, Rating — combinable via Ctrl+Click) -->
@@ -922,7 +984,13 @@
                                             Style="{StaticResource SubtleButtonStyle}"
                                             Padding="6,6" HorizontalAlignment="Left">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" />
+                                            <FontIcon Glyph="&#xE70D;" FontSize="11" VerticalAlignment="Center"
+                                                      CenterPoint="5.5,5.5,0"
+                                                      Rotation="{x:Bind ChevronRotation, Mode=OneWay}">
+                                                <FontIcon.RotationTransition>
+                                                    <ScalarTransition Duration="0:0:0.2" />
+                                                </FontIcon.RotationTransition>
+                                            </FontIcon>
                                             <FontIcon Glyph="{x:Bind IconGlyph}" FontSize="14"
                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"
                                                       Visibility="{x:Bind HasIconGlyph, Converter={StaticResource BoolToVisibility}}" />
@@ -937,9 +1005,13 @@
                                         </StackPanel>
                                     </Button>
 
-                                    <Grid Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid Tag="GroupBody"
+                                          Visibility="{x:Bind IsBodyVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                                        <Grid.RenderTransform>
+                                            <TranslateTransform />
+                                        </Grid.RenderTransform>
                                         <!-- Bound only while shown (see MediaGroup.ItemsWhenShown); the Tag says which layout it is for. -->
-                                        <ItemsRepeater ItemsSource="{x:Bind ItemsWhenShown(IsExpanded, Sizing.IsUniformLayout), Mode=OneWay}"
+                                        <ItemsRepeater ItemsSource="{x:Bind ItemsWhenShown(IsBodyVisible, Sizing.IsUniformLayout), Mode=OneWay}"
                                                        Tag="UniformTiles"
                                                        ItemTemplate="{StaticResource MediaTileTemplate}"
                                                        ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
@@ -951,7 +1023,7 @@
                                             </ItemsRepeater.Layout>
                                         </ItemsRepeater>
 
-                                        <ItemsRepeater ItemsSource="{x:Bind ItemsWhenShown(IsExpanded, Sizing.IsGeometryLayout), Mode=OneWay}"
+                                        <ItemsRepeater ItemsSource="{x:Bind ItemsWhenShown(IsBodyVisible, Sizing.IsGeometryLayout), Mode=OneWay}"
                                                        Tag="GeometryTiles"
                                                        ItemTemplate="{StaticResource GeometryMediaTileTemplate}"
                                                        ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
@@ -1086,7 +1158,38 @@
                     DragOver="RightInspector_DragOver"
                     DragLeave="RightInspector_DragLeave"
                     Drop="RightInspector_Drop">
-                <Grid Padding="14,12">
+                <Border.TranslationTransition>
+                    <Vector3Transition Duration="0:0:0.2" />
+                </Border.TranslationTransition>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Adaptive drawer/pin header (visible in Medium / Compact modes) -->
+                    <Grid x:Name="RightPaneDrawerHeader" Grid.Row="0" Padding="14,8,8,6" Visibility="Collapsed"
+                          BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{res:Loc Key=PaneHeaderInspector}"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                        <Button x:Name="PinRightPaneButton" Grid.Column="1" Click="PinRightPaneButton_Click"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="6,6"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipPinPane}">
+                            <FontIcon x:Name="PinRightPaneGlyph" Glyph="&#xE718;" FontSize="12" />
+                        </Button>
+                        <Button x:Name="CloseRightPaneButton" Grid.Column="2" Click="CloseRightPaneButton_Click"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="6,6"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipClosePane}">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Padding="14,12">
                     <!-- No selection state -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8"
                                 Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
@@ -1318,6 +1421,7 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
+                </Grid>
             </Border>
         </Grid>
 
@@ -1332,6 +1436,81 @@
             <TextBlock x:Name="StatusToastText" Foreground="White"
                        Style="{StaticResource CaptionTextBlockStyle}"
                        MaxWidth="560" TextTrimming="CharacterEllipsis" />
+        </Border>
+
+        <!-- F12 Live Diagnostic Overlay (dormant until toggled; zero overhead when hidden; draggable) -->
+        <Border x:Name="DiagnosticsHudOverlay" Grid.Row="1" Canvas.ZIndex="45"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,14,0"
+                Background="#E6161616" BorderBrush="#33FFFFFF" BorderThickness="1"
+                CornerRadius="8" Padding="10,8" MinWidth="248"
+                Visibility="Collapsed"
+                PointerEntered="DiagnosticsHudOverlay_PointerEntered"
+                PointerExited="DiagnosticsHudOverlay_PointerExited"
+                PointerPressed="DiagnosticsHudOverlay_PointerPressed"
+                PointerMoved="DiagnosticsHudOverlay_PointerMoved"
+                PointerReleased="DiagnosticsHudOverlay_PointerReleased"
+                PointerCaptureLost="DiagnosticsHudOverlay_PointerCaptureLost">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="DiagnosticsHudTransform" />
+            </Border.RenderTransform>
+            <StackPanel Spacing="6">
+                <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{res:Loc Key=DiagHudTitle}"
+                               Foreground="#CCFFFFFF" FontSize="11" FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Click="DiagnosticsForceGcButton_Click"
+                            Content="{res:Loc Key=DiagHudForceGc}"
+                            ToolTipService.ToolTip="{res:Loc Key=DiagHudTooltipForceGc}"
+                            FontSize="10" Padding="6,2" MinWidth="0" MinHeight="0"
+                            Foreground="#EEFFFFFF" Background="#22FFFFFF" BorderThickness="0" CornerRadius="4" />
+                    <Button Grid.Column="2" Click="DiagnosticsCloseButton_Click"
+                            ToolTipService.ToolTip="{res:Loc Key=DiagHudTooltipClose}"
+                            Padding="4,2" MinWidth="0" MinHeight="0"
+                            Foreground="#CCFFFFFF" Background="Transparent" BorderThickness="0" CornerRadius="4">
+                        <FontIcon Glyph="&#xE711;" FontSize="10" />
+                    </Button>
+                </Grid>
+
+                <Border Height="1" Background="#22FFFFFF" />
+
+                <Grid ColumnSpacing="10" RowSpacing="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="CPU" Foreground="#99FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                    <TextBlock x:Name="DiagCpuValueText" Grid.Row="0" Grid.Column="1" Foreground="#F5FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" HorizontalAlignment="Right" />
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="RAM Priv" Foreground="#99FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                    <TextBlock x:Name="DiagRamPrivateValueText" Grid.Row="1" Grid.Column="1" Foreground="#F5FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" HorizontalAlignment="Right" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Managed" Foreground="#99FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                    <TextBlock x:Name="DiagManagedValueText" Grid.Row="2" Grid.Column="1" Foreground="#F5FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" HorizontalAlignment="Right" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="GPU VRAM" Foreground="#99FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                    <TextBlock x:Name="DiagGpuVramValueText" Grid.Row="3" Grid.Column="1" Foreground="#F5FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" HorizontalAlignment="Right" />
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Thumbs" Foreground="#99FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                    <TextBlock x:Name="DiagThumbsValueText" Grid.Row="4" Grid.Column="1" Foreground="#F5FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" HorizontalAlignment="Right" />
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Items" Foreground="#99FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                    <TextBlock x:Name="DiagItemsValueText" Grid.Row="5" Grid.Column="1" Foreground="#F5FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" HorizontalAlignment="Right" />
+                </Grid>
+            </StackPanel>
         </Border>
 
         <!-- Floating Undimmed Slide-Out Appearance & Layout Panel -->

@@ -31,6 +31,12 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(_rootPage.TitleBarElement);
 
+        if (AppWindow.Presenter is OverlappedPresenter overlappedPresenter)
+        {
+            overlappedPresenter.PreferredMinimumWidth = 520;
+            overlappedPresenter.PreferredMinimumHeight = 460;
+        }
+
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
@@ -74,6 +80,12 @@ public sealed partial class MainWindow : Window
         if (_rootPage.RequestedTheme != requestedTheme)
         {
             _rootPage.RequestedTheme = requestedTheme;
+        }
+
+        if (AppWindow.Presenter is OverlappedPresenter overlappedPresenter)
+        {
+            overlappedPresenter.PreferredMinimumWidth = 520;
+            overlappedPresenter.PreferredMinimumHeight = 460;
         }
 
         if (AppWindowTitleBar.IsCustomizationSupported())

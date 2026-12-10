@@ -59,7 +59,8 @@ public sealed class WrapPanel : Panel
                 lineHeight = 0;
             }
 
-            child.Arrange(new Rect(currentX, currentY, desired.Width, desired.Height));
+            double offsetY = Math.Max(0, (lineHeight - desired.Height) / 2);
+            child.Arrange(new Rect(currentX, currentY + offsetY, desired.Width, desired.Height));
             currentX += desired.Width + HorizontalSpacing;
             lineHeight = Math.Max(lineHeight, desired.Height);
         }

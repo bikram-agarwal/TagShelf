@@ -519,8 +519,19 @@ public sealed class MediaGroup : ObservableObject
             if (SetProperty(ref field, value))
             {
                 OnPropertyChanged(nameof(ChevronGlyph));
+                OnPropertyChanged(nameof(ChevronRotation));
             }
         }
+    } = true;
+
+    /// <summary>
+    /// Tracks whether the group's tile body is currently visible and bound. Stays true while a collapse animation is in flight,
+    /// then turns false on completion so <see cref="ItemsWhenShown"/> unbinds the repeater and releases decoded thumbnails.
+    /// </summary>
+    public bool IsBodyVisible
+    {
+        get => field;
+        set => SetProperty(ref field, value);
     } = true;
 
     public bool IsActiveSection
@@ -540,6 +551,7 @@ public sealed class MediaGroup : ObservableObject
     public double ActiveDotOpacity => IsActiveSection ? 1.0 : 0.0;
 
     public string ChevronGlyph => IsExpanded ? "\uE70D" : "\uE76C";
+    public float ChevronRotation => IsExpanded ? 0f : -90f;
 
     public MediaGroup(string folderPath, string displayPath, string iconGlyph, TileSizing sizing, IEnumerable<MediaItemViewModel> items, string badgeText = "")
     {
@@ -558,7 +570,21 @@ public sealed class MediaGroup : ObservableObject
         };
     }
 
-    public void ToggleExpanded() => IsExpanded = !IsExpanded;
+    public void ToggleExpanded() => SetExpandedImmediate(!IsExpanded);
+
+    public void SetExpandedImmediate(bool expanded)
+    {
+        IsExpanded = expanded;
+        IsBodyVisible = expanded;
+    }
+
+    public void CommitCollapsedBody()
+    {
+        if (!IsExpanded)
+        {
+            IsBodyVisible = false;
+        }
+    }
 
     /// <summary>
     /// What one of the group's two tile repeaters (uniform grid, justified / masonry) is bound to: the items while the group

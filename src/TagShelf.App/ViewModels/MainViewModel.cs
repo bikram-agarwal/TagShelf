@@ -368,6 +368,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsFlatGeometryGridVisible => HasRoots && !IsGrouped && IsGeometryLayout;
     public bool IsGroupedGridVisible => HasRoots && IsGrouped;
     public bool ShowSectionDotRail => IsGroupedGridVisible && GroupedMediaItems.Count >= 2;
+    public bool HasGroupedMediaItems => GroupedMediaItems.Count > 0;
+    public bool AnyGroupExpanded => GroupedMediaItems.Any(group => group.IsExpanded);
+    public string ToggleAllGroupsGlyph => AnyGroupExpanded ? "\uF165" : "\uECCD";
+    public string ToggleAllGroupsTooltip => AnyGroupExpanded ? Strings.TooltipCollapseAllGroups : Strings.TooltipExpandAllGroups;
 
     public string LayoutStyleGlyph => LayoutStyle switch
     {
@@ -603,7 +607,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         MediaItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(FilteredResultCountText));
-        GroupedMediaItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowSectionDotRail));
+        GroupedMediaItems.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ShowSectionDotRail));
+            NotifyGroupExpansionStateChanged();
+        };
         _watcher.ChangesDetected += OnExternalChangesDetected;
         _gridRefreshSuspended = false;
     }
@@ -1790,8 +1798,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ReferenceEquals(member, item) || member.FilePath.Equals(item.FilePath, StringComparison.OrdinalIgnoreCase)));
             if (collapsed is not null)
             {
-                collapsed.IsExpanded = true;
+                collapsed.SetExpandedImmediate(true);
                 PersistCollapsedGroups();
+                NotifyGroupExpansionStateChanged();
                 list = GetActiveDisplayOrder();
                 index = IndexIn(list);
             }
@@ -2902,10 +2911,54 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         LightboxItemAutoAdvanced?.Invoke();
     }
 
-    public void ToggleGroupExpanded(MediaGroup group)
+    public (int VisibleItems, int LoadedThumbnails, int CachedThumbnails, long CachedThumbBytes, int ActiveThumbJobs) GetDiagnosticCounts()
     {
-        group.ToggleExpanded();
+        int loadedThumbnails = 0;
+        foreach (var item in MediaItems)
+        {
+            if (item.Thumbnail is not null) loadedThumbnails++;
+        }
+
+        var (cachedCount, cachedBytes, activeJobs) = _thumbnailService.GetCacheStats();
+        return (MediaItems.Count, loadedThumbnails, cachedCount, cachedBytes, activeJobs);
+    }
+
+    public void ToggleGroupExpanded(MediaGroup group, bool deferCollapseBody = false)
+    {
+        bool nextExpanded = !group.IsExpanded;
+        group.IsExpanded = nextExpanded;
+        if (nextExpanded || !deferCollapseBody)
+        {
+            group.IsBodyVisible = nextExpanded;
+        }
         PersistCollapsedGroups();
+        NotifyGroupExpansionStateChanged();
+    }
+
+    public void ToggleAllGroupsExpanded(bool deferCollapseBody = false)
+    {
+        if (GroupedMediaItems.Count == 0) return;
+
+        bool shouldExpand = !AnyGroupExpanded;
+        foreach (var group in GroupedMediaItems)
+        {
+            group.IsExpanded = shouldExpand;
+            if (shouldExpand || !deferCollapseBody)
+            {
+                group.IsBodyVisible = shouldExpand;
+            }
+        }
+
+        PersistCollapsedGroups();
+        NotifyGroupExpansionStateChanged();
+    }
+
+    private void NotifyGroupExpansionStateChanged()
+    {
+        OnPropertyChanged(nameof(HasGroupedMediaItems));
+        OnPropertyChanged(nameof(AnyGroupExpanded));
+        OnPropertyChanged(nameof(ToggleAllGroupsGlyph));
+        OnPropertyChanged(nameof(ToggleAllGroupsTooltip));
     }
 
     public string GetCollapsedGroupsSetting() =>
@@ -2945,7 +2998,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             foreach (var group in GroupedMediaItems.Where(group => collapsedKeys.Contains(group.FolderPath)))
             {
-                group.IsExpanded = false;
+                group.SetExpandedImmediate(false);
             }
         }
         else if (!keepCollapsed && !string.IsNullOrEmpty(Settings.LastCollapsedGroups))
@@ -2953,6 +3006,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Settings.LastCollapsedGroups = string.Empty;
             ScheduleSettingsSave();
         }
+        NotifyGroupExpansionStateChanged();
     }
 
     /// <summary>The groups the current grouping mode makes of <see cref="MediaItems"/>: new objects, in display order. None when not grouped.</summary>
@@ -3089,7 +3143,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _pendingRestoredCollapsedGroups = null;
             foreach (var group in fresh.Where(group => restored.Contains(group.FolderPath)))
             {
-                group.IsExpanded = false;
+                group.SetExpandedImmediate(false);
             }
         }
         var freshByKey = new Dictionary<string, MediaGroup>(fresh.Count, StringComparer.OrdinalIgnoreCase);
@@ -3106,7 +3160,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 // Same key, different title (e.g. the library gained a second folder, so paths now show their folder): replace
                 // it, keeping whether the user had it collapsed.
-                wanted.IsExpanded = current.IsExpanded;
+                wanted.SetExpandedImmediate(current.IsExpanded);
                 GroupedMediaItems.RemoveAt(index);
             }
         }
@@ -3127,6 +3181,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (at != position) GroupedMediaItems.Move(at, position);
             SyncItems(current.Items, wanted.Items);
         }
+        NotifyGroupExpansionStateChanged();
     }
 
     /// <summary>Makes <paramref name="current"/> hold <paramref name="target"/>, in its order, touching only what differs.</summary>

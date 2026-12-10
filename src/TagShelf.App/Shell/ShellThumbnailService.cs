@@ -31,6 +31,9 @@ public sealed class ShellThumbnailService
     private long _cachedBytes;
     private const long MaxCacheBytes = 96L * 1024 * 1024;
 
+    public (int CachedCount, long CachedBytes, int ActiveJobs) GetCacheStats() =>
+        (_pixelCache.Count, Volatile.Read(ref _cachedBytes), Math.Max(0, 6 - _concurrencyGate.CurrentCount));
+
     public void ClearCache()
     {
         _pixelCache.Clear();

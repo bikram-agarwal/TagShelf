@@ -349,8 +349,47 @@ Open Microsoft's official download page now?</value>
   <data name="TooltipSortAscending" xml:space="preserve">
     <value>Ascending — click for Descending</value>
   </data>
+  <data name="TooltipCollapseAllGroups" xml:space="preserve">
+    <value>Collapse all groups</value>
+  </data>
+  <data name="TooltipExpandAllGroups" xml:space="preserve">
+    <value>Expand all groups</value>
+  </data>
   <data name="TooltipRescanFolders" xml:space="preserve">
     <value>Rescan folders</value>
+  </data>
+  <data name="TooltipToggleLibraryPane" xml:space="preserve">
+    <value>Toggle library sidebar</value>
+  </data>
+  <data name="TooltipToggleInspectorPane" xml:space="preserve">
+    <value>Toggle inspector sidebar</value>
+  </data>
+  <data name="TooltipPinPane" xml:space="preserve">
+    <value>Pin sidebar</value>
+  </data>
+  <data name="TooltipUnpinPane" xml:space="preserve">
+    <value>Unpin sidebar</value>
+  </data>
+  <data name="TooltipClosePane" xml:space="preserve">
+    <value>Close sidebar</value>
+  </data>
+  <data name="PaneHeaderLibrary" xml:space="preserve">
+    <value>Library</value>
+  </data>
+  <data name="PaneHeaderInspector" xml:space="preserve">
+    <value>Inspector</value>
+  </data>
+  <data name="DiagHudTitle" xml:space="preserve">
+    <value>Live Diagnostics (F12)</value>
+  </data>
+  <data name="DiagHudForceGc" xml:space="preserve">
+    <value>GC</value>
+  </data>
+  <data name="DiagHudTooltipForceGc" xml:space="preserve">
+    <value>Force garbage collection</value>
+  </data>
+  <data name="DiagHudTooltipClose" xml:space="preserve">
+    <value>Hide diagnostics (F12)</value>
   </data>
   <data name="LayoutTooltipCard" xml:space="preserve">
     <value>Layout: Card view (click to switch)</value>
