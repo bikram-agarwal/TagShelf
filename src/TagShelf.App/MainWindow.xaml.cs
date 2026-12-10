@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
@@ -103,5 +104,35 @@ public sealed partial class MainWindow : Window
         }
 
         Converters.ThemeBrushHelper.CurrentTheme = _rootPage.ActualTheme;
+
+        try
+        {
+            var win32AppMode = appTheme switch
+            {
+                1 => PreferredAppMode.ForceLight,
+                2 => PreferredAppMode.ForceDark,
+                _ => PreferredAppMode.AllowDark
+            };
+            SetPreferredAppMode(win32AppMode);
+            FlushMenuThemes();
+        }
+        catch
+        {
+            // Ignore on Windows builds without uxtheme dark-mode exports
+        }
     }
+
+    private enum PreferredAppMode
+    {
+        Default = 0,
+        AllowDark = 1,
+        ForceDark = 2,
+        ForceLight = 3
+    }
+
+    [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
+    private static extern PreferredAppMode SetPreferredAppMode(PreferredAppMode appMode);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true)]
+    private static extern void FlushMenuThemes();
 }

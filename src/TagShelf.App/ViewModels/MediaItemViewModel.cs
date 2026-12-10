@@ -172,6 +172,20 @@ public sealed partial class MediaItemViewModel : ObservableObject
         }
     }
 
+    public bool IsCut
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(TileOpacity));
+            }
+        }
+    }
+
+    public double TileOpacity => IsCut ? 0.45 : 1.0;
+
     public ImageSource? Thumbnail
     {
         get => field;
@@ -600,7 +614,7 @@ public sealed class FolderTreeNode : ObservableObject
 {
     public required string Name { get; init; }
     public required string FullPath { get; init; }
-    public int FileCount { get; set; }
+    public int FileCount { get => field; set => SetProperty(ref field, value); }
     public bool IsExpanded { get => field; set => SetProperty(ref field, value); }
     public ObservableCollection<FolderTreeNode> Children { get; } = [];
 }

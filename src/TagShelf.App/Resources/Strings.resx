@@ -391,6 +391,57 @@ Open Microsoft's official download page now?</value>
   <data name="DiagHudTooltipClose" xml:space="preserve">
     <value>Hide diagnostics (F12)</value>
   </data>
+  <data name="ContextCopyFiles" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="ContextCutFiles" xml:space="preserve">
+    <value>Cut</value>
+  </data>
+  <data name="ContextPasteIntoFolder" xml:space="preserve">
+    <value>Paste</value>
+  </data>
+  <data name="StatusCopiedFilesFormat" xml:space="preserve">
+    <value>Copied {0:N0} file(s) to clipboard</value>
+  </data>
+  <data name="StatusCutFilesFormat" xml:space="preserve">
+    <value>Cut {0:N0} file(s) to clipboard</value>
+  </data>
+  <data name="StatusPastedCopiedFilesFormat" xml:space="preserve">
+    <value>Copied {0:N0} file(s) into {1}</value>
+  </data>
+  <data name="StatusPastedMovedFilesFormat" xml:space="preserve">
+    <value>Moved {0:N0} file(s) into {1}</value>
+  </data>
+  <data name="StatusSelectFolderToPaste" xml:space="preserve">
+    <value>Select a folder first to paste files</value>
+  </data>
+  <data name="StatusFileOperationFailedFormat" xml:space="preserve">
+    <value>File operation failed: {0}</value>
+  </data>
+  <data name="DragCopyToFolderFormat" xml:space="preserve">
+    <value>Copy {0:N0} file(s) to {1}</value>
+  </data>
+  <data name="DragMoveToFolderFormat" xml:space="preserve">
+    <value>Move {0:N0} file(s) to {1}</value>
+  </data>
+  <data name="ConflictDialogTitle" xml:space="preserve">
+    <value>Replace or skip files</value>
+  </data>
+  <data name="ConflictSingleMessageFormat" xml:space="preserve">
+    <value>The destination already has a file named "{0}".</value>
+  </data>
+  <data name="ConflictMultiMessageFormat" xml:space="preserve">
+    <value>{0:N0} files already exist in "{1}".</value>
+  </data>
+  <data name="ConflictReplaceButton" xml:space="preserve">
+    <value>Replace existing</value>
+  </data>
+  <data name="ConflictKeepBothButton" xml:space="preserve">
+    <value>Keep both</value>
+  </data>
+  <data name="ConflictSkipButton" xml:space="preserve">
+    <value>Skip conflicting</value>
+  </data>
   <data name="LayoutTooltipCard" xml:space="preserve">
     <value>Layout: Card view (click to switch)</value>
   </data>

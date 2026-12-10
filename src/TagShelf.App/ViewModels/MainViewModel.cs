@@ -2545,7 +2545,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var expandedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CollectExpandedFolderPaths(FolderTreeRoots, expandedPaths);
 
-        FolderTreeRoots.Clear();
         var directCounts = _database.GetFolderFileCounts();
 
         var distinctDirs = directCounts.Keys
@@ -2553,6 +2552,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             .ToList();
 
         bool includeSubfolders = Settings.IncludeSubfoldersInFolderView;
+        var desiredRoots = new List<FolderTreeNode>(RootFolders.Count);
 
         foreach (var root in RootFolders)
         {
@@ -2598,10 +2598,60 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             AssignFolderCounts(rootNode, directCounts, includeSubfolders);
-            FolderTreeRoots.Add(rootNode);
+            desiredRoots.Add(rootNode);
         }
 
-        FolderTreeRebuilt?.Invoke();
+        // Sync in-place so TreeViewItems aren't torn down on every copy/move/delete (prevents sidebar flash & scroll jump).
+        bool structureChanged = SyncFolderTreeLevel(FolderTreeRoots, desiredRoots);
+        if (structureChanged)
+        {
+            FolderTreeRebuilt?.Invoke();
+        }
+    }
+
+    private static bool SyncFolderTreeLevel(ObservableCollection<FolderTreeNode> current, IReadOnlyList<FolderTreeNode> desired)
+    {
+        bool changed = false;
+        var desiredByPath = new Dictionary<string, FolderTreeNode>(desired.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var node in desired) desiredByPath.TryAdd(node.FullPath, node);
+
+        for (int index = current.Count - 1; index >= 0; index--)
+        {
+            if (!desiredByPath.ContainsKey(current[index].FullPath))
+            {
+                current.RemoveAt(index);
+                changed = true;
+            }
+        }
+
+        var currentByPath = new Dictionary<string, FolderTreeNode>(current.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var node in current) currentByPath.TryAdd(node.FullPath, node);
+
+        for (int targetIndex = 0; targetIndex < desired.Count; targetIndex++)
+        {
+            var wanted = desired[targetIndex];
+            if (currentByPath.TryGetValue(wanted.FullPath, out var existing))
+            {
+                existing.FileCount = wanted.FileCount;
+                int currentIndex = current.IndexOf(existing);
+                if (currentIndex != targetIndex && currentIndex >= 0)
+                {
+                    current.Move(currentIndex, targetIndex);
+                    changed = true;
+                }
+                if (SyncFolderTreeLevel(existing.Children, wanted.Children))
+                {
+                    changed = true;
+                }
+            }
+            else
+            {
+                current.Insert(targetIndex, wanted);
+                changed = true;
+            }
+        }
+
+        return changed;
     }
 
     private static void CollectExpandedFolderPaths(IEnumerable<FolderTreeNode> nodes, HashSet<string> expandedPaths)
@@ -2909,6 +2959,75 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : $"{nextIndex + 1:N0} / {list.Count:N0}";
         NotifyLightboxToolbarState();
         LightboxItemAutoAdvanced?.Invoke();
+    }
+
+    public void SuppressWatcherForFileOp(IReadOnlyList<string> sourcePaths, string destinationFolder)
+    {
+        _watcher.SuppressFolderBriefly(destinationFolder);
+        foreach (string sourcePath in sourcePaths)
+        {
+            string? sourceDir = Path.GetDirectoryName(sourcePath);
+            if (!string.IsNullOrEmpty(sourceDir))
+            {
+                _watcher.SuppressFolderBriefly(sourceDir);
+            }
+        }
+    }
+
+    public async Task SyncFoldersAfterFileOpAsync(IReadOnlyList<string> sourcePaths, string destinationFolder)
+    {
+        SuppressWatcherForFileOp(sourcePaths, destinationFolder);
+
+        var touchedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(destinationFolder))
+        {
+            touchedFolders.Add(Path.GetFullPath(destinationFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+        foreach (string sourcePath in sourcePaths)
+        {
+            string? sourceDir = Path.GetDirectoryName(sourcePath);
+            if (!string.IsNullOrEmpty(sourceDir))
+            {
+                touchedFolders.Add(Path.GetFullPath(sourceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            }
+        }
+
+        var rootMappings = new List<(long RootId, string FolderPath)>();
+        foreach (string folder in touchedFolders)
+        {
+            var matchedRoot = RootFolders
+                .OrderByDescending(root => root.FolderPath.Length)
+                .FirstOrDefault(root =>
+                {
+                    string rootNorm = Path.GetFullPath(root.FolderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    return string.Equals(folder, rootNorm, StringComparison.OrdinalIgnoreCase) ||
+                           folder.StartsWith(rootNorm + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                });
+
+            if (matchedRoot is not null)
+            {
+                rootMappings.Add((matchedRoot.Id, folder));
+            }
+        }
+
+        if (rootMappings.Count == 0) return;
+
+        await Task.Run(() =>
+        {
+            foreach (var (rootId, folderPath) in rootMappings)
+            {
+                try
+                {
+                    _scanner.SyncFolder(rootId, folderPath);
+                }
+                catch
+                {
+                    // Leave for next scan if transiently locked
+                }
+            }
+        });
+
+        RefreshAllViews();
     }
 
     public (int VisibleItems, int LoadedThumbnails, int CachedThumbnails, long CachedThumbBytes, int ActiveThumbJobs) GetDiagnosticCounts()

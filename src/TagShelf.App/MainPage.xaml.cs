@@ -16,8 +16,10 @@ using TagShelf.App.ViewModels;
 using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Models;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.ApplicationModel.DataTransfer.DragDrop;
 using Windows.Foundation;
 using Windows.Media.Core;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI.Core;
@@ -59,6 +61,8 @@ public sealed partial class MainPage : Page
     private bool _isDraggingDiagnosticsHud;
     private Point _diagnosticsDragStartPointer;
     private Point _diagnosticsDragStartOffset;
+    private HashSet<string> _cutFilePaths = new(StringComparer.OrdinalIgnoreCase);
+    private bool _suppressNextClipboardChangeClear;
 
     private Window? _hostWindow;
     private IntPtr _cursorModuleHandle;
@@ -247,6 +251,7 @@ public sealed partial class MainPage : Page
         LightboxVideoPlayer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(LightboxVideoPlayer_PointerWheelChanged), handledEventsToo: true);
         LightboxOverlay.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(LightboxOverlay_PointerReleased), handledEventsToo: true);
         FocusManager.LostFocus += OnGlobalFocusLost;
+        Clipboard.ContentChanged += OnSystemClipboardContentChanged;
         Loaded += async (_, _) =>
         {
             Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
@@ -294,6 +299,8 @@ public sealed partial class MainPage : Page
         ContextViewMenuItem.Text = Strings.ContextView;
         ContextOpenWithMenuItem.Text = Strings.ContextOpenWith;
         ContextOpenLocationMenuItem.Text = Strings.ContextOpenFileLocation;
+        ContextCopyFilesMenuItem.Text = Strings.ContextCopyFiles;
+        ContextCutFilesMenuItem.Text = Strings.ContextCutFiles;
         ContextCopyPathMenuItem.Text = Strings.ContextCopyFilePath;
         ContextEditTagsMenuItem.Text = Strings.ContextTagsEllipsis;
         ContextSetRatingMenuItem.Text = Strings.ContextSetRating;
@@ -676,6 +683,7 @@ public sealed partial class MainPage : Page
     public void Cleanup()
     {
         FocusManager.LostFocus -= OnGlobalFocusLost;
+        Clipboard.ContentChanged -= OnSystemClipboardContentChanged;
         _grabCursor?.Dispose();
         _grabbingCursor?.Dispose();
         if (_cursorModuleHandle != IntPtr.Zero)
@@ -1690,6 +1698,31 @@ public sealed partial class MainPage : Page
                 args.Handled = true;
                 await FlushDeferredLightboxVideoEditAsync();
                 await ViewModel.RedoAsync();
+                return;
+            }
+            else if (args.Key == VirtualKey.C && !ViewModel.IsLightboxOpen && ViewModel.SelectedMediaItems.Count > 0)
+            {
+                args.Handled = true;
+                CopyOrCutFilesToClipboard(ViewModel.SelectedMediaItems.ToList(), isCut: false);
+                return;
+            }
+            else if (args.Key == VirtualKey.X && !ViewModel.IsLightboxOpen && ViewModel.SelectedMediaItems.Count > 0)
+            {
+                args.Handled = true;
+                CopyOrCutFilesToClipboard(ViewModel.SelectedMediaItems.ToList(), isCut: true);
+                return;
+            }
+            else if (args.Key == VirtualKey.V && !ViewModel.IsLightboxOpen)
+            {
+                args.Handled = true;
+                if (ViewModel.ViewMode == LibraryViewMode.Folder && !string.IsNullOrWhiteSpace(ViewModel.ActiveFolderPath))
+                {
+                    await PasteClipboardFilesIntoFolderAsync(ViewModel.ActiveFolderPath);
+                }
+                else
+                {
+                    ShowStatusToast(Strings.StatusSelectFolderToPaste);
+                }
                 return;
             }
         }
@@ -5277,7 +5310,9 @@ public sealed partial class MainPage : Page
             var flaggedCount = targets.Count(item => item.HasFileIssue);
             if (ContextFixFileIssueMenuItem is not null)
             {
-                ContextFixFileIssueMenuItem.Visibility = flaggedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+                var issueVisibility = flaggedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+                ContextFixFileIssueMenuItem.Visibility = issueVisibility;
+                if (ContextFixFileIssueSeparator is not null) ContextFixFileIssueSeparator.Visibility = issueVisibility;
                 ContextFixFileIssueMenuItem.Text = flaggedCount > 1
                     ? $"Fix {flaggedCount} file issues…"
                     : "Fix file issue…";
@@ -5494,6 +5529,158 @@ public sealed partial class MainPage : Page
         }
 
         ShellMultiFileHelper.OpenFoldersAndSelectItems(filePaths);
+    }
+
+    private void ContextCopyFiles_Click(object sender, RoutedEventArgs args)
+    {
+        var targets = GetContextTargets();
+        if (targets.Count == 0) return;
+        CopyOrCutFilesToClipboard(targets, isCut: false);
+    }
+
+    private void ContextCutFiles_Click(object sender, RoutedEventArgs args)
+    {
+        var targets = GetContextTargets();
+        if (targets.Count == 0) return;
+        CopyOrCutFilesToClipboard(targets, isCut: true);
+    }
+
+    private void FolderContextMenu_Opening(object sender, object args)
+    {
+        if (sender is MenuFlyout flyout && flyout.Items.FirstOrDefault() is MenuFlyoutItem pasteItem)
+        {
+            pasteItem.IsEnabled = ShellFileOperationHelper.HasClipboardFiles();
+        }
+    }
+
+    private async void FolderContextPaste_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is MenuFlyoutItem { Tag: FolderTreeNode folderNode } && !string.IsNullOrWhiteSpace(folderNode.FullPath))
+        {
+            await PasteClipboardFilesIntoFolderAsync(folderNode.FullPath);
+        }
+    }
+
+    private nint GetOwnerHwnd() => _hostWindow is not null ? WindowNative.GetWindowHandle(_hostWindow) : 0;
+
+    private void OnSystemClipboardContentChanged(object? sender, object args)
+    {
+        if (_suppressNextClipboardChangeClear)
+        {
+            _suppressNextClipboardChangeClear = false;
+            return;
+        }
+        ClearCutFileState();
+    }
+
+    private void ClearCutFileState()
+    {
+        if (_cutFilePaths.Count == 0) return;
+        _cutFilePaths.Clear();
+        foreach (var item in ViewModel.MediaItems)
+        {
+            if (item.IsCut) item.IsCut = false;
+        }
+    }
+
+    private void CopyOrCutFilesToClipboard(IReadOnlyList<MediaItemViewModel> targets, bool isCut)
+    {
+        var filePaths = targets.Select(item => item.FilePath).Where(File.Exists).ToList();
+        if (filePaths.Count == 0) return;
+
+        _suppressNextClipboardChangeClear = true;
+        if (!ShellFileOperationHelper.TrySetFileClipboard(GetOwnerHwnd(), filePaths, isCut))
+        {
+            _suppressNextClipboardChangeClear = false;
+            ShowStatusToast(Strings.Format(Strings.StatusClipboardErrorFormat, "Clipboard busy"));
+            return;
+        }
+
+        ClearCutFileState();
+        if (isCut)
+        {
+            _cutFilePaths = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in ViewModel.MediaItems)
+            {
+                if (_cutFilePaths.Contains(item.FilePath))
+                {
+                    item.IsCut = true;
+                }
+            }
+            ShowStatusToast(Strings.Format(Strings.StatusCutFilesFormat, filePaths.Count));
+        }
+        else
+        {
+            ShowStatusToast(Strings.Format(Strings.StatusCopiedFilesFormat, filePaths.Count));
+        }
+    }
+
+    private async Task PasteClipboardFilesIntoFolderAsync(string destinationFolder)
+    {
+        if (!ShellFileOperationHelper.TryGetFileClipboard(GetOwnerHwnd(), out var filePaths, out bool isMove) || filePaths.Count == 0)
+        {
+            return;
+        }
+
+        await ExecuteShellCopyOrMoveAsync(filePaths, destinationFolder, isMove, clearClipboardAfterMove: true);
+    }
+
+    private async Task ExecuteShellCopyOrMoveAsync(
+        IReadOnlyList<string> sourcePaths,
+        string destinationFolder,
+        bool isMove,
+        bool clearClipboardAfterMove)
+    {
+        if (sourcePaths.Count == 0 || string.IsNullOrWhiteSpace(destinationFolder) || !Directory.Exists(destinationFolder))
+        {
+            return;
+        }
+
+        string normalizedDest = Path.GetFullPath(destinationFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (isMove)
+        {
+            // Release any open video player file handles so Windows Explorer IFileOperation doesn't hit a lock error.
+            var moveSet = new HashSet<string>(sourcePaths, StringComparer.OrdinalIgnoreCase);
+            if (ViewModel.PrimarySelectedItem is { IsVideo: true } selectedVideo && moveSet.Contains(selectedVideo.FilePath))
+            {
+                ReleaseVideoPlayerSource(InspectorVideoPlayer);
+            }
+            if (ViewModel.LightboxItem is { IsVideo: true } lightboxVideo && moveSet.Contains(lightboxVideo.FilePath))
+            {
+                ReleaseVideoPlayerSource(LightboxVideoPlayer);
+            }
+        }
+
+        ViewModel.SuppressWatcherForFileOp(sourcePaths, normalizedDest);
+        var result = await ShellFileOperationHelper.CopyOrMoveFilesAsync(GetOwnerHwnd(), sourcePaths, normalizedDest, isMove);
+        if (!result.Succeeded && !result.Aborted && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+        {
+            ShowStatusToast(Strings.Format(Strings.StatusFileOperationFailedFormat, result.ErrorMessage));
+            return;
+        }
+
+        if (result.ProcessedCount == 0 || result.Aborted)
+        {
+            return;
+        }
+
+        if (isMove)
+        {
+            ClearCutFileState();
+            if (clearClipboardAfterMove)
+            {
+                ShellFileOperationHelper.ClearClipboardIfOwned(GetOwnerHwnd());
+            }
+        }
+
+        string folderName = Path.GetFileName(normalizedDest);
+        if (string.IsNullOrEmpty(folderName)) folderName = normalizedDest;
+        ShowStatusToast(Strings.Format(
+            isMove ? Strings.StatusPastedMovedFilesFormat : Strings.StatusPastedCopiedFilesFormat,
+            result.ProcessedCount,
+            folderName));
+
+        await ViewModel.SyncFoldersAfterFileOpAsync(sourcePaths, normalizedDest);
     }
 
     private void ContextCopyPath_Click(object sender, RoutedEventArgs args)
@@ -8614,7 +8801,7 @@ public sealed partial class MainPage : Page
         await ViewModel.AddTagToItemsAsync(targets, tagName);
     }
 
-    private void MediaTile_DragStarting(UIElement sender, DragStartingEventArgs args)
+    private async void MediaTile_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
         if (sender is not FrameworkElement { Tag: MediaItemViewModel tileItem })
         {
@@ -8626,13 +8813,194 @@ public sealed partial class MainPage : Page
             ? ViewModel.SelectedMediaItems.ToList()
             : [tileItem];
         _draggingTagName = null;
-        args.Data.RequestedOperation = DataPackageOperation.Copy;
+        args.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
         args.Data.Properties["TagShelf.MediaCount"] = _draggingMediaItems.Count;
+
+        // Also populate StorageItems so tiles can be dragged out to Windows Explorer and external apps.
+        var deferral = args.GetDeferral();
+        try
+        {
+            var storageItems = new List<IStorageItem>(_draggingMediaItems.Count);
+            foreach (var item in _draggingMediaItems)
+            {
+                if (!File.Exists(item.FilePath)) continue;
+                try
+                {
+                    var storageFile = await StorageFile.GetFileFromPathAsync(item.FilePath);
+                    storageItems.Add(storageFile);
+                }
+                catch
+                {
+                    // Skip inaccessible files
+                }
+            }
+
+            if (storageItems.Count > 0)
+            {
+                args.Data.SetStorageItems(storageItems, readOnly: false);
+            }
+        }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 
-    private void MediaTile_DropCompleted(UIElement sender, DropCompletedEventArgs args)
+    private async void MediaTile_DropCompleted(UIElement sender, DropCompletedEventArgs args)
     {
+        bool wasMovedExternally = args.DropResult == DataPackageOperation.Move && _draggingMediaItems is { Count: > 0 };
         _draggingMediaItems = null;
+        if (wasMovedExternally)
+        {
+            await ViewModel.RescanAllAsync();
+        }
+    }
+
+    private static bool ResolveShouldMoveForDrop(DragEventArgs args, string destinationFolder, string? sampleSourcePath)
+    {
+        bool ctrlDown = args.Modifiers.HasFlag(DragDropModifiers.Control);
+        bool shiftDown = args.Modifiers.HasFlag(DragDropModifiers.Shift);
+
+        if (ctrlDown && !shiftDown) return false;
+        if (shiftDown && !ctrlDown) return true;
+
+        if (!string.IsNullOrWhiteSpace(sampleSourcePath))
+        {
+            return ShellFileOperationHelper.IsSameVolume(sampleSourcePath, destinationFolder);
+        }
+
+        // External drop without sync path inspection: default to Move if allowed, else Copy.
+        return args.AllowedOperations.HasFlag(DataPackageOperation.Move);
+    }
+
+    private void FolderTreeView_DragOver(object sender, DragEventArgs args)
+    {
+        if (_draggingMediaItems is not { Count: > 0 } && !args.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.IsContentVisible = false;
+        args.DragUIOverride.IsCaptionVisible = false;
+        args.DragUIOverride.IsGlyphVisible = false;
+        args.Handled = true;
+    }
+
+    private void FolderTreeItem_DragOver(object sender, DragEventArgs args)
+    {
+        if (sender is not Border { Tag: FolderTreeNode folderNode } border || string.IsNullOrWhiteSpace(folderNode.FullPath))
+        {
+            return;
+        }
+
+        bool hasInternalMedia = _draggingMediaItems is { Count: > 0 };
+        bool hasExternalFiles = !hasInternalMedia && args.DataView.Contains(StandardDataFormats.StorageItems);
+        if (!hasInternalMedia && !hasExternalFiles) return;
+
+        string? sampleSourcePath = hasInternalMedia ? _draggingMediaItems![0].FilePath : null;
+        bool isMove = ResolveShouldMoveForDrop(args, folderNode.FullPath, sampleSourcePath);
+
+        args.AcceptedOperation = isMove ? DataPackageOperation.Move : DataPackageOperation.Copy;
+        if (hasInternalMedia)
+        {
+            args.DragUIOverride.Caption = Strings.Format(
+                isMove ? Strings.DragMoveToFolderFormat : Strings.DragCopyToFolderFormat,
+                _draggingMediaItems!.Count,
+                folderNode.Name);
+        }
+        args.DragUIOverride.IsCaptionVisible = true;
+        args.DragUIOverride.IsGlyphVisible = true;
+        args.DragUIOverride.IsContentVisible = false;
+
+        border.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
+        args.Handled = true;
+    }
+
+    private void FolderTreeItem_DragLeave(object sender, DragEventArgs args)
+    {
+        if (sender is Border border)
+        {
+            border.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+    }
+
+    private async void FolderTreeItem_Drop(object sender, DragEventArgs args)
+    {
+        if (sender is Border border)
+        {
+            border.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+
+        if (sender is not Border { Tag: FolderTreeNode folderNode } || string.IsNullOrWhiteSpace(folderNode.FullPath))
+        {
+            return;
+        }
+
+        if (_draggingMediaItems is { Count: > 0 } draggedItems)
+        {
+            var sourcePaths = draggedItems.Select(item => item.FilePath).ToList();
+            bool isMove = ResolveShouldMoveForDrop(args, folderNode.FullPath, sourcePaths.FirstOrDefault());
+            _draggingMediaItems = null;
+            args.Handled = true;
+            await ExecuteShellCopyOrMoveAsync(sourcePaths, folderNode.FullPath, isMove, clearClipboardAfterMove: false);
+            return;
+        }
+
+        if (args.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            args.Handled = true;
+            var deferral = args.GetDeferral();
+            try
+            {
+                var items = await args.DataView.GetStorageItemsAsync();
+                var sourcePaths = items.OfType<StorageFile>().Select(file => file.Path).Where(File.Exists).ToList();
+                if (sourcePaths.Count > 0)
+                {
+                    bool isMove = ResolveShouldMoveForDrop(args, folderNode.FullPath, sourcePaths[0]);
+                    await ExecuteShellCopyOrMoveAsync(sourcePaths, folderNode.FullPath, isMove, clearClipboardAfterMove: false);
+                }
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        }
+    }
+
+    private void CenterPane_DragOver(object sender, DragEventArgs args)
+    {
+        if (IsInternalDragActive) return;
+        if (ViewModel.ViewMode != LibraryViewMode.Folder || string.IsNullOrWhiteSpace(ViewModel.ActiveFolderPath)) return;
+        if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
+
+        bool isMove = ResolveShouldMoveForDrop(args, ViewModel.ActiveFolderPath, sampleSourcePath: null);
+        args.AcceptedOperation = isMove ? DataPackageOperation.Move : DataPackageOperation.Copy;
+        args.Handled = true;
+    }
+
+    private async void CenterPane_Drop(object sender, DragEventArgs args)
+    {
+        if (IsInternalDragActive) return;
+        if (ViewModel.ViewMode != LibraryViewMode.Folder || string.IsNullOrWhiteSpace(ViewModel.ActiveFolderPath)) return;
+        if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
+
+        args.Handled = true;
+        var deferral = args.GetDeferral();
+        try
+        {
+            var items = await args.DataView.GetStorageItemsAsync();
+            var sourcePaths = items.OfType<StorageFile>().Select(file => file.Path).Where(File.Exists).ToList();
+            if (sourcePaths.Count > 0)
+            {
+                bool isMove = ResolveShouldMoveForDrop(args, ViewModel.ActiveFolderPath, sourcePaths[0]);
+                await ExecuteShellCopyOrMoveAsync(sourcePaths, ViewModel.ActiveFolderPath, isMove, clearClipboardAfterMove: false);
+            }
+        }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 
     private void MediaTile_DragOver(object sender, DragEventArgs args)

@@ -34,6 +34,10 @@
         <!-- One context menu for every tile (it used to be built again, 19 items deep, for each realized tile).
              The handlers take the clicked tile from _contextMenuTarget, set on RightTapped, not from the flyout. -->
         <MenuFlyout x:Key="FileContextFlyout" Opening="FileContextMenu_Opening">
+            <MenuFlyoutItem x:Name="ContextFixFileIssueMenuItem" Text="Fix file issue…" Click="ContextFixFileIssue_Click" Visibility="Collapsed">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7BA;" Foreground="#D89614" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutSeparator x:Name="ContextFixFileIssueSeparator" Visibility="Collapsed" />
             <MenuFlyoutItem x:Name="ContextViewMenuItem" Click="ContextOpenInApp_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
@@ -44,7 +48,7 @@
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutItem x:Name="ContextCopyPathMenuItem" Click="ContextCopyPath_Click">
-                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutSeparator />
             <MenuFlyoutItem x:Name="ContextEditTagsMenuItem" Click="ContextEditTags_Click">
@@ -61,8 +65,11 @@
                 <MenuFlyoutItem x:Name="ContextClearRatingMenuItem" Click="ContextSetRating_Click" Tag="0" />
             </MenuFlyoutSubItem>
             <MenuFlyoutSeparator />
-            <MenuFlyoutItem x:Name="ContextFixFileIssueMenuItem" Text="Fix file issue…" Click="ContextFixFileIssue_Click" Visibility="Collapsed">
-                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7BA;" Foreground="#D89614" /></MenuFlyoutItem.Icon>
+            <MenuFlyoutItem x:Name="ContextCopyFilesMenuItem" Click="ContextCopyFiles_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem x:Name="ContextCutFilesMenuItem" Click="ContextCutFiles_Click">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C6;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutItem x:Name="ContextRenameMenuItem" Click="ContextRename_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
@@ -79,6 +86,7 @@
         <!-- Shared Media Tile Template (used by both Flat and Grouped views, dynamically zoomable via Ctrl+Scroll) -->
         <DataTemplate x:Key="MediaTileTemplate" x:DataType="vm:MediaItemViewModel">
             <Border Width="{x:Bind Sizing.Width, Mode=OneWay}" Height="{x:Bind Sizing.Height, Mode=OneWay}" Margin="4"
+                    Opacity="{x:Bind TileOpacity, Mode=OneWay}"
                     Background="{ThemeResource MediaTileBackgroundBrush}"
                     CornerRadius="8"
                     AllowDrop="True"
@@ -192,6 +200,7 @@
         <!-- Full-bleed aspect-ratio-preserving tile template for Justified & Masonry views -->
         <DataTemplate x:Key="GeometryMediaTileTemplate" x:DataType="vm:MediaItemViewModel">
             <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    Opacity="{x:Bind TileOpacity, Mode=OneWay}"
                     CornerRadius="8"
                     CanDrag="True"
                     AllowDrop="True"
@@ -633,24 +642,43 @@
                                           Margin="-12,0,0,0"
                                           ItemsSource="{x:Bind ViewModel.FolderTreeRoots, Mode=OneWay}"
                                           SelectionMode="Single"
+                                          AllowDrop="True"
+                                          DragOver="FolderTreeView_DragOver"
                                           ItemInvoked="FolderTreeView_ItemInvoked">
                                     <TreeView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:FolderTreeNode">
                                             <TreeViewItem ItemsSource="{x:Bind Children}" HasUnrealizedChildren="False"
                                                           IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
-                                                <Grid ColumnSpacing="8" Padding="0,0,6,0">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                                                        <FontIcon Glyph="&#xE8B7;" FontSize="13" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                    <TextBlock Grid.Column="1" Text="{x:Bind FileCount}"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Opacity="0.65" VerticalAlignment="Center" />
-                                                </Grid>
+                                                <Border Padding="4,2,6,2" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent"
+                                                        Background="Transparent" HorizontalAlignment="Stretch"
+                                                        AllowDrop="True"
+                                                        Tag="{x:Bind}"
+                                                        DragOver="FolderTreeItem_DragOver"
+                                                        DragLeave="FolderTreeItem_DragLeave"
+                                                        Drop="FolderTreeItem_Drop">
+                                                    <Border.ContextFlyout>
+                                                        <MenuFlyout Opening="FolderContextMenu_Opening">
+                                                            <MenuFlyoutItem Text="{res:Loc Key=ContextPasteIntoFolder}"
+                                                                            Tag="{x:Bind}"
+                                                                            Click="FolderContextPaste_Click">
+                                                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77F;" /></MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                        </MenuFlyout>
+                                                    </Border.ContextFlyout>
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                                                            <FontIcon Glyph="&#xE8B7;" FontSize="13" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind FileCount, Mode=OneWay}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Opacity="0.65" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Border>
                                             </TreeViewItem>
                                         </DataTemplate>
                                     </TreeView.ItemTemplate>
@@ -748,7 +776,10 @@
             <!-- CENTER PANE: Rounded Fluent 2 surface with soft contrast against side panels -->
             <Border x:Name="CenterPaneBorder" Grid.Column="2" Margin="0,0,0,6" CornerRadius="8"
                     Background="{ThemeResource CenterPaneBackgroundBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    AllowDrop="True"
+                    DragOver="CenterPane_DragOver"
+                    Drop="CenterPane_Drop">
                 <Grid x:Name="CenterPaneGrid">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />

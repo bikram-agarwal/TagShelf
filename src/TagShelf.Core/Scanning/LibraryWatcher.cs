@@ -31,6 +31,7 @@ public sealed class LibraryWatcher : IDisposable
 
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly ConcurrentDictionary<string, DateTime> _suppressedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _suppressedFolders = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _pendingFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _pendingFolders = new(StringComparer.OrdinalIgnoreCase);
     private readonly Timer _debounceTimer;
@@ -48,6 +49,13 @@ public sealed class LibraryWatcher : IDisposable
     public void SuppressPathBriefly(string filePath)
     {
         _suppressedPaths[filePath] = DateTime.UtcNow.AddSeconds(3);
+    }
+
+    public void SuppressFolderBriefly(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath)) return;
+        string normalized = Path.GetFullPath(folderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        _suppressedFolders[normalized] = DateTime.UtcNow.AddSeconds(3);
     }
 
     public void UpdateRoots(IReadOnlyList<RootFolder> roots, bool enabled)
@@ -121,6 +129,13 @@ public sealed class LibraryWatcher : IDisposable
             {
                 if (DateTime.UtcNow <= expiresUtc) return;
                 _suppressedPaths.TryRemove(fullPath, out _);
+            }
+
+            string? parentFolder = Path.GetDirectoryName(fullPath)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!string.IsNullOrEmpty(parentFolder) && _suppressedFolders.TryGetValue(parentFolder, out var folderExpiresUtc))
+            {
+                if (DateTime.UtcNow <= folderExpiresUtc) return;
+                _suppressedFolders.TryRemove(parentFolder, out _);
             }
 
             _pendingFiles[fullPath] = rootId;
