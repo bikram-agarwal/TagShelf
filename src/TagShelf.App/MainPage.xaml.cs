@@ -108,6 +108,7 @@ public sealed partial class MainPage : Page
         InitializeComponent();
         ApplyLocalizedContextMenuText();
         ViewModel = new MainViewModel(DispatcherQueue);
+        ViewModel.ConfirmFragmentedMp4WriteAsync = ConfirmFragmentedMp4WriteAsync;
 
         MediaItemViewModel.FreeDroppedThumbnail = QueueThumbnailFree;
 
@@ -655,6 +656,12 @@ public sealed partial class MainPage : Page
         bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         if (!ctrlDown) FolderTreeView.SelectedItem = null;
         ViewModel.SelectUntagged(combine: ctrlDown);
+    }
+
+    private void FileIssuesButton_Click(object sender, RoutedEventArgs args)
+    {
+        FolderTreeView.SelectedItem = null;
+        ViewModel.SelectFileIssues();
     }
 
     private void ToggleTagSort_Click(object sender, RoutedEventArgs args) => ViewModel.ToggleTagSortOrder();
@@ -1275,6 +1282,56 @@ public sealed partial class MainPage : Page
         return await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary;
     }
 
+    private async Task<bool> ConfirmFragmentedMp4WriteAsync(IReadOnlyList<MediaItemViewModel> fragmentedTargets)
+    {
+        bool hasFfmpeg = TagShelf.Core.Metadata.MediaFileHealthService.FindFfmpegPath() is not null;
+        bool isSingle = fragmentedTargets.Count == 1;
+        string title = isSingle ? "Fragmented MP4 detected" : $"{fragmentedTargets.Count} fragmented MP4s detected";
+
+        if (hasFfmpeg)
+        {
+            string message = isSingle
+                ? $"\"{fragmentedTargets[0].FileName}\" is a fragmented MP4 (DASH/fMP4), so Windows Explorer cannot read or edit its tags.\n\nConvert it losslessly to a standard MP4 using FFmpeg first?"
+                : $"{fragmentedTargets.Count} selected files are fragmented MP4s (DASH/fMP4), so Windows Explorer cannot read or edit their tags.\n\nConvert them losslessly to standard MP4s using FFmpeg first?";
+
+            var dialog = CreateAppDialog(
+                title: title,
+                content: message,
+                primaryButtonText: "Convert & Save",
+                closeButtonText: Strings.CommonCancel,
+                defaultButton: ContentDialogButton.Primary);
+            dialog.SecondaryButtonText = "Save via XMP only";
+
+            var result = await ShowDialogWithScrimAsync(dialog);
+            if (result == ContentDialogResult.Primary)
+            {
+                var (convertedCount, failures) = await ViewModel.RemuxFragmentedMp4sAsync(fragmentedTargets);
+                if (failures.Count > 0)
+                {
+                    ViewModel.StatusMessage = $"Converted {convertedCount}/{fragmentedTargets.Count} MP4(s); {failures.Count} failed ({failures[0].Error}).";
+                }
+                return true;
+            }
+
+            return result == ContentDialogResult.Secondary;
+        }
+        else
+        {
+            string message = isSingle
+                ? $"\"{fragmentedTargets[0].FileName}\" is a fragmented MP4 (DASH/fMP4), so Windows Explorer cannot read or edit its tags.\n\nInstall ffmpeg.exe on PATH to convert it losslessly, or save via XMP (visible in TagShelf only)."
+                : $"{fragmentedTargets.Count} selected files are fragmented MP4s (DASH/fMP4), so Windows Explorer cannot read or edit their tags.\n\nInstall ffmpeg.exe on PATH to convert them losslessly, or save via XMP (visible in TagShelf only).";
+
+            var dialog = CreateAppDialog(
+                title: title,
+                content: message,
+                primaryButtonText: "Save via XMP only",
+                closeButtonText: Strings.CommonCancel,
+                defaultButton: ContentDialogButton.Primary);
+
+            return await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary;
+        }
+    }
+
     private void NavigateGroupedSelection(VirtualKey key)
     {
         var current = ViewModel.PrimarySelectedItem;
@@ -1373,11 +1430,39 @@ public sealed partial class MainPage : Page
         }
     }
 
+    /// <summary>The group's tile repeater that is showing (bound to its items), or null when the group is collapsed.</summary>
     private ItemsRepeater? FindInnerRepeaterForGroup(int allGroupIndex)
     {
         if (allGroupIndex < 0) return null;
         var container = GroupedSectionsRepeater.TryGetElement(allGroupIndex);
-        return container is null ? null : FindFirstDescendant<ItemsRepeater>(container);
+        return container is null ? null : GroupTileRepeaters(container).FirstOrDefault(repeater => repeater.ItemsSource is not null);
+    }
+
+    /// <summary>The tile repeaters (one per layout family) inside a group element of <see cref="GroupedSectionsRepeater"/>.</summary>
+    private static IEnumerable<ItemsRepeater> GroupTileRepeaters(DependencyObject groupElement)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(groupElement);
+        for (int index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(groupElement, index);
+            if (child is ItemsRepeater repeater)
+            {
+                yield return repeater;   // its own children are tiles
+                continue;
+            }
+            foreach (var nested in GroupTileRepeaters(child)) yield return nested;
+        }
+    }
+
+    // A group element the outer repeater lets go of (its group was filtered away, or the groups were rebuilt) goes to its pool
+    // with its tile repeaters still bound, where nothing lays them out: their tiles, and the thumbnails, would stay. Unbinding
+    // them clears the tiles now; when the element is used again its x:Bind binds them to its new group.
+    private void GroupedSectionsRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        foreach (var tiles in GroupTileRepeaters(args.Element))
+        {
+            tiles.ItemsSource = null;
+        }
     }
 
     private int GetExactColumnCount(ItemsRepeater? repeater)
@@ -4382,15 +4467,88 @@ public sealed partial class MainPage : Page
 
         if (sender is MenuFlyout flyout)
         {
+            var targets = GetContextTargets();
+            var flaggedCount = targets.Count(item => item.HasFileIssue);
+            if (ContextFixFileIssueMenuItem is not null)
+            {
+                ContextFixFileIssueMenuItem.Visibility = flaggedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+                ContextFixFileIssueMenuItem.Text = flaggedCount > 1
+                    ? $"Fix {flaggedCount} file issues…"
+                    : "Fix file issue…";
+            }
+
             var openWithSubmenu = flyout.Items
                 .OfType<MenuFlyoutSubItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag as string, "OpenWithSubmenu", StringComparison.Ordinal));
 
             if (openWithSubmenu is not null)
             {
-                var targets = GetContextTargets();
                 PopulateOpenWithSubmenu(openWithSubmenu, targets, _contextMenuTarget);
             }
+        }
+    }
+
+    private async void ContextFixFileIssue_Click(object sender, RoutedEventArgs args)
+    {
+        var flagged = GetContextTargets().Where(item => item.HasFileIssue).ToList();
+        await PromptAndFixFileIssuesAsync(flagged);
+    }
+
+    private async void FileIssueBadge_Tapped(object sender, TappedRoutedEventArgs args)
+    {
+        args.Handled = true;
+        if (sender is FrameworkElement { DataContext: MediaItemViewModel item } && item.HasFileIssue)
+        {
+            await PromptAndFixFileIssuesAsync(new[] { item });
+        }
+    }
+
+    private async Task PromptAndFixFileIssuesAsync(IReadOnlyList<MediaItemViewModel> flagged)
+    {
+        if (flagged.Count == 0) return;
+
+        int fmp4Count = flagged.Count(item => item.FileIssue == MediaFileIssue.FragmentedMp4);
+        int jpegXmpCount = flagged.Count(item => item.FileIssue == MediaFileIssue.MalformedJpegXmp);
+        int wrongExtCount = flagged.Count(item => item.FileIssue == MediaFileIssue.WrongExtension);
+
+        bool hasFfmpeg = TagShelf.Core.Metadata.MediaFileHealthService.FindFfmpegPath() is not null;
+        if (fmp4Count > 0 && !hasFfmpeg)
+        {
+            var noFfmpegDialog = CreateAppDialog(
+                title: "FFmpeg required",
+                content: "Converting fragmented MP4s to standard MP4s requires ffmpeg.exe on PATH.",
+                closeButtonText: Strings.CommonClose,
+                defaultButton: ContentDialogButton.Close);
+            await ShowDialogWithScrimAsync(noFfmpegDialog);
+            flagged = flagged.Where(item => item.FileIssue != MediaFileIssue.FragmentedMp4).ToList();
+            if (flagged.Count == 0) return;
+            fmp4Count = 0;
+        }
+
+        var lines = new List<string>();
+        if (fmp4Count > 0)
+        {
+            lines.Add($"- Convert {fmp4Count} fragmented MP4(s) losslessly to standard MP4 via FFmpeg (preserving any existing XMP tags/ratings).");
+        }
+        if (jpegXmpCount > 0)
+        {
+            lines.Add($"- Repair malformed multi-root XMP metadata in {jpegXmpCount} JPEG(s).");
+        }
+        if (wrongExtCount > 0)
+        {
+            lines.Add($"- Rename {wrongExtCount} WebM video(s) with wrong extension to .webm.");
+        }
+
+        var dialog = CreateAppDialog(
+            title: flagged.Count == 1 ? $"Fix \"{flagged[0].FileName}\"?" : $"Fix {flagged.Count} file issues?",
+            content: string.Join("\n", lines),
+            primaryButtonText: "Fix",
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Primary);
+
+        if (await ShowDialogWithScrimAsync(dialog) == ContentDialogResult.Primary)
+        {
+            await ViewModel.FixFileIssuesAsync(flagged);
         }
     }
 
@@ -5974,6 +6132,15 @@ public sealed partial class MainPage : Page
             StyleTab(settingsTabBtn, tabIndex == 1);
             StyleTab(helpTabBtn, tabIndex == 2);
             StyleTab(aboutTabBtn, tabIndex == 3);
+            ApplyLibraryScanButton();
+        }
+
+        void ApplyLibraryScanButton()
+        {
+            if (settingsDialog is null) return;
+            bool onLibraryTab = currentTabIndex == 0;
+            settingsDialog.PrimaryButtonText = onLibraryTab ? Strings.LibraryScanFileIssues : string.Empty;
+            settingsDialog.IsPrimaryButtonEnabled = onLibraryTab && ViewModel.IsNotScanning;
         }
 
         void RebuildDialogTabs()
@@ -6055,13 +6222,21 @@ public sealed partial class MainPage : Page
         rootGrid.Children.Add(tabStripBorder);
         rootGrid.Children.Add(contentHost);
 
+        bool scanFileIssues = false;
         settingsDialog = CreateAppDialog(
             content: rootGrid,
             closeButtonText: Strings.CommonClose,
             defaultButton: ContentDialogButton.Close,
             maxWidth: 660.0);
+        settingsDialog.PrimaryButtonClick += (_, _) => scanFileIssues = true;
+        ApplyLibraryScanButton();
 
         await ShowDialogWithScrimAsync(settingsDialog, dismissOnOutsideClick: true);
+
+        if (scanFileIssues)
+        {
+            await ViewModel.ScanFileIssuesAsync();
+        }
 
         if (openDiagnosticsAfterClose)
         {

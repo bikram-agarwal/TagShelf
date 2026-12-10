@@ -138,6 +138,19 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public string ExtensionLabel => Model.Extension.TrimStart('.').ToUpperInvariant();
     public bool IsVideo => Model.Kind == MediaKind.Video;
     public bool IsCloudOnly => Model.IsCloudOnly;
+    public MediaFileIssue FileIssue => Model.FileIssue;
+    public bool HasFileIssue => Model.FileIssue != MediaFileIssue.None;
+    public string FileIssueTooltip => Model.FileIssueDetail ?? string.Empty;
+
+    public void SetFileIssue(MediaFileIssue issue, string? detail)
+    {
+        if (Model.FileIssue == issue && string.Equals(Model.FileIssueDetail, detail, StringComparison.Ordinal)) return;
+        Model.FileIssue = issue;
+        Model.FileIssueDetail = detail;
+        OnPropertyChanged(nameof(FileIssue));
+        OnPropertyChanged(nameof(HasFileIssue));
+        OnPropertyChanged(nameof(FileIssueTooltip));
+    }
     public int Rating => Model.Rating;
     public bool HasRating => Model.Rating > 0;
     public string RatingStarsText => Model.Rating > 0 ? new string('★', Model.Rating) : string.Empty;
@@ -546,6 +559,15 @@ public sealed class MediaGroup : ObservableObject
     }
 
     public void ToggleExpanded() => IsExpanded = !IsExpanded;
+
+    /// <summary>
+    /// What one of the group's two tile repeaters (uniform grid, justified / masonry) is bound to: the items while the group
+    /// is expanded and that repeater's layout is the one in use, otherwise nothing. A hidden repeater is never laid out, so it
+    /// never lets its tiles go: a collapsed group (or the repeater of the other layout) kept every tile it had, and with them
+    /// their decoded thumbnails, for as long as the app ran. Unbinding it clears them like a scroll does.
+    /// </summary>
+    public BulkObservableCollection<MediaItemViewModel>? ItemsWhenShown(bool isExpanded, bool layoutInUse) =>
+        isExpanded && layoutInUse ? Items : null;
 }
 
 public sealed class FolderTreeNode : ObservableObject

@@ -95,7 +95,9 @@ public sealed class LibraryDatabase : IDisposable
                     Height INTEGER NOT NULL DEFAULT 0,
                     DurationSeconds REAL NOT NULL DEFAULT 0,
                     IsCloudOnly INTEGER NOT NULL DEFAULT 0,
-                    Rating INTEGER NOT NULL DEFAULT 0
+                    Rating INTEGER NOT NULL DEFAULT 0,
+                    FileIssue INTEGER NOT NULL DEFAULT 0,
+                    FileIssueDetail TEXT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS IX_MediaFiles_RootFolderId ON MediaFiles(RootFolderId);
@@ -125,6 +127,8 @@ public sealed class LibraryDatabase : IDisposable
             // Safe migrations for existing databases
             EnsureColumnExists(connection, "MediaFiles", "Rating", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "MediaFiles", "CreationTimeUtc", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(connection, "MediaFiles", "FileIssue", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(connection, "MediaFiles", "FileIssueDetail", "TEXT NULL");
 
             using var indexCmd = connection.CreateCommand();
             indexCmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_MediaFiles_Rating ON MediaFiles(Rating);";
@@ -950,6 +954,14 @@ public sealed class LibraryDatabase : IDisposable
         return (0, 0);
     }
 
+    public int GetFileIssuesCount()
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM MediaFiles WHERE FileIssue != 0;";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
     public List<MediaItem> QueryMedia(
         IReadOnlyList<string>? requiredTags = null,
         bool untaggedOnly = false,
@@ -960,7 +972,8 @@ public sealed class LibraryDatabase : IDisposable
         MediaKind? kindFilter = null,
         MediaSortField sortField = MediaSortField.Name,
         bool sortDescending = false,
-        IReadOnlyCollection<string>? onlyPaths = null)
+        IReadOnlyCollection<string>? onlyPaths = null,
+        bool fileIssuesOnly = false)
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
@@ -987,6 +1000,11 @@ public sealed class LibraryDatabase : IDisposable
                 chunks.Add($"m.FilePath IN ({string.Join(", ", names)})");
             }
             whereClauses.Add("(" + string.Join(" OR ", chunks) + ")");
+        }
+
+        if (fileIssuesOnly)
+        {
+            whereClauses.Add("m.FileIssue != 0");
         }
 
         if (untaggedOnly)
@@ -1067,7 +1085,8 @@ public sealed class LibraryDatabase : IDisposable
                    (SELECT GROUP_CONCAT(t.Name, char(31))
                     FROM FileTags ft
                     INNER JOIN Tags t ON t.Id = ft.TagId
-                    WHERE ft.MediaFileId = m.Id) AS TagList
+                    WHERE ft.MediaFileId = m.Id) AS TagList,
+                   m.FileIssue, m.FileIssueDetail
             FROM MediaFiles m
             {whereSql}
             {orderSql};
@@ -1102,11 +1121,63 @@ public sealed class LibraryDatabase : IDisposable
                 DurationSeconds = reader.GetDouble(12),
                 IsCloudOnly = reader.GetInt32(13) != 0,
                 Rating = reader.GetInt32(14),
-                Tags = tags
+                Tags = tags,
+                FileIssue = (MediaFileIssue)reader.GetInt32(16),
+                FileIssueDetail = reader.IsDBNull(17) ? null : reader.GetString(17)
             });
         }
 
         return results;
+    }
+
+    public void UpdateFileIssue(string filePath, MediaFileIssue issue, string? detail)
+        => UpdateFileIssues([new FileIssueRecord(filePath, false, issue, detail)]);
+
+    public List<FileIssueRecord> GetFileIssueRecords()
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT FilePath, IsCloudOnly, FileIssue, FileIssueDetail FROM MediaFiles;";
+
+        var records = new List<FileIssueRecord>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            records.Add(new FileIssueRecord(
+                reader.GetString(0),
+                reader.GetInt32(1) != 0,
+                (MediaFileIssue)reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
+        }
+
+        return records;
+    }
+
+    public void UpdateFileIssues(IReadOnlyList<FileIssueRecord> updates)
+    {
+        if (updates.Count == 0) return;
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "UPDATE MediaFiles SET FileIssue = $issue, FileIssueDetail = $detail WHERE FilePath = $path;";
+            var issueParameter = command.Parameters.Add("$issue", SqliteType.Integer);
+            var detailParameter = command.Parameters.Add("$detail", SqliteType.Text);
+            var pathParameter = command.Parameters.Add("$path", SqliteType.Text);
+
+            foreach (var update in updates)
+            {
+                issueParameter.Value = (int)update.Issue;
+                detailParameter.Value = update.Detail is null ? DBNull.Value : update.Detail;
+                pathParameter.Value = update.FilePath;
+                command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
     }
 
     private static void UpsertMediaItemInternal(SqliteConnection connection, SqliteTransaction transaction, MediaItem item)
@@ -1116,10 +1187,10 @@ public sealed class LibraryDatabase : IDisposable
         command.CommandText = """
             INSERT INTO MediaFiles(
                 RootFolderId, FilePath, FileName, Extension, Kind, FileSizeBytes,
-                CreationTimeUtc, LastWriteTimeUtc, DateTakenUtc, Width, Height, DurationSeconds, IsCloudOnly, Rating)
+                CreationTimeUtc, LastWriteTimeUtc, DateTakenUtc, Width, Height, DurationSeconds, IsCloudOnly, Rating, FileIssue, FileIssueDetail)
             VALUES(
                 $rootId, $path, $name, $ext, $kind, $size,
-                $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating)
+                $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating, $issue, $issueDetail)
             ON CONFLICT(FilePath) DO UPDATE SET
                 RootFolderId = excluded.RootFolderId,
                 FilePath = excluded.FilePath,
@@ -1134,7 +1205,9 @@ public sealed class LibraryDatabase : IDisposable
                 Height = excluded.Height,
                 DurationSeconds = excluded.DurationSeconds,
                 IsCloudOnly = excluded.IsCloudOnly,
-                Rating = excluded.Rating
+                Rating = excluded.Rating,
+                FileIssue = excluded.FileIssue,
+                FileIssueDetail = excluded.FileIssueDetail
             RETURNING Id;
             """;
         command.Parameters.AddWithValue("$rootId", item.RootFolderId);
@@ -1151,6 +1224,8 @@ public sealed class LibraryDatabase : IDisposable
         command.Parameters.AddWithValue("$dur", item.DurationSeconds);
         command.Parameters.AddWithValue("$cloud", item.IsCloudOnly ? 1 : 0);
         command.Parameters.AddWithValue("$rating", Math.Clamp(item.Rating, 0, 5));
+        command.Parameters.AddWithValue("$issue", (int)item.FileIssue);
+        command.Parameters.AddWithValue("$issueDetail", item.FileIssueDetail is null ? DBNull.Value : item.FileIssueDetail);
 
         long mediaFileId = Convert.ToInt64(command.ExecuteScalar());
         item.Id = mediaFileId;

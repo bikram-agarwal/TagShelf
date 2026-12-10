@@ -65,6 +65,7 @@ public sealed class LibraryScanner
         var info = new FileInfo(filePath);
         bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(info.Attributes);
         var metadata = _metadataService.ReadMetadata(filePath, isCloudOnly);
+        var (fileIssue, fileIssueDetail) = MediaFileHealthService.Inspect(filePath, isCloudOnly);
 
         var item = new MediaItem
         {
@@ -82,7 +83,9 @@ public sealed class LibraryScanner
             DurationSeconds = metadata.DurationSeconds,
             IsCloudOnly = isCloudOnly,
             Rating = metadata.Rating,
-            Tags = metadata.Tags.ToList()
+            Tags = metadata.Tags.ToList(),
+            FileIssue = fileIssue,
+            FileIssueDetail = fileIssueDetail
         };
 
         _database.UpsertMediaBatch([item]);
@@ -138,6 +141,7 @@ public sealed class LibraryScanner
         }
 
         var extension = info.Extension.ToLowerInvariant();
+        var (fileIssue, fileIssueDetail) = MediaFileHealthService.Inspect(info.FullName, isCloudOnly);
         return new MediaItem
         {
             RootFolderId = rootFolderId,
@@ -154,7 +158,9 @@ public sealed class LibraryScanner
             DurationSeconds = metadata.DurationSeconds,
             IsCloudOnly = isCloudOnly,
             Rating = metadata.Rating,
-            Tags = metadata.Tags.ToList()
+            Tags = metadata.Tags.ToList(),
+            FileIssue = fileIssue,
+            FileIssueDetail = fileIssueDetail
         };
     }
 

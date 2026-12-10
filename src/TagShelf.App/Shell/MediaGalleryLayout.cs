@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using TagShelf.App.ViewModels;
 using Windows.Foundation;
 
@@ -99,6 +100,32 @@ internal static class RealizationBand
 }
 
 /// <summary>
+/// What the custom virtualizing layouts do with their tiles when the repeater's items change wholesale (a Reset).
+/// </summary>
+internal static class RealizedTiles
+{
+    /// <summary>
+    /// Lets go of the tiles the layout realized last. An ItemsRepeater whose ItemsSource is replaced (or set to null) only
+    /// tells its layout and leaves the old tiles where they are until its next measure, and a hidden repeater is never
+    /// measured: a collapsed group, or a group element sitting in the outer repeater's pool, kept every tile it had (with
+    /// its thumbnail) for as long as the app ran, and a tile reused for the same index after a swap kept showing the old
+    /// item. Built-in layouts recycle their elements here; so do these. A Reset of the collection itself has already
+    /// cleared them in the repeater, so only tiles it still counts as realized are recycled (twice would corrupt its pool).
+    /// </summary>
+    public static void Recycle(VirtualizingLayoutContext context, List<(int Index, UIElement Element)> realized)
+    {
+        foreach (var (_, element) in realized)
+        {
+            if (VisualTreeHelper.GetParent(element) is ItemsRepeater repeater && repeater.GetElementIndex(element) >= 0)
+            {
+                context.RecycleElement(element);
+            }
+        }
+        realized.Clear();
+    }
+}
+
+/// <summary>
 /// Deterministic virtualizing uniform grid layout for grouped Card/Tile sections hosted inside
 /// <see cref="NonVirtualizingStackLayout"/>. Replaces WinUI 3's <see cref="UniformGridLayout"/>, whose
 /// scroll-anchoring and size-estimation updates inside nested repeaters cause two-stage mouse-wheel resistance.
@@ -190,7 +217,8 @@ public sealed class UniformVirtualizingGridLayout : VirtualizingLayout
     {
         if (context.LayoutState is UniformState state)
         {
-            state.Realized.Clear();
+            if (args.Action == NotifyCollectionChangedAction.Reset) RealizedTiles.Recycle(context, state.Realized);
+            else state.Realized.Clear();
         }
         InvalidateMeasure();
     }
@@ -359,7 +387,8 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
         if (context.LayoutState is LayoutState state)
         {
             state.IsDirty = true;
-            state.Realized.Clear();
+            if (args.Action == NotifyCollectionChangedAction.Reset) RealizedTiles.Recycle(context, state.Realized);
+            else state.Realized.Clear();
         }
         InvalidateMeasure();
     }

@@ -703,4 +703,92 @@ public sealed class TagShelfCoreTests : IDisposable
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, 16, 16, 96, 96, pixels);
         await encoder.FlushAsync();
     }
+
+    [Fact]
+    public void NativeXmp_RepairsMultiRootJpegXmpAndPreservesTags()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"TagShelf_MultiXmp_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string jpgPath = Path.Combine(tempDir, "multi_xmp.jpg");
+            string packet1 =
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" +
+                "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
+                "<dc:subject><rdf:Bag><rdf:li>alpha</rdf:li></rdf:Bag></dc:subject>" +
+                "</rdf:Description></rdf:RDF></x:xmpmeta>";
+            string packet2 =
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" +
+                "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
+                "<dc:subject><rdf:Bag><rdf:li>beta</rdf:li></rdf:Bag></dc:subject>" +
+                "</rdf:Description></rdf:RDF></x:xmpmeta>";
+
+            byte[] xmpHeader = System.Text.Encoding.ASCII.GetBytes("http://ns.adobe.com/xap/1.0/\0");
+            byte[] xmpBody = System.Text.Encoding.UTF8.GetBytes(packet1 + packet2);
+            int app1Len = 2 + xmpHeader.Length + xmpBody.Length;
+
+            using (var stream = File.Create(jpgPath))
+            {
+                stream.Write([0xFF, 0xD8, 0xFF, 0xE1, (byte)(app1Len >> 8), (byte)(app1Len & 0xFF)]);
+                stream.Write(xmpHeader);
+                stream.Write(xmpBody);
+                stream.Write([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xD9]);
+            }
+
+            var (issueBefore, _) = MediaFileHealthService.Inspect(jpgPath, isCloudOnly: false);
+            Assert.Equal(MediaFileIssue.MalformedJpegXmp, issueBefore);
+
+            var service = new NativeXmpMetadataService();
+            Assert.True(service.TryReadXmpMetadata(jpgPath, out var readTags, out _));
+            Assert.Contains("alpha", readTags);
+            Assert.Contains("beta", readTags);
+
+            service.WriteTags(jpgPath, ["alpha", "beta", "gamma"], preserveDateModified: false);
+
+            var (issueAfter, _) = MediaFileHealthService.Inspect(jpgPath, isCloudOnly: false);
+            Assert.Equal(MediaFileIssue.None, issueAfter);
+
+            Assert.True(service.TryReadXmpMetadata(jpgPath, out var updatedTags, out _));
+            Assert.Contains("gamma", updatedTags);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MediaFileHealthService_DetectsFragmentedMp4AndWrongExtension()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"TagShelf_Health_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // Fragmented MP4: ftyp + moov(mvex)
+            string fmp4Path = Path.Combine(tempDir, "frag.mp4");
+            using (var stream = File.Create(fmp4Path))
+            {
+                // ftyp (16 bytes)
+                stream.Write([0x00, 0x00, 0x00, 0x10, (byte)'f', (byte)'t', (byte)'y', (byte)'p',
+                              (byte)'i', (byte)'s', (byte)'o', (byte)'5', 0, 0, 0, 0]);
+                // moov (16 bytes) containing mvex (8 bytes)
+                stream.Write([0x00, 0x00, 0x00, 0x10, (byte)'m', (byte)'o', (byte)'o', (byte)'v',
+                              0x00, 0x00, 0x00, 0x08, (byte)'m', (byte)'v', (byte)'e', (byte)'x']);
+            }
+
+            var (fmp4Issue, _) = MediaFileHealthService.Inspect(fmp4Path, isCloudOnly: false);
+            Assert.Equal(MediaFileIssue.FragmentedMp4, fmp4Issue);
+            Assert.Equal(MediaFileIssue.None, MediaFileHealthService.Inspect(fmp4Path, isCloudOnly: true).Issue);
+
+            // WebM saved as .mp4
+            string webmAsMp4Path = Path.Combine(tempDir, "wrong.mp4");
+            File.WriteAllBytes(webmAsMp4Path, [0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0xF7, 0x81]);
+            var (wrongExtIssue, _) = MediaFileHealthService.Inspect(webmAsMp4Path, isCloudOnly: false);
+            Assert.Equal(MediaFileIssue.WrongExtension, wrongExtIssue);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

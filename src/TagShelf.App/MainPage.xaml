@@ -61,6 +61,9 @@
                 <MenuFlyoutItem x:Name="ContextClearRatingMenuItem" Click="ContextSetRating_Click" Tag="0" />
             </MenuFlyoutSubItem>
             <MenuFlyoutSeparator />
+            <MenuFlyoutItem x:Name="ContextFixFileIssueMenuItem" Text="Fix file issue…" Click="ContextFixFileIssue_Click" Visibility="Collapsed">
+                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7BA;" Foreground="#D89614" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
             <MenuFlyoutItem x:Name="ContextRenameMenuItem" Click="ContextRename_Click">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
@@ -144,13 +147,21 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- OneDrive cloud-only badge -->
-                        <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                                Background="#AA000000" CornerRadius="4" Padding="4,2"
-                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
-                                ToolTipService.ToolTip="{res:Loc Key=TooltipOneDriveOnlineOnly}">
-                            <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
-                        </Border>
+                        <!-- Top-left status badges (OneDrive cloud-only + file health warning) -->
+                        <StackPanel Orientation="Horizontal" Spacing="4"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6">
+                            <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                    Background="#AA000000" CornerRadius="4" Padding="4,2"
+                                    ToolTipService.ToolTip="{res:Loc Key=TooltipOneDriveOnlineOnly}">
+                                <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
+                            </Border>
+                            <Border Visibility="{x:Bind HasFileIssue, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                    Background="#CC8A5A00" CornerRadius="4" Padding="4,2"
+                                    Tapped="FileIssueBadge_Tapped"
+                                    ToolTipService.ToolTip="{x:Bind FileIssueTooltip, Mode=OneWay}">
+                                <FontIcon Glyph="&#xE7BA;" FontSize="11" Foreground="#FFF4CE" />
+                            </Border>
+                        </StackPanel>
 
                         <!-- Active sort-field value badge (Date, Size, Dimension, Duration) -->
                         <Border Visibility="{x:Bind HasSortValue, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
@@ -238,13 +249,21 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- OneDrive cloud-only badge -->
-                    <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                            Background="#AA000000" CornerRadius="4" Padding="4,2"
-                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
-                            ToolTipService.ToolTip="{res:Loc Key=TooltipOneDriveOnlineOnly}">
-                        <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
-                    </Border>
+                    <!-- Top-left status badges (OneDrive cloud-only + file health warning) -->
+                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6">
+                        <Border Visibility="{x:Bind IsCloudOnly, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                Background="#AA000000" CornerRadius="4" Padding="4,2"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipOneDriveOnlineOnly}">
+                            <FontIcon Glyph="&#xE753;" FontSize="11" Foreground="White" />
+                        </Border>
+                        <Border Visibility="{x:Bind HasFileIssue, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                Background="#CC8A5A00" CornerRadius="4" Padding="4,2"
+                                Tapped="FileIssueBadge_Tapped"
+                                ToolTipService.ToolTip="{x:Bind FileIssueTooltip, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE7BA;" FontSize="11" Foreground="#FFF4CE" />
+                        </Border>
+                    </StackPanel>
 
                     <!-- Active sort-field value badge -->
                     <Border Visibility="{x:Bind HasSortValue, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
@@ -372,6 +391,25 @@
                                         <TextBlock Text="{res:Loc Key=SidebarUntagged}" Style="{StaticResource BodyTextBlockStyle}" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.UntaggedCount, Mode=OneWay}"
+                                               VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.85" />
+                                </Grid>
+                            </Button>
+
+                            <Button Click="FileIssuesButton_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    Visibility="{x:Bind ViewModel.ShowFileIssuesShortcut, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                    Style="{StaticResource SubtleButtonStyle}" Padding="10,8" CornerRadius="6"
+                                    Background="{x:Bind ViewModel.IsFileIssuesSelected, Mode=OneWay, Converter={StaticResource SelectedRowBackground}}"
+                                    Foreground="{x:Bind ViewModel.IsFileIssuesSelected, Mode=OneWay, Converter={StaticResource SelectedRowForeground}}">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE7BA;" FontSize="15" Foreground="#D89614" />
+                                        <TextBlock Text="File issues" Style="{StaticResource BodyTextBlockStyle}" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.FileIssuesCount, Mode=OneWay}"
                                                VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.85" />
                                 </Grid>
                             </Button>
@@ -544,6 +582,7 @@
                                 </Grid>
 
                                 <TreeView x:Name="FolderTreeView" Grid.Row="1"
+                                          Margin="-12,0,0,0"
                                           ItemsSource="{x:Bind ViewModel.FolderTreeRoots, Mode=OneWay}"
                                           SelectionMode="Single"
                                           ItemInvoked="FolderTreeView_ItemInvoked">
@@ -871,7 +910,8 @@
                               SizeChanged="GroupedMediaScrollViewer_SizeChanged"
                               Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsGroupedGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <ItemsRepeater x:Name="GroupedSectionsRepeater" ItemsSource="{x:Bind ViewModel.GroupedMediaItems, Mode=OneWay}">
+                    <ItemsRepeater x:Name="GroupedSectionsRepeater" ItemsSource="{x:Bind ViewModel.GroupedMediaItems, Mode=OneWay}"
+                                   ElementClearing="GroupedSectionsRepeater_ElementClearing">
                         <ItemsRepeater.Layout>
                             <shell:NonVirtualizingStackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -898,7 +938,9 @@
                                     </Button>
 
                                     <Grid Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                                        <ItemsRepeater ItemsSource="{x:Bind Items}"
+                                        <!-- Bound only while shown (see MediaGroup.ItemsWhenShown); the Tag says which layout it is for. -->
+                                        <ItemsRepeater ItemsSource="{x:Bind ItemsWhenShown(IsExpanded, Sizing.IsUniformLayout), Mode=OneWay}"
+                                                       Tag="UniformTiles"
                                                        ItemTemplate="{StaticResource MediaTileTemplate}"
                                                        ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
                                                        Visibility="{x:Bind Sizing.IsUniformLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
@@ -909,7 +951,8 @@
                                             </ItemsRepeater.Layout>
                                         </ItemsRepeater>
 
-                                        <ItemsRepeater ItemsSource="{x:Bind Items}"
+                                        <ItemsRepeater ItemsSource="{x:Bind ItemsWhenShown(IsExpanded, Sizing.IsGeometryLayout), Mode=OneWay}"
+                                                       Tag="GeometryTiles"
                                                        ItemTemplate="{StaticResource GeometryMediaTileTemplate}"
                                                        ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
                                                        Margin="4,4,4,4"

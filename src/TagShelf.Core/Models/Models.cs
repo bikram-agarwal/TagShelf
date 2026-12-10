@@ -6,6 +6,16 @@ public enum MediaKind
     Video = 1
 }
 
+public enum MediaFileIssue
+{
+    None = 0,
+    FragmentedMp4 = 1,
+    WrongExtension = 2,
+    MalformedJpegXmp = 3
+}
+
+public readonly record struct FileIssueRecord(string FilePath, bool IsCloudOnly, MediaFileIssue Issue, string? Detail);
+
 public sealed class MediaItem
 {
     public long Id { get; set; }
@@ -24,6 +34,8 @@ public sealed class MediaItem
     public bool IsCloudOnly { get; set; }
     public int Rating { get; set; } // 0 = Unrated, 1..5 = Stars
     public List<string> Tags { get; set; } = [];
+    public MediaFileIssue FileIssue { get; set; }
+    public string? FileIssueDetail { get; set; }
 
     public string FolderPath => Path.GetDirectoryName(FilePath) ?? string.Empty;
 }

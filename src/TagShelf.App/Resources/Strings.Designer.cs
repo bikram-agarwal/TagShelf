@@ -169,6 +169,10 @@ public static class Strings
     public static string StatusScanningFolders => Get(nameof(StatusScanningFolders));
     public static string StatusScanningFolderProgressFormat => Get(nameof(StatusScanningFolderProgressFormat));
     public static string StatusScanningFolderFormat => Get(nameof(StatusScanningFolderFormat));
+    public static string StatusScanningFileIssues => Get(nameof(StatusScanningFileIssues));
+    public static string StatusScanningFileIssuesProgressFormat => Get(nameof(StatusScanningFileIssuesProgressFormat));
+    public static string StatusFileIssueScanDoneFormat => Get(nameof(StatusFileIssueScanDoneFormat));
+    public static string StatusFileIssueScanDoneSkippedFormat => Get(nameof(StatusFileIssueScanDoneSkippedFormat));
     public static string StatusLibraryUpToDateFormat => Get(nameof(StatusLibraryUpToDateFormat));
     public static string StatusScanCancelled => Get(nameof(StatusScanCancelled));
     public static string StatusScanFailedFormat => Get(nameof(StatusScanFailedFormat));
@@ -272,6 +276,7 @@ public static class Strings
     public static string LibraryAddFolder => Get(nameof(LibraryAddFolder));
     public static string LibraryEmptyHint => Get(nameof(LibraryEmptyHint));
     public static string LibraryFolderCountFormat => Get(nameof(LibraryFolderCountFormat));
+    public static string LibraryScanFileIssues => Get(nameof(LibraryScanFileIssues));
     public static string SettingsSectionStartupBrowsing => Get(nameof(SettingsSectionStartupBrowsing));
     public static string SettingsRememberSessionTitle => Get(nameof(SettingsRememberSessionTitle));
     public static string SettingsRememberSessionOn => Get(nameof(SettingsRememberSessionOn));

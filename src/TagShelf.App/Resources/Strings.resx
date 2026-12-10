@@ -519,6 +519,18 @@ Open Microsoft's official download page now?</value>
   <data name="StatusScanningFolderFormat" xml:space="preserve">
     <value>Scanning {0}…</value>
   </data>
+  <data name="StatusScanningFileIssues" xml:space="preserve">
+    <value>Checking files for issues…</value>
+  </data>
+  <data name="StatusScanningFileIssuesProgressFormat" xml:space="preserve">
+    <value>Checking files for issues: {0:N0} / {1:N0}</value>
+  </data>
+  <data name="StatusFileIssueScanDoneFormat" xml:space="preserve">
+    <value>File issue scan finished. {0:N0} files checked, {1:N0} with issues.</value>
+  </data>
+  <data name="StatusFileIssueScanDoneSkippedFormat" xml:space="preserve">
+    <value>File issue scan finished. {0:N0} files checked, {1:N0} with issues. {2:N0} online-only files skipped.</value>
+  </data>
   <data name="StatusLibraryUpToDateFormat" xml:space="preserve">
     <value>Library up to date ({0:N0} items, {1:N0} tags)</value>
   </data>
@@ -835,6 +847,9 @@ Open Microsoft's official download page now?</value>
   </data>
   <data name="LibraryFolderCountFormat" xml:space="preserve">
     <value>{0} ({1:N0} items)</value>
+  </data>
+  <data name="LibraryScanFileIssues" xml:space="preserve">
+    <value>Scan for file issues</value>
   </data>
   <data name="SettingsSectionStartupBrowsing" xml:space="preserve">
     <value>Startup &amp; Browsing</value>

@@ -323,22 +323,27 @@ public sealed class NativeXmpMetadataService
         try
         {
             var text = Encoding.UTF8.GetString(xmpBytes).Trim('\0', ' ', '\t', '\r', '\n', '\uFEFF');
-            int startIdx = text.IndexOf("<x:xmpmeta", StringComparison.OrdinalIgnoreCase);
-            if (startIdx < 0) startIdx = text.IndexOf("<rdf:RDF", StringComparison.OrdinalIgnoreCase);
-            if (startIdx < 0) return null;
 
-            int endIdx = text.LastIndexOf("</x:xmpmeta>", StringComparison.OrdinalIgnoreCase);
-            if (endIdx >= 0)
+            // Some JPEGs (e.g. older Getty / Photoshop CS3 workflows) have multiple concatenated
+            // <x:xmpmeta>...</x:xmpmeta> packets in a single APP1 segment. Extract each block
+            // individually and merge them into a single valid XDocument.
+            var packets = ExtractXmpMetaPackets(text);
+            if (packets.Count > 1)
             {
-                text = text[startIdx..(endIdx + "</x:xmpmeta>".Length)];
+                return MergeXmpPackets(packets);
             }
-            else
+
+            if (packets.Count == 1)
             {
-                endIdx = text.LastIndexOf("</rdf:RDF>", StringComparison.OrdinalIgnoreCase);
-                if (endIdx >= 0)
-                {
-                    text = text[startIdx..(endIdx + "</rdf:RDF>".Length)];
-                }
+                return XDocument.Parse(packets[0]);
+            }
+
+            int rdfStart = text.IndexOf("<rdf:RDF", StringComparison.OrdinalIgnoreCase);
+            if (rdfStart < 0) return null;
+            int rdfEnd = text.LastIndexOf("</rdf:RDF>", StringComparison.OrdinalIgnoreCase);
+            if (rdfEnd >= rdfStart)
+            {
+                text = text[rdfStart..(rdfEnd + "</rdf:RDF>".Length)];
             }
 
             return XDocument.Parse(text);
@@ -347,6 +352,81 @@ public sealed class NativeXmpMetadataService
         {
             return null;
         }
+    }
+
+    private static List<string> ExtractXmpMetaPackets(string text)
+    {
+        var packets = new List<string>();
+        const string openTag = "<x:xmpmeta";
+        const string closeTag = "</x:xmpmeta>";
+        int searchFrom = 0;
+
+        while (searchFrom < text.Length)
+        {
+            int startIdx = text.IndexOf(openTag, searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (startIdx < 0) break;
+
+            int endIdx = text.IndexOf(closeTag, startIdx, StringComparison.OrdinalIgnoreCase);
+            if (endIdx < 0) break;
+
+            int packetEnd = endIdx + closeTag.Length;
+            packets.Add(text[startIdx..packetEnd]);
+            searchFrom = packetEnd;
+        }
+
+        return packets;
+    }
+
+    private static XDocument? MergeXmpPackets(List<string> packets)
+    {
+        // Use the last valid packet as the base (typically the most recent/complete edit)
+        // and preserve any <rdf:Description> elements from earlier packets whose namespaces
+        // aren't already represented.
+        var parsedDocs = new List<XDocument>();
+        foreach (string packet in packets)
+        {
+            try
+            {
+                parsedDocs.Add(XDocument.Parse(packet));
+            }
+            catch
+            {
+                // Skip malformed packet and keep going with the valid ones.
+            }
+        }
+
+        if (parsedDocs.Count == 0) return null;
+        if (parsedDocs.Count == 1) return parsedDocs[0];
+
+        XDocument baseDoc = parsedDocs[^1];
+        var baseRdf = baseDoc.Descendants(RdfNs + "RDF").FirstOrDefault();
+        if (baseRdf is null) return baseDoc;
+
+        // Collect existing dc:subject values from base so we don't lose tags from earlier packets.
+        var existingSubjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var li in baseRdf.Descendants(DcNs + "subject").Descendants(RdfNs + "li"))
+        {
+            var val = li.Value.Trim();
+            if (!string.IsNullOrEmpty(val)) existingSubjects.Add(val);
+        }
+
+        for (int index = 0; index < parsedDocs.Count - 1; index++)
+        {
+            var earlierRdf = parsedDocs[index].Descendants(RdfNs + "RDF").FirstOrDefault();
+            if (earlierRdf is null) continue;
+
+            foreach (var li in earlierRdf.Descendants(DcNs + "subject").Descendants(RdfNs + "li"))
+            {
+                var val = li.Value.Trim();
+                if (!string.IsNullOrEmpty(val) && existingSubjects.Add(val))
+                {
+                    var baseBag = baseRdf.Descendants(DcNs + "subject").Descendants(RdfNs + "Bag").FirstOrDefault();
+                    baseBag?.Add(new XElement(RdfNs + "li", val));
+                }
+            }
+        }
+
+        return baseDoc;
     }
 
     // ───────────────────────────── JPEG (APP1 XMP segment) ─────────────────────────────

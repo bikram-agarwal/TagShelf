@@ -121,6 +121,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public AppSettings Settings { get => field; set => SetProperty(ref field, value); }
     public int TotalMediaCount { get => field; set => SetProperty(ref field, value); }
     public int UntaggedCount { get => field; set => SetProperty(ref field, value); }
+    public int FileIssuesCount
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(ShowFileIssuesShortcut));
+            }
+        }
+    }
+    public bool ShowFileIssuesShortcut => FileIssuesCount > 0 || IsFileIssuesFilterActive;
 
     public LibraryViewMode ViewMode
     {
@@ -150,13 +162,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsFileIssuesFilterActive
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(IsAllMediaSelected));
+                OnPropertyChanged(nameof(IsFileIssuesSelected));
+                OnPropertyChanged(nameof(ShowFileIssuesShortcut));
+            }
+        }
+    }
+
     public bool IsAllMediaSelected =>
         !IsUntaggedFilterActive &&
+        !IsFileIssuesFilterActive &&
         ActiveTags.Count == 0 &&
         string.IsNullOrEmpty(ActiveFolderPath) &&
         !ActiveRatingFilter.HasValue;
 
     public bool IsUntaggedSelected => IsUntaggedFilterActive;
+    public bool IsFileIssuesSelected => IsFileIssuesFilterActive;
 
     public int TagSortOrderIndex
     {
@@ -710,9 +738,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void SelectAllMedia()
     {
         IsUntaggedFilterActive = false;
+        IsFileIssuesFilterActive = false;
         ActiveTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
+        ApplyFilterNavigationChange();
+    }
+
+    public void SelectFileIssues()
+    {
+        IsUntaggedFilterActive = false;
+        ActiveTags.Clear();
+        ActiveFolderPath = null;
+        ActiveRatingFilter = null;
+        IsFileIssuesFilterActive = true;
         ApplyFilterNavigationChange();
     }
 
@@ -725,6 +764,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
+            IsFileIssuesFilterActive = false;
             ActiveTags.Clear();
             ActiveFolderPath = null;
             ActiveRatingFilter = null;
@@ -736,6 +776,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void SelectSingleTag(string tagName)
     {
         IsUntaggedFilterActive = false;
+        IsFileIssuesFilterActive = false;
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         ActiveTags.Clear();
@@ -924,6 +965,87 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Header-only pass over every indexed local file. Online-only placeholders are left alone so they are not downloaded.
+    /// </summary>
+    public async Task ScanFileIssuesAsync()
+    {
+        var session = BeginScan(Strings.StatusScanningFileIssues);
+        try
+        {
+            var records = _database.GetFileIssueRecords();
+            var localRecords = records.Where(record => !record.IsCloudOnly).ToList();
+            int skippedCloudCount = records.Count - localRecords.Count;
+            int totalLocal = localRecords.Count;
+            int processed = 0;
+            int filesWithIssues = 0;
+            var changes = new List<FileIssueRecord>();
+            var changesGate = new object();
+
+            await Task.Run(() =>
+            {
+                var options = new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
+                    CancellationToken = session.Token
+                };
+
+                Parallel.ForEach(localRecords, options, record =>
+                {
+                    var (issue, detail) = MediaFileHealthService.Inspect(record.FilePath, isCloudOnly: false);
+                    bool unchanged = record.Issue == issue && string.Equals(record.Detail, detail, StringComparison.Ordinal);
+                    if (!unchanged)
+                    {
+                        lock (changesGate)
+                        {
+                            changes.Add(new FileIssueRecord(record.FilePath, false, issue, detail));
+                        }
+                    }
+
+                    if (issue != MediaFileIssue.None)
+                    {
+                        Interlocked.Increment(ref filesWithIssues);
+                    }
+
+                    int seen = Interlocked.Increment(ref processed);
+                    if (seen % 200 == 0 || seen == totalLocal)
+                    {
+                        int snapshot = seen;
+                        _dispatcher.TryEnqueue(() =>
+                        {
+                            if (!IsCurrentScan(session)) return;
+                            ScanStatusText = Strings.Format(Strings.StatusScanningFileIssuesProgressFormat, snapshot, totalLocal);
+                        });
+                    }
+                });
+            }, session.Token);
+
+            if (!IsCurrentScan(session)) return;
+
+            if (changes.Count > 0)
+            {
+                _database.UpdateFileIssues(changes);
+                RefreshAllViews();
+            }
+
+            StatusMessage = skippedCloudCount > 0
+                ? Strings.Format(Strings.StatusFileIssueScanDoneSkippedFormat, totalLocal, filesWithIssues, skippedCloudCount)
+                : Strings.Format(Strings.StatusFileIssueScanDoneFormat, totalLocal, filesWithIssues);
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrentScan(session)) StatusMessage = Strings.StatusScanCancelled;
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrentScan(session)) StatusMessage = Strings.Format(Strings.StatusScanFailedFormat, ex.Message);
+        }
+        finally
+        {
+            EndScan(session);
+        }
+    }
+
     private async Task ScanSingleRootAsync(RootFolder root)
     {
         var session = BeginScan(Strings.Format(Strings.StatusScanningFolderFormat, root.DisplayName));
@@ -1103,18 +1225,179 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    public Func<IReadOnlyList<MediaItemViewModel>, Task<bool>>? ConfirmFragmentedMp4WriteAsync { get; set; }
+
+    private async Task<bool> PrepareTargetsForWriteAsync(IReadOnlyList<MediaItemViewModel> targets)
+    {
+        var fragmented = new List<MediaItemViewModel>();
+        foreach (var target in targets)
+        {
+            if (target.IsCloudOnly) continue;
+
+            if (target.FileIssue == MediaFileIssue.None)
+            {
+                var (detectedIssue, detail) = MediaFileHealthService.Inspect(target.FilePath, target.IsCloudOnly);
+                if (detectedIssue != MediaFileIssue.None)
+                {
+                    target.SetFileIssue(detectedIssue, detail);
+                    _database.UpdateFileIssue(target.FilePath, detectedIssue, detail);
+                }
+            }
+
+            if (target.FileIssue == MediaFileIssue.FragmentedMp4)
+            {
+                fragmented.Add(target);
+            }
+        }
+
+        if (fragmented.Count == 0 || ConfirmFragmentedMp4WriteAsync is null)
+        {
+            return true;
+        }
+
+        return await ConfirmFragmentedMp4WriteAsync(fragmented);
+    }
+
+    public async Task<(int ConvertedCount, List<(string FilePath, string Error)> Failures)> RemuxFragmentedMp4sAsync(
+        IReadOnlyList<MediaItemViewModel> targets)
+    {
+        int converted = 0;
+        var failures = new List<(string FilePath, string Error)>();
+        bool preserveTimestamp = Settings.PreserveDateModified;
+
+        foreach (var target in targets)
+        {
+            try
+            {
+                _watcher.SuppressPathBriefly(target.FilePath);
+                var nativeXmp = new NativeXmpMetadataService();
+                nativeXmp.TryReadXmpMetadata(target.FilePath, out var xmpTags, out int xmpRating);
+                await MediaFileHealthService.RemuxFragmentedMp4Async(target.FilePath, preserveTimestamp);
+                if (xmpTags.Length > 0)
+                {
+                    _metadataService.WriteTags(target.FilePath, xmpTags, preserveTimestamp);
+                }
+                if (xmpRating > 0)
+                {
+                    _metadataService.WriteRating(target.FilePath, xmpRating, preserveTimestamp);
+                }
+                target.SetFileIssue(MediaFileIssue.None, null);
+                _database.UpdateFileIssue(target.FilePath, MediaFileIssue.None, null);
+                converted++;
+            }
+            catch (Exception ex)
+            {
+                failures.Add((target.FilePath, ex.Message));
+            }
+        }
+
+        FileIssuesCount = _database.GetFileIssuesCount();
+        return (converted, failures);
+    }
+
+    public async Task<(int FixedCount, List<(string FilePath, string Error)> Failures)> FixFileIssuesAsync(
+        IReadOnlyList<MediaItemViewModel> targets)
+    {
+        int fixedCount = 0;
+        var failures = new List<(string FilePath, string Error)>();
+        bool preserveTimestamp = Settings.PreserveDateModified;
+        var removedPaths = new List<string>();
+        var nativeXmp = new NativeXmpMetadataService();
+
+        foreach (var target in targets)
+        {
+            try
+            {
+                switch (target.FileIssue)
+                {
+                    case MediaFileIssue.FragmentedMp4:
+                        _watcher.SuppressPathBriefly(target.FilePath);
+                        nativeXmp.TryReadXmpMetadata(target.FilePath, out var xmpTags, out int xmpRating);
+                        await MediaFileHealthService.RemuxFragmentedMp4Async(target.FilePath, preserveTimestamp);
+                        if (xmpTags.Length > 0)
+                        {
+                            _metadataService.WriteTags(target.FilePath, xmpTags, preserveTimestamp);
+                        }
+                        if (xmpRating > 0)
+                        {
+                            _metadataService.WriteRating(target.FilePath, xmpRating, preserveTimestamp);
+                        }
+                        target.SetFileIssue(MediaFileIssue.None, null);
+                        _database.UpdateFileIssue(target.FilePath, MediaFileIssue.None, null);
+                        fixedCount++;
+                        break;
+
+                    case MediaFileIssue.MalformedJpegXmp:
+                        _watcher.SuppressPathBriefly(target.FilePath);
+                        await Task.Run(() => MediaFileHealthService.RepairMalformedJpegXmp(target.FilePath, preserveTimestamp));
+                        target.SetFileIssue(MediaFileIssue.None, null);
+                        _database.UpdateFileIssue(target.FilePath, MediaFileIssue.None, null);
+                        fixedCount++;
+                        break;
+
+                    case MediaFileIssue.WrongExtension:
+                        _watcher.SuppressPathBriefly(target.FilePath);
+                        await Task.Run(() => MediaFileHealthService.RenameWrongExtension(target.FilePath));
+                        removedPaths.Add(target.FilePath);
+                        fixedCount++;
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                failures.Add((target.FilePath, ex.Message));
+            }
+        }
+
+        if (removedPaths.Count > 0)
+        {
+            _database.DeleteMediaByPaths(removedPaths);
+        }
+
+        if (fixedCount > 0)
+        {
+            RefreshAllViews();
+        }
+
+        StatusMessage = failures.Count > 0
+            ? $"Fixed {fixedCount} file(s); {failures.Count} failed ({failures[0].Error})."
+            : $"Fixed {fixedCount} file issue(s).";
+
+        return (fixedCount, failures);
+    }
+
+    private void ClearRepairedJpegIssues(IReadOnlyList<MediaItemViewModel> targets, TagWriteResult result)
+    {
+        if (result.SucceededCount == 0) return;
+
+        var failedPaths = new HashSet<string>(
+            result.Failures.Select(failure => failure.FilePath),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var target in targets)
+        {
+            if (target.FileIssue == MediaFileIssue.MalformedJpegXmp && !failedPaths.Contains(target.FilePath))
+            {
+                target.SetFileIssue(MediaFileIssue.None, null);
+                _database.UpdateFileIssue(target.FilePath, MediaFileIssue.None, null);
+            }
+        }
+    }
+
     public Task AddTagToSelectionAsync(string tagName) =>
         AddTagToItemsAsync(SelectedMediaItems.ToList(), tagName);
 
     public async Task AddTagToItemsAsync(IReadOnlyList<MediaItemViewModel> targets, string tagName)
     {
         if (targets.Count == 0 || string.IsNullOrWhiteSpace(tagName)) return;
+        if (!await PrepareTargetsForWriteAsync(targets)) return;
 
         if (!TryBeginWrite()) return;
         try
         {
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.AddTagAsync(models, tagName);
+            ClearRepairedJpegIssues(targets, result);
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedAddedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
@@ -1126,12 +1409,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task RemoveTagFromSelectionAsync(string tagName)
     {
         if (SelectedMediaItems.Count == 0 || string.IsNullOrWhiteSpace(tagName)) return;
+        var targets = SelectedMediaItems.ToList();
+        if (!await PrepareTargetsForWriteAsync(targets)) return;
 
         if (!TryBeginWrite()) return;
         try
         {
-            var models = SelectedMediaItems.Select(item => item.Model).ToList();
+            var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.RemoveTagAsync(models, tagName);
+            ClearRepairedJpegIssues(targets, result);
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedRemovedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
@@ -1146,12 +1432,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IReadOnlyList<string> tagsToRemove)
     {
         if (targets.Count == 0) return;
+        if (!await PrepareTargetsForWriteAsync(targets)) return;
 
         if (!TryBeginWrite()) return;
         try
         {
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.ApplyTagDiffAsync(models, tagsToAdd, tagsToRemove);
+            ClearRepairedJpegIssues(targets, result);
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedTagChangesFormat, result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
         finally
@@ -1163,12 +1451,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task SetRatingOnItemsAsync(IReadOnlyList<MediaItemViewModel> targets, int stars)
     {
         if (targets.Count == 0) return;
+        if (!await PrepareTargetsForWriteAsync(targets)) return;
 
         if (!TryBeginWrite()) return;
         try
         {
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.SetRatingAsync(models, stars);
+            ClearRepairedJpegIssues(targets, result);
             var label = stars == 0 ? Strings.StatusClearedRatingLabel : Strings.Format(Strings.StatusSetRatingLabelFormat, stars);
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedRatingFormat, label, result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
         }
@@ -1757,6 +2047,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (total, untagged) = _database.GetLibraryCounts();
         TotalMediaCount = total;
         UntaggedCount = untagged;
+        FileIssuesCount = _database.GetFileIssuesCount();
 
         _allTags = _database.GetAllTagSummaries();
         ApplySidebarTagFilter();
@@ -2174,6 +2465,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (total, untagged) = _database.GetLibraryCounts();
         TotalMediaCount = total;
         UntaggedCount = untagged;
+        FileIssuesCount = _database.GetFileIssuesCount();
 
         _allTags = _database.GetAllTagSummaries();
         ApplySidebarTagFilter();
@@ -2424,7 +2716,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             kindFilter: kind,
             sortField: (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5),
             sortDescending: SortDescending,
-            onlyPaths: onlyPaths);
+            onlyPaths: onlyPaths,
+            fileIssuesOnly: IsFileIssuesFilterActive);
     }
 
     /// <param name="keepView">True for a rebuild of the same view (sort, filter, search, rescan, external change): the
