@@ -268,29 +268,30 @@ public sealed partial class MediaItemViewModel : ObservableObject
         UpdateCardLabels(sizing.CardPrimaryLabel, sizing.CardSecondaryLabel, sizing.HoverLabel);
     }
 
-    public void EnsureThumbnailLoaded(DispatcherQueue dispatcher)
+    public void EnsureThumbnailLoaded(DispatcherQueue dispatcher, bool bypassCache = false)
     {
         if (Interlocked.Exchange(ref _thumbnailLoadStarted, 1) == 1) return;
         _dispatcher = dispatcher;
         int generation = Volatile.Read(ref _thumbnailGeneration);
 
         // For local (non-cloud) photos, decode directly via WinUI BitmapImage (WIC) at 256px width.
-        // This guarantees real photo thumbnails and avoids Windows Shell returning generic document icons.
-        if (!Model.IsCloudOnly && !IsVideo && File.Exists(Model.FilePath))
+        // Avoid synchronous File.Exists on the UI thread during scroll; ImageFailed falls back to Shell thumbnail.
+        if (!Model.IsCloudOnly && !IsVideo)
         {
-            dispatcher.TryEnqueue(() =>
+            void AssignLocalBitmap()
             {
+                if (generation != Volatile.Read(ref _thumbnailGeneration)) return;
                 try
                 {
                     var bitmap = new BitmapImage
                     {
-                        CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+                        CreateOptions = bypassCache ? BitmapCreateOptions.IgnoreImageCache : BitmapCreateOptions.None,
                         DecodePixelWidth = 256,
                         DecodePixelType = DecodePixelType.Logical
                     };
                     bitmap.ImageFailed += (_, _) =>
                     {
-                        // Async WIC decode failure (transient lock or unsupported codec): fall back to Shell thumbnail
+                        // Async WIC decode failure (missing file, transient lock, or unsupported codec): fall back to Shell thumbnail
                         // instead of leaving a permanently blank tile.
                         if (generation == Volatile.Read(ref _thumbnailGeneration))
                         {
@@ -298,14 +299,23 @@ public sealed partial class MediaItemViewModel : ObservableObject
                         }
                     };
                     bitmap.UriSource = new Uri(Model.FilePath);
-                    if (generation == Volatile.Read(ref _thumbnailGeneration)) Thumbnail = bitmap;
+                    if (generation == Volatile.Read(ref _thumbnailGeneration)) ReplaceThumbnail(bitmap);
                 }
                 catch
                 {
                     // Fall back to Shell thumbnail if WIC cannot decode this format directly
                     LoadViaShellThumbnail(dispatcher, generation);
                 }
-            });
+            }
+
+            if (dispatcher.HasThreadAccess)
+            {
+                AssignLocalBitmap();
+            }
+            else
+            {
+                dispatcher.TryEnqueue(AssignLocalBitmap);
+            }
             return;
         }
 
@@ -325,7 +335,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
             {
                 dispatcher.TryEnqueue(() =>
                 {
-                    if (generation == Volatile.Read(ref _thumbnailGeneration)) Thumbnail = bitmap;
+                    if (generation == Volatile.Read(ref _thumbnailGeneration)) ReplaceThumbnail(bitmap);
                 });
             }
             else
@@ -359,7 +369,30 @@ public sealed partial class MediaItemViewModel : ObservableObject
         if (Volatile.Read(ref _thumbnailLoadStarted) == 0) return;
         Interlocked.Increment(ref _thumbnailGeneration);
         Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
-        Thumbnail = null;
+        ReplaceThumbnail(null);
+    }
+
+    /// <summary>
+    /// Set by the page: frees the pixels of a thumbnail that was just replaced or released (see <see cref="ReplaceThumbnail"/>),
+    /// at a moment of its choosing, once nothing shows it.
+    /// </summary>
+    public static Action<BitmapImage>? FreeDroppedThumbnail { get; set; }
+
+    /// <summary>
+    /// Swaps the thumbnail and hands the one it replaces to the page to free. WinUI keeps a BitmapImage's decoded pixels after
+    /// the last reference to it is gone; only clearing its source lets them go. Measured on a 26 000-photo library, after one
+    /// scroll through it and a GC: 1.3-1.5 GB of released thumbnails were still allocated (1.7-2.2 GB of RAM in all); with
+    /// this, 0.6 GB of RAM.
+    /// The tiles bound to Thumbnail have moved on by then (the property change updates them first).
+    /// </summary>
+    private void ReplaceThumbnail(ImageSource? next)
+    {
+        var previous = Thumbnail;
+        Thumbnail = next;
+        if (previous is BitmapImage { UriSource: not null } dropped && !ReferenceEquals(previous, next))
+        {
+            FreeDroppedThumbnail?.Invoke(dropped);
+        }
     }
 
     /// <summary>Loads the thumbnail again the way a freshly created item would, keeping the current one on screen until then.</summary>
@@ -368,7 +401,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
         if (_dispatcher is null) return;   // never shown yet: its first load will already see the new state
         Interlocked.Increment(ref _thumbnailGeneration);
         Interlocked.Exchange(ref _thumbnailLoadStarted, 0);
-        EnsureThumbnailLoaded(_dispatcher);
+        EnsureThumbnailLoaded(_dispatcher, bypassCache: true);
     }
 
     /// <summary>

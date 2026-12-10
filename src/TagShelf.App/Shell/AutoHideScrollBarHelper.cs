@@ -78,22 +78,29 @@ public static class AutoHideScrollBarHelper
             }
         }
 
-        void ShowAndResetTimer()
+        long lastTimerResetTicks = 0;
+
+        void ShowAndResetTimer(bool isIntermediateScroll)
         {
             EnsureScrollBarsDiscovered();
             bool anyVisible = false;
             foreach (var bar in scrollBars)
             {
-                if (CanScroll(bar))
+                double targetOpacity = CanScroll(bar) ? 1.0 : 0.0;
+                if (targetOpacity > 0.5) anyVisible = true;
+                if (Math.Abs(bar.Opacity - targetOpacity) > 0.01)
                 {
-                    bar.Opacity = 1.0;
-                    anyVisible = true;
-                }
-                else
-                {
-                    bar.Opacity = 0.0;
+                    bar.Opacity = targetOpacity;
                 }
             }
+
+            long nowTicks = Environment.TickCount64;
+            if (isIntermediateScroll && hideTimer.IsRunning && nowTicks - lastTimerResetTicks < 250)
+            {
+                return;
+            }
+
+            lastTimerResetTicks = nowTicks;
             hideTimer.Stop();
             if (anyVisible)
             {
@@ -101,8 +108,8 @@ public static class AutoHideScrollBarHelper
             }
         }
 
-        viewer.ViewChanged += (_, _) => ShowAndResetTimer();
-        viewer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => ShowAndResetTimer()), handledEventsToo: true);
+        viewer.ViewChanged += (_, args) => ShowAndResetTimer(args.IsIntermediate);
+        viewer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => ShowAndResetTimer(isIntermediateScroll: true)), handledEventsToo: true);
         viewer.Unloaded += (_, _) =>
         {
             hideTimer.Stop();

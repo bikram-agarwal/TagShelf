@@ -1530,6 +1530,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : $"{next + 1:N0} / {list.Count:N0}";
     }
 
+    public IReadOnlyList<MediaItemViewModel> GetLightboxAdjacentItems(int preferredDirection = 1)
+    {
+        var list = _lightboxScopedItems ?? GetActiveDisplayOrder();
+        if (!IsLightboxOpen || list.Count <= 1 || _lightboxIndex < 0 || _lightboxIndex >= list.Count)
+        {
+            return Array.Empty<MediaItemViewModel>();
+        }
+
+        int firstDelta = preferredDirection < 0 ? -1 : 1;
+        int secondDelta = -firstDelta;
+        int firstIndex = (_lightboxIndex + firstDelta + list.Count) % list.Count;
+        int secondIndex = (_lightboxIndex + secondDelta + list.Count) % list.Count;
+
+        if (firstIndex == secondIndex)
+        {
+            return new[] { list[firstIndex] };
+        }
+        return new[] { list[firstIndex], list[secondIndex] };
+    }
+
     public void CloseLightbox()
     {
         IsLightboxOpen = false;

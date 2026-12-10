@@ -42,13 +42,18 @@ public sealed class ShellThumbnailService
     /// Extracts a crisp single video keyframe directly via Media Foundation (bypassing Windows Explorer's
     /// low-res shell thumbnail cache) for full-size single-item previews (Lightbox replay & Inspector).
     /// Copies the encoded frame into memory and releases the file immediately so edits/deletes are never blocked.
+    /// The frame is made at the size it will be shown, at most <paramref name="maxWidth"/> x <paramref name="maxHeight"/>
+    /// device pixels (0 = no limit on that side), never bigger than the video itself: asking Media Foundation for a 4K
+    /// video's full frame and shrinking it afterwards cost about 130 MB more while it ran.
     /// </summary>
     public static async Task<BitmapImage?> ExtractVideoFrameAsync(
         string filePath,
-        int maxDecodeWidth,
+        int maxWidth,
+        int maxHeight,
         DispatcherQueue dispatcher,
         CancellationToken cancellationToken = default)
     {
+        int maxDecodeWidth = maxWidth;
         byte[]? encodedBytes;
         int originalWidth;
         try
@@ -68,9 +73,22 @@ public sealed class ShellThumbnailService
                     ? TimeSpan.FromMilliseconds(Math.Min(1000, durationMs * 0.1))
                     : TimeSpan.Zero;
 
+                // The clip's size is already the upright one (a phone's rotation flag is applied: a 1920 x 1080 file flagged 90
+                // degrees reports 1080 x 1920, and its frame comes out that way). Only the width is asked for: given a height
+                // too, GetThumbnailAsync stretches the frame to exactly that size; given 0 it keeps the shape. 0 x 0 = full size.
+                int frameWidth = 0;
+                var videoProperties = clip.GetVideoEncodingProperties();
+                if (videoProperties is { Width: > 0, Height: > 0 })
+                {
+                    double scale = 1.0;
+                    if (maxWidth > 0) scale = Math.Min(scale, (double)maxWidth / videoProperties.Width);
+                    if (maxHeight > 0) scale = Math.Min(scale, (double)maxHeight / videoProperties.Height);
+                    if (scale < 1.0) frameWidth = Math.Max(2, (int)Math.Round(videoProperties.Width * scale));
+                }
+
                 using var imageStream = await composition.GetThumbnailAsync(
                     sampleTime,
-                    0,
+                    frameWidth,
                     0,
                     VideoFramePrecision.NearestKeyFrame).AsTask(cancellationToken);
 

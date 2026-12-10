@@ -74,6 +74,11 @@ public sealed partial class MainPage : Page
     private double _videoPanStartCenterX;
     private double _videoPanStartCenterY;
     private DateTime _lastLightboxWheelNavUtc = DateTime.MinValue;
+    private const long LightboxPrefetchMaxBytes = 50L * 1024 * 1024;
+    private readonly Dictionary<(string FilePath, long LastWriteTicks, long SizeBytes), BitmapImage> _lightboxBitmapCache = new();
+    private CancellationTokenSource? _lightboxPrefetchCts;
+    private CancellationTokenSource? _lightboxSharpenCts;
+    private (MediaItemViewModel Item, int DecodeWidth)? _lightboxSharpenTarget;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _toastTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _thumbnailApplyTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _thumbnailSaveTimer;
@@ -103,6 +108,8 @@ public sealed partial class MainPage : Page
         InitializeComponent();
         ApplyLocalizedContextMenuText();
         ViewModel = new MainViewModel(DispatcherQueue);
+
+        MediaItemViewModel.FreeDroppedThumbnail = QueueThumbnailFree;
 
         _toastTimer = DispatcherQueue.CreateTimer();
         _toastTimer.Interval = TimeSpan.FromSeconds(3.0);
@@ -1407,7 +1414,7 @@ public sealed partial class MainPage : Page
         return Math.Max(1, (int)Math.Floor((fallbackWidth + 2.0) / (ViewModel.TileSizing.CellWidth + 2.0)));
     }
 
-    private void BringGroupedItemIntoView(int allGroupIndex, int itemIndex)
+    private void BringGroupedItemIntoView(int allGroupIndex, int itemIndex, bool animateScroll = true)
     {
         var innerRepeater = FindInnerRepeaterForGroup(allGroupIndex);
         if (innerRepeater is null) return;
@@ -1415,7 +1422,7 @@ public sealed partial class MainPage : Page
         var element = innerRepeater.GetOrCreateElement(itemIndex);
         element?.StartBringIntoView(new BringIntoViewOptions
         {
-            AnimationDesired = true
+            AnimationDesired = animateScroll
         });
     }
 
@@ -1579,13 +1586,19 @@ public sealed partial class MainPage : Page
         }
     }
 
-    // Tracks the exact MediaItemViewModel currently bound to each realized container/element so recycle/clear
-    // always decrements the same item that was incremented (preventing _liveTiles drift from blanking visible tiles).
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIElement, MediaItemViewModel> _realizedTileOwners = new();
+    // The exact MediaItemViewModel each realized container/element was prepared for, so recycle/clear always decrements the
+    // same item that was incremented (preventing _liveTiles drift from blanking visible tiles). It is stored on the element
+    // itself, not in a ConditionalWeakTable keyed by it: the C# wrapper of a template-made element can be collected while the
+    // element lives on, and the next event about it then hands over a new wrapper such a table has never seen. Measured on a
+    // 26 000-photo library: about 500 tiles per full scroll were cleared that way, their items kept counting a tile none had,
+    // and so their thumbnails were never released (about 0.5 MB each).
+    private static readonly DependencyProperty TileOwnerProperty =
+        DependencyProperty.RegisterAttached("TileOwner", typeof(object), typeof(MainPage), new PropertyMetadata(null));
 
     private void TrackTilePrepared(UIElement container, MediaItemViewModel item)
     {
-        if (_realizedTileOwners.TryGetValue(container, out var previous))
+        _lastTileActivity = Environment.TickCount64;
+        if (container.GetValue(TileOwnerProperty) is MediaItemViewModel previous)
         {
             if (ReferenceEquals(previous, item))
             {
@@ -1593,20 +1606,20 @@ public sealed partial class MainPage : Page
                 item.EnsureThumbnailLoaded(DispatcherQueue);
                 return;
             }
-            _realizedTileOwners.Remove(container);
             NoteTileGone(previous);
         }
 
-        _realizedTileOwners.Add(container, item);
+        container.SetValue(TileOwnerProperty, item);
         NoteTileShown(item);
         item.EnsureThumbnailLoaded(DispatcherQueue);
     }
 
     private void TrackTileCleared(UIElement container)
     {
-        if (_realizedTileOwners.TryGetValue(container, out var previous))
+        _lastTileActivity = Environment.TickCount64;
+        if (container.GetValue(TileOwnerProperty) is MediaItemViewModel previous)
         {
-            _realizedTileOwners.Remove(container);
+            container.ClearValue(TileOwnerProperty);
             NoteTileGone(previous);
         }
     }
@@ -1655,27 +1668,149 @@ public sealed partial class MainPage : Page
     // Thumbnails of tiles that have left the screen are released, but not at the instant the tile is recycled: a refresh
     // (an edit, a re-sort) clears and re-prepares the tiles of the very same items within the same layout pass, and
     // letting go of their thumbnails then would blank the whole grid until they are decoded again.
-    private readonly HashSet<MediaItemViewModel> _thumbnailReleaseCandidates = new();
+    // An item whose last tile went away keeps its thumbnail for ThumbnailReleaseGraceMs (so scrolling back to it is instant), then it
+    // is released. Two bounds keep that from hurting a fast scroll through a big library:
+    //  - at most ThumbnailRetainLimit thumbnails are kept this way, the oldest going first (without a cap, flicking through 26 000
+    //    files held every thumbnail of the last 15 seconds: 7 GB);
+    //  - they are let go in batches of ThumbnailReleaseBatch rather than all in one timer tick. A batch of 150 measures about 0.6 ms, so
+    //    this only matters if a large backlog ever builds up; it is not what makes scrolling smooth.
+    private const long ThumbnailReleaseGraceMs = 15_000;
+    private const int ThumbnailRetainLimit = 1_500;
+    private const int ThumbnailReleaseBatch = 150;
+    private const int ThumbnailDrainIntervalMs = 40;
+    private readonly Dictionary<MediaItemViewModel, long> _thumbnailReleaseCandidates = new();   // item -> TickCount64 when its last tile went
+    private readonly Queue<(MediaItemViewModel Item, long WentAt)> _thumbnailReleaseOrder = new();   // oldest first; entries whose item was shown or noted again since are skipped
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _thumbnailReleaseTimer;
+    private bool _thumbnailReleaseDraining;
 
     private void NoteTileGone(MediaItemViewModel? item)
     {
         if (item is null) return;
         item.NoteTileGone();
-        _thumbnailReleaseCandidates.Add(item);
+        long now = Environment.TickCount64;
+        _thumbnailReleaseCandidates[item] = now;
+        _thumbnailReleaseOrder.Enqueue((item, now));
         if (_thumbnailReleaseTimer is null)
         {
             _thumbnailReleaseTimer = DispatcherQueue.CreateTimer();
-            _thumbnailReleaseTimer.Interval = TimeSpan.FromSeconds(2);
+            _thumbnailReleaseTimer.Interval = TimeSpan.FromMilliseconds(ThumbnailReleaseGraceMs);
             _thumbnailReleaseTimer.IsRepeating = false;
-            _thumbnailReleaseTimer.Tick += (_, _) =>
-            {
-                var gone = _thumbnailReleaseCandidates.ToList();
-                _thumbnailReleaseCandidates.Clear();
-                foreach (var candidate in gone) candidate.ReleaseThumbnail();
-            };
+            _thumbnailReleaseTimer.Tick += (_, _) => ReleaseDueThumbnails();
         }
-        if (!_thumbnailReleaseTimer.IsRunning) _thumbnailReleaseTimer.Start();
+
+        if (_thumbnailReleaseCandidates.Count > ThumbnailRetainLimit && !_thumbnailReleaseDraining)
+        {
+            // Over the cap: start letting the oldest go now instead of waiting out the grace period.
+            _thumbnailReleaseDraining = true;
+            _thumbnailReleaseTimer.Stop();
+            _thumbnailReleaseTimer.Interval = TimeSpan.FromMilliseconds(ThumbnailDrainIntervalMs);
+            _thumbnailReleaseTimer.Start();
+        }
+        else if (!_thumbnailReleaseTimer.IsRunning)
+        {
+            _thumbnailReleaseTimer.Start();
+        }
+    }
+
+    private void ReleaseDueThumbnails()
+    {
+        long now = Environment.TickCount64;
+        int released = 0;
+        long nextDueInMs = ThumbnailReleaseGraceMs;
+        bool tilesChanging = now - _lastTileActivity < TileQuietMs;
+        while (_thumbnailReleaseOrder.Count > 0 && released < ThumbnailReleaseBatch)
+        {
+            var (item, wentAt) = _thumbnailReleaseOrder.Peek();
+            if (!_thumbnailReleaseCandidates.TryGetValue(item, out long current) || current != wentAt)
+            {
+                _thumbnailReleaseOrder.Dequeue();   // shown again (or gone again later): this entry is out of date
+                continue;
+            }
+
+            // Under the cap, nothing is released while tiles are coming and going (a scroll in progress): what is due goes
+            // once the view has settled. Over the cap the oldest go regardless, as before.
+            bool due = now - wentAt >= ThumbnailReleaseGraceMs;
+            if (_thumbnailReleaseCandidates.Count <= ThumbnailRetainLimit && (!due || tilesChanging))
+            {
+                nextDueInMs = due ? TileQuietMs : wentAt + ThumbnailReleaseGraceMs - now;   // wake up when it is due
+                break;
+            }
+
+            _thumbnailReleaseOrder.Dequeue();
+            _thumbnailReleaseCandidates.Remove(item);
+            item.ReleaseThumbnail();
+            released++;
+        }
+
+        if (_thumbnailReleaseTimer is null) return;
+        if (_thumbnailReleaseCandidates.Count == 0)
+        {
+            _thumbnailReleaseOrder.Clear();
+            _thumbnailReleaseDraining = false;
+            _thumbnailReleaseTimer.Interval = TimeSpan.FromMilliseconds(ThumbnailReleaseGraceMs);
+            return;
+        }
+
+        // Still over the cap, or a full batch (so more are probably due right away): carry on shortly. Otherwise wake up when the
+        // oldest one left is due, not a whole grace period from now (that kept thumbnails for up to twice as long).
+        _thumbnailReleaseDraining = released == ThumbnailReleaseBatch || _thumbnailReleaseCandidates.Count > ThumbnailRetainLimit;
+        long intervalMs = _thumbnailReleaseDraining
+            ? ThumbnailDrainIntervalMs
+            : Math.Clamp(nextDueInMs, ThumbnailDrainIntervalMs, ThumbnailReleaseGraceMs);
+        _thumbnailReleaseTimer.Interval = TimeSpan.FromMilliseconds(intervalMs);
+        _thumbnailReleaseTimer.Start();
+    }
+
+    // When a tile was last set up or cleared: while that keeps happening the view is scrolling (or being laid out again).
+    private long _lastTileActivity;
+    private const long TileQuietMs = 400;
+
+    // The pixels of dropped thumbnails are freed (see MediaItemViewModel.ReplaceThumbnail) once tiles have stopped coming and
+    // going, a short slice at a time, rather than the moment each is dropped in the middle of a scroll. Unless the backlog
+    // gets long: then a slice goes even while scrolling, so memory can't run away in a scroll that never stops.
+    private const double ThumbnailFreeSliceMs = 2.0;
+    private const int ThumbnailFreeIntervalMs = 30;
+    private const int ThumbnailFreeBacklogLimit = 3_000;
+    private readonly Queue<BitmapImage> _thumbnailsToFree = new();
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _thumbnailFreeTimer;
+
+    private void QueueThumbnailFree(BitmapImage bitmap)
+    {
+        _thumbnailsToFree.Enqueue(bitmap);
+        if (_thumbnailFreeTimer is null)
+        {
+            _thumbnailFreeTimer = DispatcherQueue.CreateTimer();
+            _thumbnailFreeTimer.IsRepeating = false;
+            _thumbnailFreeTimer.Tick += (_, _) => FreeQueuedThumbnails();
+        }
+        if (!_thumbnailFreeTimer.IsRunning)
+        {
+            _thumbnailFreeTimer.Interval = TimeSpan.FromMilliseconds(TileQuietMs);
+            _thumbnailFreeTimer.Start();
+        }
+    }
+
+    private void FreeQueuedThumbnails()
+    {
+        if (_thumbnailFreeTimer is null) return;
+        long sinceTiles = Environment.TickCount64 - _lastTileActivity;
+        if (sinceTiles < TileQuietMs && _thumbnailsToFree.Count <= ThumbnailFreeBacklogLimit)
+        {
+            _thumbnailFreeTimer.Interval = TimeSpan.FromMilliseconds(TileQuietMs - sinceTiles);
+            _thumbnailFreeTimer.Start();
+            return;
+        }
+
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (_thumbnailsToFree.Count > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < ThumbnailFreeSliceMs)
+        {
+            FreeOwnBitmap(_thumbnailsToFree.Dequeue());
+        }
+        if (_thumbnailsToFree.Count > 0)
+        {
+            _thumbnailFreeTimer.Interval = TimeSpan.FromMilliseconds(ThumbnailFreeIntervalMs);
+            _thumbnailFreeTimer.Start();
+        }
     }
 
     // A tile that is shown again before the pause is over is not released: the item counts its live tiles, and
@@ -1739,12 +1874,18 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private long _lastSectionDotScrollUpdateTicks;
+
     private void GroupedMediaScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        if (!_isScrubbingSectionRail)
-        {
-            UpdateActiveSectionDotFromScroll();
-        }
+        if (_isScrubbingSectionRail) return;
+
+        // Avoid running TransformToVisual across every section on every intermediate scroll frame.
+        long nowTicks = Environment.TickCount64;
+        if (args.IsIntermediate && nowTicks - _lastSectionDotScrollUpdateTicks < 100) return;
+
+        _lastSectionDotScrollUpdateTicks = nowTicks;
+        UpdateActiveSectionDotFromScroll();
     }
 
     private void GroupedMediaScrollViewer_SizeChanged(object sender, SizeChangedEventArgs args)
@@ -2199,14 +2340,17 @@ public sealed partial class MainPage : Page
             {
                 if (hoverImage.Parent is FrameworkElement thumbContainer && thumbContainer.ActualWidth > 0 && thumbContainer.ActualHeight > 0)
                 {
-                    thumbContainer.Clip = new RectangleGeometry
+                    if (thumbContainer.Clip is null)
                     {
-                        Rect = new Rect(0, 0, thumbContainer.ActualWidth, thumbContainer.ActualHeight)
-                    };
-                    // The tile can be resized after this (Ctrl+wheel zoom, the size slider): a clip fixed at the size it
-                    // had on hover would then cut the thumbnail off, and stay that way after the pointer left.
-                    thumbContainer.SizeChanged -= ThumbContainer_SizeChanged;
-                    thumbContainer.SizeChanged += ThumbContainer_SizeChanged;
+                        thumbContainer.Clip = new RectangleGeometry
+                        {
+                            Rect = new Rect(0, 0, thumbContainer.ActualWidth, thumbContainer.ActualHeight)
+                        };
+                        // The tile can be resized after this (Ctrl+wheel zoom, the size slider): a clip fixed at the size it
+                        // had on hover would then cut the thumbnail off, and stay that way after the pointer left.
+                        thumbContainer.SizeChanged -= ThumbContainer_SizeChanged;
+                        thumbContainer.SizeChanged += ThumbContainer_SizeChanged;
+                    }
                 }
                 hoverImage.CenterPoint = new Vector3(
                     (float)(hoverImage.ActualWidth / 2.0),
@@ -2314,7 +2458,7 @@ public sealed partial class MainPage : Page
         SyncSelectionFromGrid(MediaGridView);
     }
 
-    private void SyncGridSelectionToItem(MediaItemViewModel item)
+    private void SyncGridSelectionToItem(MediaItemViewModel item, bool animateScroll = true)
     {
         if (!ViewModel.UsesRepeaterSelection)
         {
@@ -2327,22 +2471,22 @@ public sealed partial class MainPage : Page
         else if (!ViewModel.IsGrouped)
         {
             ApplyGroupedSelection(new List<MediaItemViewModel> { item });
-            int idx = ViewModel.MediaItems.IndexOf(item);
-            if (idx >= 0)
+            int itemIndex = ViewModel.MediaItems.IndexOf(item);
+            if (itemIndex >= 0)
             {
-                var element = FlatGeometryRepeater.GetOrCreateElement(idx);
-                element?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+                var element = FlatGeometryRepeater.GetOrCreateElement(itemIndex);
+                element?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = animateScroll });
             }
         }
         else
         {
             ApplyGroupedSelection(new List<MediaItemViewModel> { item });
-            for (int g = 0; g < ViewModel.GroupedMediaItems.Count; g++)
+            for (int groupIndex = 0; groupIndex < ViewModel.GroupedMediaItems.Count; groupIndex++)
             {
-                int idx = ViewModel.GroupedMediaItems[g].Items.IndexOf(item);
-                if (idx >= 0)
+                int itemIndex = ViewModel.GroupedMediaItems[groupIndex].Items.IndexOf(item);
+                if (itemIndex >= 0)
                 {
-                    BringGroupedItemIntoView(g, idx);
+                    BringGroupedItemIntoView(groupIndex, itemIndex, animateScroll);
                     break;
                 }
             }
@@ -2489,6 +2633,8 @@ public sealed partial class MainPage : Page
         _activeMorphStoryboard?.Stop();
 
         LightboxMorphImage.Source = source;
+        // A closing morph cut short (the lightbox reopened during it) never completes: free what it was waiting to free.
+        FreeLightboxBitmapsAfterMorph();
         LightboxMorphImage.Width = fromRect.Width;
         LightboxMorphImage.Height = fromRect.Height;
         Canvas.SetLeft(LightboxMorphImage, fromRect.Left);
@@ -2624,8 +2770,232 @@ public sealed partial class MainPage : Page
         DispatcherQueue.TryEnqueue(() => LightboxCloseButton.Focus(FocusState.Programmatic));
     }
 
-    private void LoadLightboxContent()
+    /// <summary>
+    /// Whether a picture is shown by one of the elements that hold an image object directly rather than through a tile's
+    /// binding. Its pixels must not be freed while it is.
+    /// </summary>
+    private bool IsShownOutsideTiles(ImageSource source) =>
+        ReferenceEquals(LightboxImage.Source, source) ||
+        ReferenceEquals(LightboxMorphImage.Source, source) ||
+        ReferenceEquals(LightboxSlideOutgoingImage.Source, source) ||
+        ReferenceEquals(InspectorPreviewImage.Source, source);
+
+    /// <summary>
+    /// Frees the pixels of a dropped picture (the lightbox's, the inspector's, a thumbnail an item let go of) unless something
+    /// still shows it: see MediaItemViewModel.ReplaceThumbnail. One decoded from a stream (SetSourceAsync: the lightbox's
+    /// neighbours and sharper copies, video frames) can't be freed by the app: it has no source to clear, and pointing it at
+    /// a 1x1 picture instead kept just as much (10 shown 12 MP photos: +205 MB either way). WinUI keeps only the last 4-5 of
+    /// those, though: flipping through 20 photos in the lightbox levelled off.
+    /// </summary>
+    private void FreeOwnBitmap(ImageSource? source)
     {
+        if (source is BitmapImage { UriSource: not null } bitmap && !IsShownOutsideTiles(bitmap))
+        {
+            bitmap.UriSource = null;
+        }
+    }
+
+    private static (string FilePath, long LastWriteTicks, long SizeBytes) GetLightboxCacheKey(MediaItemViewModel item) =>
+        (item.FilePath.ToUpperInvariant(), item.Model.LastWriteTimeUtc.Ticks, item.Model.FileSizeBytes);
+
+    private void CancelLightboxPrefetch()
+    {
+        if (_lightboxPrefetchCts is not null)
+        {
+            try { _lightboxPrefetchCts.Cancel(); } catch { }
+            _lightboxPrefetchCts.Dispose();
+            _lightboxPrefetchCts = null;
+        }
+    }
+
+    private void ScheduleLightboxAdjacentPrefetch(MediaItemViewModel currentItem, int preferredDirection)
+    {
+        CancelLightboxPrefetch();
+        var adjacentItems = ViewModel.GetLightboxAdjacentItems(preferredDirection);
+
+        // Retain only current + adjacent keys so memory stays capped at 3 decoded bitmaps.
+        var keepKeys = new HashSet<(string FilePath, long LastWriteTicks, long SizeBytes)>
+        {
+            GetLightboxCacheKey(currentItem)
+        };
+        foreach (var adjacentItem in adjacentItems)
+        {
+            keepKeys.Add(GetLightboxCacheKey(adjacentItem));
+        }
+
+        foreach (var existingKey in _lightboxBitmapCache.Keys.ToList())
+        {
+            if (!keepKeys.Contains(existingKey) && _lightboxBitmapCache.Remove(existingKey, out var dropped))
+            {
+                FreeOwnBitmap(dropped);
+            }
+        }
+
+        var prefetchTargets = adjacentItems
+            .Where(candidate => !candidate.IsVideo && !candidate.IsCloudOnly &&
+                                !_lightboxBitmapCache.ContainsKey(GetLightboxCacheKey(candidate)))
+            .ToList();
+        if (prefetchTargets.Count == 0) return;
+
+        var prefetchCts = new CancellationTokenSource();
+        _lightboxPrefetchCts = prefetchCts;
+
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!prefetchCts.IsCancellationRequested && ViewModel.IsLightboxOpen)
+            {
+                _ = PrefetchLightboxBitmapsAsync(prefetchTargets, prefetchCts.Token);
+            }
+        });
+    }
+
+    private async Task PrefetchLightboxBitmapsAsync(
+        IReadOnlyList<MediaItemViewModel> targets,
+        CancellationToken cancellationToken)
+    {
+        foreach (var targetItem in targets)
+        {
+            if (cancellationToken.IsCancellationRequested || !ViewModel.IsLightboxOpen) return;
+
+            var cacheKey = GetLightboxCacheKey(targetItem);
+            if (_lightboxBitmapCache.ContainsKey(cacheKey)) continue;
+
+            // Null is non-fatal (too big to prefetch, gone, undecodable): the normal load handles it if it is navigated to.
+            var prefetchedBitmap = await DecodeLightboxBitmapAsync(
+                targetItem.FilePath, GetLightboxDecodeWidth(targetItem, zoomedIn: false), LightboxPrefetchMaxBytes, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || !ViewModel.IsLightboxOpen) return;
+            if (prefetchedBitmap is not null)
+            {
+                _lightboxBitmapCache[cacheKey] = prefetchedBitmap;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads the file into memory (so it is never held open: edits and deletes aren't blocked) and decodes it, at
+    /// <paramref name="decodeWidth"/> device pixels wide, or at full resolution when that is 0. Null if it can't.
+    /// </summary>
+    private static async Task<BitmapImage?> DecodeLightboxBitmapAsync(string filePath, int decodeWidth, long maxBytes, CancellationToken cancellationToken)
+    {
+        byte[]? imageBytes;
+        try
+        {
+            imageBytes = await Task.Run(() =>
+            {
+                if (cancellationToken.IsCancellationRequested || !File.Exists(filePath)) return null;
+                var fileInfo = new FileInfo(filePath);
+                if (fileInfo.Length <= 0 || fileInfo.Length > maxBytes) return null;
+                using var fileStream = new FileStream(
+                    filePath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                var buffer = new byte[fileInfo.Length];
+                fileStream.ReadExactly(buffer);
+                return buffer;
+            }, cancellationToken);
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (imageBytes is null || cancellationToken.IsCancellationRequested) return null;
+
+        try
+        {
+            var bitmap = new BitmapImage { CreateOptions = BitmapCreateOptions.IgnoreImageCache };
+            if (decodeWidth > 0)
+            {
+                bitmap.DecodePixelWidth = decodeWidth;
+                bitmap.DecodePixelType = DecodePixelType.Physical;
+            }
+            using var memoryStream = new MemoryStream(imageBytes, writable: false);
+            using var randomAccessStream = memoryStream.AsRandomAccessStream();
+            await bitmap.SetSourceAsync(randomAccessStream);
+            return bitmap.PixelWidth > 0 ? bitmap : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// How wide to decode a lightbox photo, in device pixels. In Fit mode at zoom 1 the picture is never drawn bigger than its
+    /// fitted size, so it is decoded at that: a 24 MP photo takes about 96 MB decoded at full size and about 15 MB at the size of
+    /// a 2800 x 1600 window, and the lightbox keeps three (the current one and both neighbours). 0 means full resolution: 100%
+    /// mode, zoomed in, a size the index doesn't know, or a picture that isn't much bigger than the window anyway.
+    /// The longer fitted side is asked for as the width so the decode is never too small whichever way the decoder applies the
+    /// photo's EXIF rotation; at worst a portrait photo gets a few more pixels than it needs.
+    /// </summary>
+    private int GetLightboxDecodeWidth(MediaItemViewModel item, bool zoomedIn)
+    {
+        if (!_lightboxFitToWindow || zoomedIn || item.Model.Width <= 0 || item.Model.Height <= 0) return 0;
+        var fit = ComputeLightboxFitRect(item);
+        int needed = (int)Math.Ceiling(Math.Max(fit.Width, fit.Height) * DevicePixelScale);
+        return needed > 0 && needed < Math.Max(item.Model.Width, item.Model.Height) * 0.9 ? needed : 0;
+    }
+
+    private void CancelLightboxSharpen()
+    {
+        _lightboxSharpenTarget = null;
+        var previous = Interlocked.Exchange(ref _lightboxSharpenCts, null);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A photo decoded at window size (see <see cref="GetLightboxDecodeWidth"/>) is decoded again when more pixels are wanted:
+    /// 100% mode, zooming in, a bigger window. The sharper copy replaces the shown one only once it has decoded, so the picture
+    /// never blanks meanwhile.
+    /// </summary>
+    private void SharpenLightboxImageIfNeeded()
+    {
+        if (!ViewModel.IsLightboxOpen || ViewModel.LightboxItem is not { IsVideo: false } item) return;
+        if (LightboxImage.Source is not BitmapImage { DecodePixelWidth: > 0 } shown) return;   // full resolution already
+        var cacheKey = GetLightboxCacheKey(item);
+        if (!_lightboxBitmapCache.TryGetValue(cacheKey, out var cached) || !ReferenceEquals(cached, shown)) return;   // e.g. the grid thumbnail standing in for a missing file
+
+        bool zoomedIn = _lightboxFitToWindow && LightboxZoomViewer.ZoomFactor > 1.02f;
+        int needed = GetLightboxDecodeWidth(item, zoomedIn);
+        if (needed > 0 && needed <= shown.DecodePixelWidth) return;
+        if (_lightboxSharpenTarget is { } pending && ReferenceEquals(pending.Item, item) && pending.DecodeWidth == needed) return;   // already on its way (or failed: not retried)
+
+        CancelLightboxSharpen();
+        var cts = new CancellationTokenSource();
+        _lightboxSharpenCts = cts;
+        _lightboxSharpenTarget = (item, needed);
+        _ = SharpenLightboxImageAsync(item, cacheKey, shown, needed, cts.Token);
+    }
+
+    private async Task SharpenLightboxImageAsync(
+        MediaItemViewModel item,
+        (string FilePath, long LastWriteTicks, long SizeBytes) cacheKey,
+        BitmapImage shown,
+        int decodeWidth,
+        CancellationToken cancellationToken)
+    {
+        var sharper = await DecodeLightboxBitmapAsync(item.FilePath, decodeWidth, long.MaxValue, cancellationToken);
+        if (sharper is null || cancellationToken.IsCancellationRequested || !ViewModel.IsLightboxOpen ||
+            !ReferenceEquals(ViewModel.LightboxItem, item) || !ReferenceEquals(LightboxImage.Source, shown))
+        {
+            return;
+        }
+
+        _lightboxSharpenTarget = null;
+        _lightboxBitmapCache[cacheKey] = sharper;
+        LightboxImage.Source = sharper;
+        FreeOwnBitmap(shown);
+        if (!_lightboxFitToWindow) ApplyLightboxViewMode(resetScroll: false);   // 100% is sized from the image's own pixels
+    }
+
+    private void LoadLightboxContent(int preferredPrefetchDirection = 1)
+    {
+        CancelLightboxSharpen();
         _suspendedLightboxVideoPath = null;
         ReleaseVideoPlayerSource(LightboxVideoPlayer);
         LightboxVideoPlayer.Visibility = Visibility.Collapsed;
@@ -2636,25 +3006,27 @@ public sealed partial class MainPage : Page
         var item = ViewModel.LightboxItem;
         if (item is null) return;
 
-        // Keep center-panel selection synced unless viewing a multi-select subset (preserve user's multi-selection)
-        if (!ViewModel.IsLightboxScoped)
-        {
-            SyncGridSelectionToItem(item);
-        }
-
         if (item.IsVideo)
         {
             StartLightboxVideoPlayback(item);
         }
         else
         {
-            if (File.Exists(item.FilePath))
+            var cacheKey = GetLightboxCacheKey(item);
+            if (_lightboxBitmapCache.TryGetValue(cacheKey, out var cachedBitmap))
             {
-                var bitmap = new BitmapImage
+                LightboxImage.Source = cachedBitmap;
+            }
+            else if (File.Exists(item.FilePath))
+            {
+                var bitmap = new BitmapImage { CreateOptions = BitmapCreateOptions.IgnoreImageCache };
+                int decodeWidth = GetLightboxDecodeWidth(item, zoomedIn: false);
+                if (decodeWidth > 0)
                 {
-                    CreateOptions = BitmapCreateOptions.IgnoreImageCache,
-                    UriSource = new Uri(item.FilePath)
-                };
+                    bitmap.DecodePixelWidth = decodeWidth;
+                    bitmap.DecodePixelType = DecodePixelType.Physical;
+                }
+                bitmap.UriSource = new Uri(item.FilePath);
                 // The decoded size isn't known until the image opens; 100% mode sizes the picture from it.
                 bitmap.ImageOpened += (_, _) =>
                 {
@@ -2663,6 +3035,7 @@ public sealed partial class MainPage : Page
                         ApplyLightboxViewMode(resetScroll: false);
                     }
                 };
+                _lightboxBitmapCache[cacheKey] = bitmap;
                 LightboxImage.Source = bitmap;
             }
             else
@@ -2672,6 +3045,14 @@ public sealed partial class MainPage : Page
             LightboxZoomViewer.Visibility = Visibility.Visible;
             ApplyLightboxViewMode(resetScroll: true);
         }
+
+        // Keep center-panel selection, metadata, and inspector preview synced in the same frame as the lightbox image.
+        if (!ViewModel.IsLightboxScoped)
+        {
+            SyncGridSelectionToItem(item, animateScroll: false);
+        }
+
+        ScheduleLightboxAdjacentPrefetch(item, preferredPrefetchDirection);
     }
 
     private void StartLightboxVideoPlayback(MediaItemViewModel item)
@@ -2779,7 +3160,11 @@ public sealed partial class MainPage : Page
                 return;
             }
 
-            var frame = await ShellThumbnailService.ExtractVideoFrameAsync(item.FilePath, 1920, DispatcherQueue, cts.Token);
+            // As big as the lightbox can show it (the box ComputeLightboxFitRect fits pictures into), in device pixels.
+            double pixelScale = DevicePixelScale;
+            int boxWidth = (int)Math.Ceiling(Math.Max(320, RootGrid.ActualWidth - 16) * pixelScale);
+            int boxHeight = (int)Math.Ceiling(Math.Max(240, RootGrid.ActualHeight - 16) * pixelScale);
+            var frame = await ShellThumbnailService.ExtractVideoFrameAsync(item.FilePath, boxWidth, boxHeight, DispatcherQueue, cts.Token);
             if (frame is null || cts.IsCancellationRequested || !ViewModel.IsLightboxOpen ||
                 !ReferenceEquals(ViewModel.LightboxItem, item) ||
                 LightboxVideoReplayOverlay.Visibility != Visibility.Visible)
@@ -2809,7 +3194,9 @@ public sealed partial class MainPage : Page
     /// <summary>The shown image's size in pixels: what the decoder produced if it has by now, else what the index recorded.</summary>
     private (int Width, int Height) GetLightboxImagePixelSize()
     {
-        if (LightboxImage.Source is BitmapImage { PixelWidth: > 0, PixelHeight: > 0 } bitmap)
+        // A picture decoded smaller than the file (DecodePixelWidth set) doesn't tell the file's own size: use the index's.
+        if (LightboxImage.Source is BitmapImage { PixelWidth: > 0, PixelHeight: > 0 } bitmap &&
+            (bitmap.DecodePixelWidth <= 0 || ViewModel.LightboxItem is not { Model.Width: > 0, Model.Height: > 0 }))
         {
             return (bitmap.PixelWidth, bitmap.PixelHeight);
         }
@@ -2990,6 +3377,10 @@ public sealed partial class MainPage : Page
         }
 
         UpdateLightboxModeIndicator();
+
+        // 100% always wants the full picture. In Fit a reset zoom may not have landed yet (the ZoomFactor read now can still be
+        // the previous picture's), and at zoom 1 nothing more is needed anyway: ViewChanged checks again once it has settled.
+        if (!resetScroll || !_lightboxFitToWindow) SharpenLightboxImageIfNeeded();
     }
 
     private void UpdateLightboxModeIndicator()
@@ -3017,6 +3408,7 @@ public sealed partial class MainPage : Page
         if (ViewModel.IsLightboxOpen)
         {
             UpdateLightboxModeIndicator();
+            if (!args.IsIntermediate) SharpenLightboxImageIfNeeded();   // zoomed in past the fitted size
         }
     }
 
@@ -3388,6 +3780,11 @@ public sealed partial class MainPage : Page
         LightboxTagsFlyout.Hide();
         ProtectedCursor = null;
 
+        CancelLightboxPrefetch();
+        CancelLightboxSharpen();
+        var lightboxBitmaps = _lightboxBitmapCache.Values.ToList();
+        _lightboxBitmapCache.Clear();
+
         CancelLightboxReplayFrameLoad();
         ReleaseVideoPlayerSource(LightboxVideoPlayer);
         LightboxVideoPlayer.Visibility = Visibility.Collapsed;
@@ -3413,14 +3810,29 @@ public sealed partial class MainPage : Page
             }
         });
 
-        if (closingItem is not null && fromRect.HasValue && morphSource is not null)
+        // The lightbox's pictures are freed once nothing shows them: right away, or after the closing morph (which shows one).
+        if (closingItem is not null && fromRect.HasValue && morphSource is not null &&
+            FindTileImageElement(closingItem) is FrameworkElement targetFe && targetFe.ActualWidth > 10 && targetFe.ActualHeight > 10)
         {
-            if (FindTileImageElement(closingItem) is FrameworkElement targetFe && targetFe.ActualWidth > 10 && targetFe.ActualHeight > 10)
-            {
-                var toRect = targetFe.TransformToVisual(RootGrid).TransformBounds(new Rect(0, 0, targetFe.ActualWidth, targetFe.ActualHeight));
-                RunMorphAnimation(morphSource, fromRect.Value, toRect, durationMs: 280, () => { });
-            }
+            var toRect = targetFe.TransformToVisual(RootGrid).TransformBounds(new Rect(0, 0, targetFe.ActualWidth, targetFe.ActualHeight));
+            RunMorphAnimation(morphSource, fromRect.Value, toRect, durationMs: 280, FreeLightboxBitmapsAfterMorph);
+            _lightboxBitmapsAfterMorph = lightboxBitmaps;
         }
+        else
+        {
+            foreach (var bitmap in lightboxBitmaps) FreeOwnBitmap(bitmap);
+        }
+    }
+
+    /// <summary>The closed lightbox's pictures, freed when its closing morph ends or another morph cuts it short.</summary>
+    private List<BitmapImage>? _lightboxBitmapsAfterMorph;
+
+    private void FreeLightboxBitmapsAfterMorph()
+    {
+        var bitmaps = _lightboxBitmapsAfterMorph;
+        _lightboxBitmapsAfterMorph = null;
+        if (bitmaps is null) return;
+        foreach (var bitmap in bitmaps) FreeOwnBitmap(bitmap);
     }
 
     private void LightboxClose_Click(object sender, RoutedEventArgs args) => CloseLightboxViewer();
@@ -3478,7 +3890,7 @@ public sealed partial class MainPage : Page
     private void LoadAndSlideLightbox(ImageSource? outgoingSource, Rect? outgoingRect, int delta)
     {
         StopLightboxSlideAnimation();
-        LoadLightboxContent();
+        LoadLightboxContent(delta);
 
         double slideDistance = Math.Clamp(RootGrid.ActualWidth * 0.24, 160, 420);
         double incomingStartX = delta > 0 ? slideDistance : -slideDistance;
@@ -4575,6 +4987,8 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private BitmapImage? _inspectorOwnBitmap;   // the preview decoded for the inspector itself (CreateInspectorBitmap), freed when replaced
+
     private void ResetInspectorPreview()
     {
         CancelInspectorVideoFrameLoad();
@@ -4584,6 +4998,10 @@ public sealed partial class MainPage : Page
         InspectorPreviewImage.Source = null;
         InspectorPreviewImage.Visibility = Visibility.Collapsed;
         InspectorPreviewBox.MinHeight = 0;
+
+        // Every selection change comes through here; without this, stepping through photos kept the pixels of each preview.
+        FreeOwnBitmap(_inspectorOwnBitmap);
+        _inspectorOwnBitmap = null;
     }
 
     private void InspectorVideoPlay_Click(object sender, RoutedEventArgs args)
@@ -4646,6 +5064,14 @@ public sealed partial class MainPage : Page
             // Not on this PC: the shell thumbnail is all there is to show (and nothing is read from the file).
             ResetInspectorPreview();
             ShowInspectorThumbnail(item);
+            return;
+        }
+
+        if (!item.IsVideo && _lightboxBitmapCache.TryGetValue(GetLightboxCacheKey(item), out var cachedLightboxBitmap))
+        {
+            ResetInspectorPreview();
+            InspectorPreviewImage.Source = cachedLightboxBitmap;
+            InspectorPreviewImage.Visibility = Visibility.Visible;
             return;
         }
 
@@ -4729,7 +5155,8 @@ public sealed partial class MainPage : Page
 
         if (exists)
         {
-            InspectorPreviewImage.Source = CreateInspectorBitmap(item);
+            _inspectorOwnBitmap = CreateInspectorBitmap(item);
+            InspectorPreviewImage.Source = _inspectorOwnBitmap;
             InspectorPreviewImage.Visibility = Visibility.Visible;
         }
         else
@@ -4750,7 +5177,7 @@ public sealed partial class MainPage : Page
                 Math.Max(InspectorPreviewImage.ActualWidth, ViewModel.Settings.RightInspectorWidth) * DevicePixelScale,
                 480,
                 1200);
-            var frame = await ShellThumbnailService.ExtractVideoFrameAsync(item.FilePath, maxWidth, DispatcherQueue, cts.Token);
+            var frame = await ShellThumbnailService.ExtractVideoFrameAsync(item.FilePath, maxWidth, 0, DispatcherQueue, cts.Token);
             if (frame is null || cts.IsCancellationRequested || version != _inspectorPreviewVersion ||
                 InspectorVideoPlayer.Source is not null || !ReferenceEquals(ViewModel.PrimarySelectedItem, item))
             {

@@ -63,6 +63,7 @@ try {
 
         Remove-UnusedSatelliteLocales -AppPublishDir "publish\lite\app"
         Copy-Item "publish\TagShelf-Launcher.exe" "publish\lite\TagShelf.exe"
+        Copy-Item "scripts\Create-Shortcuts.bat" "publish\lite\Create-Shortcuts.bat"
         [System.IO.File]::WriteAllBytes((Join-Path $repoRoot "publish\lite\.portable"), [byte[]]@())
 
         $liteZipPath = "publish\release\TagShelf-v$version-win-x64-lite.zip"
@@ -89,6 +90,7 @@ try {
         Write-Host "`nPackaging self-contained portable zip..." -ForegroundColor Yellow
         Remove-Item -Recurse -Force "publish\portable" -ErrorAction SilentlyContinue
         Copy-Item -Recurse -Force "publish\self-contained" "publish\portable"
+        Copy-Item "scripts\Create-Shortcuts.bat" "publish\portable\Create-Shortcuts.bat"
         [System.IO.File]::WriteAllBytes((Join-Path $repoRoot "publish\portable\.portable"), [byte[]]@())
 
         $portableZipPath = "publish\release\TagShelf-v$version-win-x64-portable.zip"

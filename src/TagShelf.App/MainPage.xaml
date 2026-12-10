@@ -903,10 +903,9 @@
                                                        ElementPrepared="GroupItemsRepeater_ElementPrepared" ElementClearing="GroupItemsRepeater_ElementClearing"
                                                        Visibility="{x:Bind Sizing.IsUniformLayout, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                             <ItemsRepeater.Layout>
-                                                <UniformGridLayout MinItemWidth="{x:Bind Sizing.CellWidth, Mode=OneWay}"
-                                                                   MinItemHeight="{x:Bind Sizing.CellHeight, Mode=OneWay}"
-                                                                   MinColumnSpacing="2" MinRowSpacing="2"
-                                                                   ItemsStretch="None" />
+                                                <shell:UniformVirtualizingGridLayout ItemWidth="{x:Bind Sizing.CellWidth, Mode=OneWay}"
+                                                                                     ItemHeight="{x:Bind Sizing.CellHeight, Mode=OneWay}"
+                                                                                     ColumnSpacing="2" RowSpacing="2" />
                                             </ItemsRepeater.Layout>
                                         </ItemsRepeater>
 

@@ -58,6 +58,226 @@ public sealed class NonVirtualizingStackLayout : NonVirtualizingLayout
 }
 
 /// <summary>
+/// Turns an <see cref="ItemsRepeater"/>'s <c>RealizationRect</c> into the band of a custom virtualizing layout that should
+/// hold elements. Shared by <see cref="UniformVirtualizingGridLayout"/> and <see cref="MediaGalleryLayout"/>, which sit in
+/// nested repeaters (one per group) where most of the repeaters are off screen at any time.
+/// </summary>
+internal static class RealizationBand
+{
+    private const double MaxBandHeight = 4000.0;
+    private const double Margin = 250.0;
+    private const double UnboundedHostHeight = 1200.0;
+
+    /// <summary>
+    /// False when nothing should be realized: the repeater has no viewport yet (its first measure is handed an empty rect at
+    /// the origin, and it measures again once the ScrollViewer reports one), or the window lies wholly above or below the
+    /// layout's own extent. Treating those like "unknown, realize the first screenful" made every group of a grouped view
+    /// build a screenful of tiles at once, and kept a row of tiles alive in every group below the viewport.
+    /// </summary>
+    public static bool TryGet(Rect realizationRect, double layoutHeight, out double minY, out double maxY)
+    {
+        minY = 0.0;
+        maxY = 0.0;
+
+        // A host with no bound at all (not a ScrollViewer): never realize the whole collection in one go.
+        if (double.IsNaN(realizationRect.Height) || double.IsInfinity(realizationRect.Height) || double.IsNaN(realizationRect.Top))
+        {
+            maxY = UnboundedHostHeight;
+            return true;
+        }
+
+        if (realizationRect.Height <= 0) return false;
+
+        // The repeater's window is its viewport plus a cache buffer on each side, so the visible rows sit in its middle.
+        // Cap the height around that middle: capping from the top would cut off the visible rows in a tall window.
+        double height = Math.Min(realizationRect.Height, MaxBandHeight);
+        double centre = realizationRect.Top + (realizationRect.Height / 2.0);
+        minY = centre - (height / 2.0) - Margin;
+        maxY = centre + (height / 2.0) + Margin;
+        return maxY >= 0.0 && minY <= layoutHeight;
+    }
+}
+
+/// <summary>
+/// Deterministic virtualizing uniform grid layout for grouped Card/Tile sections hosted inside
+/// <see cref="NonVirtualizingStackLayout"/>. Replaces WinUI 3's <see cref="UniformGridLayout"/>, whose
+/// scroll-anchoring and size-estimation updates inside nested repeaters cause two-stage mouse-wheel resistance.
+/// </summary>
+public sealed class UniformVirtualizingGridLayout : VirtualizingLayout
+{
+    public static readonly DependencyProperty ItemWidthProperty =
+        DependencyProperty.Register(
+            nameof(ItemWidth),
+            typeof(double),
+            typeof(UniformVirtualizingGridLayout),
+            new PropertyMetadata(180.0, OnLayoutPropertyChanged));
+
+    public static readonly DependencyProperty ItemHeightProperty =
+        DependencyProperty.Register(
+            nameof(ItemHeight),
+            typeof(double),
+            typeof(UniformVirtualizingGridLayout),
+            new PropertyMetadata(180.0, OnLayoutPropertyChanged));
+
+    public static readonly DependencyProperty ColumnSpacingProperty =
+        DependencyProperty.Register(
+            nameof(ColumnSpacing),
+            typeof(double),
+            typeof(UniformVirtualizingGridLayout),
+            new PropertyMetadata(2.0, OnLayoutPropertyChanged));
+
+    public static readonly DependencyProperty RowSpacingProperty =
+        DependencyProperty.Register(
+            nameof(RowSpacing),
+            typeof(double),
+            typeof(UniformVirtualizingGridLayout),
+            new PropertyMetadata(2.0, OnLayoutPropertyChanged));
+
+    public double ItemWidth
+    {
+        get => (double)GetValue(ItemWidthProperty);
+        set => SetValue(ItemWidthProperty, value);
+    }
+
+    public double ItemHeight
+    {
+        get => (double)GetValue(ItemHeightProperty);
+        set => SetValue(ItemHeightProperty, value);
+    }
+
+    public double ColumnSpacing
+    {
+        get => (double)GetValue(ColumnSpacingProperty);
+        set => SetValue(ColumnSpacingProperty, value);
+    }
+
+    public double RowSpacing
+    {
+        get => (double)GetValue(RowSpacingProperty);
+        set => SetValue(RowSpacingProperty, value);
+    }
+
+    private static void OnLayoutPropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (sender is UniformVirtualizingGridLayout layout)
+        {
+            layout.InvalidateMeasure();
+        }
+    }
+
+    private sealed class UniformState
+    {
+        public int Columns { get; set; } = 1;
+        public double CellWidth { get; set; } = 180.0;
+        public double CellHeight { get; set; } = 180.0;
+        public double ColumnSpacing { get; set; } = 2.0;
+        public double RowSpacing { get; set; } = 2.0;
+        public double ContainerHeight { get; set; }
+        public List<(int Index, UIElement Element)> Realized { get; } = [];
+    }
+
+    protected override void InitializeForContextCore(VirtualizingLayoutContext context)
+    {
+        context.LayoutState = new UniformState();
+    }
+
+    protected override void UninitializeForContextCore(VirtualizingLayoutContext context)
+    {
+        context.LayoutState = null;
+    }
+
+    protected override void OnItemsChangedCore(VirtualizingLayoutContext context, object source, NotifyCollectionChangedEventArgs args)
+    {
+        if (context.LayoutState is UniformState state)
+        {
+            state.Realized.Clear();
+        }
+        InvalidateMeasure();
+    }
+
+    protected override Size MeasureOverride(VirtualizingLayoutContext context, Size availableSize)
+    {
+        int itemCount = context.ItemCount;
+        var state = context.LayoutState as UniformState ?? new UniformState();
+        context.LayoutState = state;
+        state.Realized.Clear();
+
+        if (itemCount == 0)
+        {
+            state.ContainerHeight = 0;
+            return new Size(0, 0);
+        }
+
+        double containerWidth = double.IsInfinity(availableSize.Width) || availableSize.Width <= 0
+            ? 800.0
+            : availableSize.Width;
+
+        double cellWidth = Math.Max(40.0, ItemWidth);
+        double cellHeight = Math.Max(40.0, ItemHeight);
+        double colSpacing = Math.Max(0.0, ColumnSpacing);
+        double rowSpacing = Math.Max(0.0, RowSpacing);
+        int columns = Math.Max(1, (int)Math.Floor((containerWidth + colSpacing) / (cellWidth + colSpacing)));
+        int totalRows = (itemCount + columns - 1) / columns;
+        double rowPitch = cellHeight + rowSpacing;
+        double totalHeight = totalRows > 0 ? (totalRows * rowPitch) - rowSpacing : 0.0;
+
+        state.Columns = columns;
+        state.CellWidth = cellWidth;
+        state.CellHeight = cellHeight;
+        state.ColumnSpacing = colSpacing;
+        state.RowSpacing = rowSpacing;
+        state.ContainerHeight = totalHeight;
+
+        // Only the rows inside the repeater's realization window get tiles: a group that is off screen (above or below
+        // the viewport), or one the repeater has not been given a viewport for yet, realizes nothing.
+        if (!RealizationBand.TryGet(context.RealizationRect, totalHeight, out double minY, out double maxY))
+        {
+            return new Size(containerWidth, Math.Max(0.0, totalHeight));
+        }
+
+        int firstRow = Math.Max(0, (int)Math.Floor(minY / rowPitch));
+        int lastRow = Math.Min(totalRows - 1, (int)Math.Floor(maxY / rowPitch));
+        if (firstRow > lastRow)
+        {
+            return new Size(containerWidth, Math.Max(0.0, totalHeight));
+        }
+
+        int firstIndex = firstRow * columns;
+        int lastIndex = Math.Min(itemCount - 1, ((lastRow + 1) * columns) - 1);
+        var cellSize = new Size(cellWidth, cellHeight);
+
+        for (int index = firstIndex; index <= lastIndex; index++)
+        {
+            var element = context.GetOrCreateElementAt(index);
+            element.Measure(cellSize);
+            state.Realized.Add((index, element));
+        }
+
+        return new Size(containerWidth, Math.Max(0.0, totalHeight));
+    }
+
+    protected override Size ArrangeOverride(VirtualizingLayoutContext context, Size finalSize)
+    {
+        if (context.LayoutState is not UniformState state || state.Realized.Count == 0)
+        {
+            return new Size(finalSize.Width, Math.Max(0.0, (context.LayoutState as UniformState)?.ContainerHeight ?? finalSize.Height));
+        }
+
+        double colPitch = state.CellWidth + state.ColumnSpacing;
+        double rowPitch = state.CellHeight + state.RowSpacing;
+
+        foreach (var (index, element) in state.Realized)
+        {
+            int row = index / state.Columns;
+            int col = index % state.Columns;
+            element.Arrange(new Rect(col * colPitch, row * rowPitch, state.CellWidth, state.CellHeight));
+        }
+
+        return new Size(finalSize.Width, Math.Max(0.0, state.ContainerHeight));
+    }
+}
+
+/// <summary>
 /// Virtualized WinUI 3 layout supporting Justified rows (mode 2) and Masonry waterfall columns (mode 3),
 /// ported from Lap's calculateJustifiedLayout and calculateMasonryLayout algorithms.
 /// </summary>
@@ -206,26 +426,12 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
             state.IsDirty = false;
         }
 
-        // Guard against an uninitialized/infinite RealizationRect on first measure pass so we NEVER
-        // realize the entire library synchronously (which would hang the UI thread on large libraries).
-        var realizationRect = context.RealizationRect;
-        double minY;
-        double maxY;
-        if (realizationRect.Height > 0 && !double.IsInfinity(realizationRect.Height) && !double.IsNaN(realizationRect.Height))
+        // Only the tiles inside the repeater's realization window get elements: a group that is off screen, or one the
+        // repeater has not been given a viewport for yet (its first measure), realizes nothing instead of a screenful.
+        // A realization rect that is unbounded still never realizes the entire library synchronously.
+        if (!RealizationBand.TryGet(context.RealizationRect, state.ContainerHeight, out double minY, out double maxY))
         {
-            double clampedHeight = Math.Min(realizationRect.Height, 4000);
-            minY = realizationRect.Top - 250;
-            maxY = realizationRect.Top + clampedHeight + 250;
-        }
-        else if (realizationRect.Height == 0 && (realizationRect.Top < -1 || realizationRect.Top > state.ContainerHeight + 1))
-        {
-            // Empty off-screen realization rect for a non-visible group: realize nothing.
             return new Size(containerWidth, Math.Max(0, state.ContainerHeight));
-        }
-        else
-        {
-            minY = 0;
-            maxY = 1200;
         }
 
         // Default ElementRealizationOptions.None lets WinUI's ItemsRepeater automatically recycle
