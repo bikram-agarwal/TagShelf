@@ -125,6 +125,10 @@ public static class Strings
     public static string TooltipClosePane => Get(nameof(TooltipClosePane));
     public static string PaneHeaderLibrary => Get(nameof(PaneHeaderLibrary));
     public static string PaneHeaderInspector => Get(nameof(PaneHeaderInspector));
+    public static string PanelsSectionTitle => Get(nameof(PanelsSectionTitle));
+    public static string AppearanceSidePanels => Get(nameof(AppearanceSidePanels));
+    public static string AppearancePanelLibrary => Get(nameof(AppearancePanelLibrary));
+    public static string AppearancePanelDetails => Get(nameof(AppearancePanelDetails));
     public static string DiagHudTitle => Get(nameof(DiagHudTitle));
     public static string DiagHudForceGc => Get(nameof(DiagHudForceGc));
     public static string DiagHudTooltipForceGc => Get(nameof(DiagHudTooltipForceGc));

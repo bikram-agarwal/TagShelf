@@ -56,6 +56,7 @@ public sealed partial class MainPage : Page
     private bool _leftDrawerOpen;
     private bool _rightDrawerOpen;
     private bool _isFilterToolbarWrapped;
+    private Action? _refreshAppearancePanelPills;
     private ProcessDiagnosticsSampler? _diagnosticsSampler;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _diagnosticsTimer;
     private bool _isDraggingDiagnosticsHud;
@@ -1338,7 +1339,15 @@ public sealed partial class MainPage : Page
         switch (_layoutTier)
         {
             case LayoutTier.Wide:
-                _wideLeftVisible = !_wideLeftVisible;
+                if (_wideLeftVisible)
+                {
+                    _wideLeftVisible = false;
+                }
+                else
+                {
+                    _leftDrawerOpen = !_leftDrawerOpen;
+                    if (_leftDrawerOpen) _rightDrawerOpen = false;
+                }
                 break;
             case LayoutTier.Medium:
                 if (_mediumPinnedPane == MediumPinnedPane.Left)
@@ -1365,7 +1374,15 @@ public sealed partial class MainPage : Page
         switch (_layoutTier)
         {
             case LayoutTier.Wide:
-                _wideRightVisible = !_wideRightVisible;
+                if (_wideRightVisible)
+                {
+                    _wideRightVisible = false;
+                }
+                else
+                {
+                    _rightDrawerOpen = !_rightDrawerOpen;
+                    if (_rightDrawerOpen) _leftDrawerOpen = false;
+                }
                 break;
             case LayoutTier.Medium:
                 if (_mediumPinnedPane == MediumPinnedPane.Right)
@@ -1389,6 +1406,14 @@ public sealed partial class MainPage : Page
 
     private void PinLeftPaneButton_Click(object sender, RoutedEventArgs args)
     {
+        if (_layoutTier == LayoutTier.Wide)
+        {
+            _wideLeftVisible = !_wideLeftVisible;
+            _leftDrawerOpen = false;
+            ApplyAdaptiveSidebarLayout();
+            return;
+        }
+
         if (_layoutTier != LayoutTier.Medium) return;
         _mediumPinnedPane = _mediumPinnedPane == MediumPinnedPane.Left
             ? MediumPinnedPane.None
@@ -1400,6 +1425,14 @@ public sealed partial class MainPage : Page
 
     private void PinRightPaneButton_Click(object sender, RoutedEventArgs args)
     {
+        if (_layoutTier == LayoutTier.Wide)
+        {
+            _wideRightVisible = !_wideRightVisible;
+            _rightDrawerOpen = false;
+            ApplyAdaptiveSidebarLayout();
+            return;
+        }
+
         if (_layoutTier != LayoutTier.Medium) return;
         _mediumPinnedPane = _mediumPinnedPane == MediumPinnedPane.Right
             ? MediumPinnedPane.None
@@ -1458,8 +1491,8 @@ public sealed partial class MainPage : Page
             case LayoutTier.Wide:
                 leftDocked = _wideLeftVisible;
                 rightDocked = _wideRightVisible;
-                leftOverlay = false;
-                rightOverlay = false;
+                leftOverlay = !leftDocked && _leftDrawerOpen;
+                rightOverlay = !rightDocked && _rightDrawerOpen;
                 break;
             case LayoutTier.Medium:
                 leftDocked = _mediumPinnedPane == MediumPinnedPane.Left;
@@ -1495,6 +1528,8 @@ public sealed partial class MainPage : Page
             savedRightWidth = Math.Clamp(savedRightWidth, 260, Math.Max(260, totalWidth - MinCenterPaneWidth - 6));
         }
 
+        bool canPin = _layoutTier != LayoutTier.Compact;
+
         // Left pane
         if (leftDocked)
         {
@@ -1512,9 +1547,8 @@ public sealed partial class MainPage : Page
             LeftSidebarBorder.Translation = Vector3.Zero;
             LeftSidebarBorder.Visibility = Visibility.Visible;
 
-            bool showMediumPinHeader = _layoutTier == LayoutTier.Medium;
-            LeftPaneDrawerHeader.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
-            PinLeftPaneButton.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
+            LeftPaneDrawerHeader.Visibility = Visibility.Visible;
+            PinLeftPaneButton.Visibility = canPin ? Visibility.Visible : Visibility.Collapsed;
             PinLeftPaneGlyph.Glyph = "\uE77A"; // Unpin
             ToolTipService.SetToolTip(PinLeftPaneButton, Strings.TooltipUnpinPane);
             CloseLeftPaneButton.Visibility = Visibility.Collapsed;
@@ -1536,7 +1570,6 @@ public sealed partial class MainPage : Page
             LeftSidebarBorder.Visibility = Visibility.Visible;
 
             LeftPaneDrawerHeader.Visibility = Visibility.Visible;
-            bool canPin = _layoutTier == LayoutTier.Medium;
             PinLeftPaneButton.Visibility = canPin ? Visibility.Visible : Visibility.Collapsed;
             PinLeftPaneGlyph.Glyph = "\uE718"; // Pin
             ToolTipService.SetToolTip(PinLeftPaneButton, Strings.TooltipPinPane);
@@ -1567,9 +1600,8 @@ public sealed partial class MainPage : Page
             RightInspectorBorder.Translation = Vector3.Zero;
             RightInspectorBorder.Visibility = Visibility.Visible;
 
-            bool showMediumPinHeader = _layoutTier == LayoutTier.Medium;
-            RightPaneDrawerHeader.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
-            PinRightPaneButton.Visibility = showMediumPinHeader ? Visibility.Visible : Visibility.Collapsed;
+            RightPaneDrawerHeader.Visibility = Visibility.Visible;
+            PinRightPaneButton.Visibility = canPin ? Visibility.Visible : Visibility.Collapsed;
             PinRightPaneGlyph.Glyph = "\uE77A"; // Unpin
             ToolTipService.SetToolTip(PinRightPaneButton, Strings.TooltipUnpinPane);
             CloseRightPaneButton.Visibility = Visibility.Collapsed;
@@ -1591,7 +1623,6 @@ public sealed partial class MainPage : Page
             RightInspectorBorder.Visibility = Visibility.Visible;
 
             RightPaneDrawerHeader.Visibility = Visibility.Visible;
-            bool canPin = _layoutTier == LayoutTier.Medium;
             PinRightPaneButton.Visibility = canPin ? Visibility.Visible : Visibility.Collapsed;
             PinRightPaneGlyph.Glyph = "\uE718"; // Pin
             ToolTipService.SetToolTip(PinRightPaneButton, Strings.TooltipPinPane);
@@ -1607,6 +1638,9 @@ public sealed partial class MainPage : Page
 
         CenterPaneBorder.Margin = new Thickness(leftDocked ? 0 : 6, 0, rightDocked ? 0 : 6, 6);
         SidebarDrawerScrim.Visibility = (leftOverlay || rightOverlay) ? Visibility.Visible : Visibility.Collapsed;
+        LeftSidebarEdgeTab.Visibility = (!leftDocked && !leftOverlay) ? Visibility.Visible : Visibility.Collapsed;
+        RightSidebarEdgeTab.Visibility = (!rightDocked && !rightOverlay) ? Visibility.Visible : Visibility.Collapsed;
+        _refreshAppearancePanelPills?.Invoke();
     }
 
     private void PersistResizedPanelHeight(Border panel)
@@ -7736,9 +7770,102 @@ public sealed partial class MainPage : Page
         };
         hoverLabelCombo.SelectionChanged += (_, _) => SaveAppearanceInstant();
 
+        // 3. Panels (Side Panels: Library / Details toggle pills, two-way synced with headers & edge tabs)
+        var subtlePillBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
+
+        Button CreatePanelTogglePill(string label) => new()
+        {
+            Content = label,
+            Padding = new Thickness(10, 5, 10, 5),
+            CornerRadius = new CornerRadius(5),
+            BorderThickness = new Thickness(1),
+            UseSystemFocusVisuals = false
+        };
+
+        var libraryPanelPill = CreatePanelTogglePill(Strings.AppearancePanelLibrary);
+        var detailsPanelPill = CreatePanelTogglePill(Strings.AppearancePanelDetails);
+
+        void RefreshPanelTogglePillVisuals()
+        {
+            bool leftVisible = LeftSidebarBorder.Visibility == Visibility.Visible;
+            bool rightVisible = RightInspectorBorder.Visibility == Visibility.Visible;
+
+            void StylePill(Button pill, bool expanded)
+            {
+                pill.Background = expanded ? accentFillBrush : subtlePillBrush;
+                pill.BorderBrush = expanded ? accentFillBrush : cardStrokeBrush;
+                if (expanded) pill.Foreground = onAccentTextBrush;
+                else pill.ClearValue(Control.ForegroundProperty);
+            }
+
+            StylePill(libraryPanelPill, leftVisible);
+            StylePill(detailsPanelPill, rightVisible);
+        }
+
+        _refreshAppearancePanelPills = RefreshPanelTogglePillVisuals;
+        RefreshPanelTogglePillVisuals();
+
+        libraryPanelPill.Click += (_, _) =>
+        {
+            if (_layoutTier == LayoutTier.Wide)
+            {
+                _wideLeftVisible = !_wideLeftVisible;
+                _leftDrawerOpen = false;
+                ApplyAdaptiveSidebarLayout();
+            }
+            else
+            {
+                ToggleLeftPaneButton_Click(libraryPanelPill, new RoutedEventArgs());
+            }
+        };
+
+        detailsPanelPill.Click += (_, _) =>
+        {
+            if (_layoutTier == LayoutTier.Wide)
+            {
+                _wideRightVisible = !_wideRightVisible;
+                _rightDrawerOpen = false;
+                ApplyAdaptiveSidebarLayout();
+            }
+            else
+            {
+                ToggleRightPaneButton_Click(detailsPanelPill, new RoutedEventArgs());
+            }
+        };
+
+        var panelPillsStack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panelPillsStack.Children.Add(libraryPanelPill);
+        panelPillsStack.Children.Add(detailsPanelPill);
+
+        var sidePanelsRow = new Grid
+        {
+            ColumnSpacing = 12,
+            Padding = new Thickness(0, 8, 0, 8)
+        };
+        sidePanelsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sidePanelsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var sidePanelsLabel = new TextBlock
+        {
+            Text = Strings.AppearanceSidePanels,
+            Style = bodyStrongStyle,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        };
+        Grid.SetColumn(sidePanelsLabel, 0);
+        Grid.SetColumn(panelPillsStack, 1);
+        sidePanelsRow.Children.Add(sidePanelsLabel);
+        sidePanelsRow.Children.Add(panelPillsStack);
+
         var rootStack = new StackPanel { Spacing = 14 };
         rootStack.Children.Add(CreateSectionCard(Strings.AppearanceSectionTitle, themeRow, backdropRow));
         rootStack.Children.Add(CreateSectionCard(Strings.LayoutSectionTitle, layoutStyleRow, thumbScalingRow, primaryLabelRow, secondaryLabelRow, hoverLabelRow));
+        rootStack.Children.Add(CreateSectionCard(Strings.PanelsSectionTitle, sidePanelsRow));
         return rootStack;
     }
 

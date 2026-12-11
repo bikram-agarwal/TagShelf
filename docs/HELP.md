@@ -24,10 +24,11 @@
 ## Tagging & ratings
 
 ### How do I tag or rate a single file?
-- Click any photo or video to preview it in the right-hand **Preview** pane.
+- Click any photo or video to view it in the right-hand **Details pane**.
 - Click the **pencil icon** next to **Tags** (or right-click the file → **Tags…**) to open the tag picker, where you can check/uncheck existing tags or type a new tag and press `Enter` or **+ Add**.
-- Click the **×** on any tag chip in the Preview to remove that tag immediately.
+- Click the **×** on any tag chip in the Details pane to remove that tag.
 - Click the star control under **Rating** (or right-click → **Set rating**) to assign `1★–5★`, or click **Clear** to remove the rating.
+- Rapid tag and rating edits in the Details pane and Lightbox are automatically batched to avoid redundant disk writes and are saved seamlessly before navigating away or closing the app.
 
 ### How do I batch-edit multiple files at once?
 - Select multiple files using:
@@ -35,8 +36,8 @@
   - `Shift+Click` to select a range
   - `Ctrl+A` to select all currently visible files in the active view
 - Click any empty space in the center grid to clear your selection.
-- The Preview header displays your combined selection count and total size (`N items selected • X.X MB`).
-- Any tags or ratings you edit in the Preview or context menu apply to every selected file.
+- The Details pane header displays your combined selection count and total size (`N items selected • X.X MB`).
+- Any tags or ratings you edit in the Details pane or context menu apply to every selected file.
 - In the tag picker, tags present on *some* (but not all) selected files appear in an indeterminate state — leave them unchanged to preserve existing tags, check them to apply to all, or uncheck them to remove from all.
 
 ### Why did TagShelf ask for confirmation before applying an edit?
@@ -50,7 +51,7 @@
   - **Delete tag from all files:** Removes the tag from every file in your library.
 
 ### Can I undo tag or rating changes?
-- Yes — press `Ctrl+Z` (or click **Undo** in the title bar) to revert the last tag or rating edit directly in the affected files.
+- Yes — press `Ctrl+Z` (or click **Undo** at the bottom of the **Details pane**) to revert the last tag or rating edit.
 - Press `Ctrl+Y` (or click **Redo**) to re-apply it.
 
 ### Will editing tags change my file's Date Modified?
@@ -70,9 +71,14 @@
 ### How do search, type, grouping, and sorting work?
 - **Search box:** Filters the current view live by filename or tag name.
 - **Type dropdown:** Narrow to **All types**, **Photos**, or **Videos**.
-- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Ratings**, or **Tag**. Click any group header to collapse or expand it. When 2 or more groups are visible, a floating **Section Indicator Dot Rail** appears on the right edge — hover any dot for an instant group preview, click to jump directly to that group (auto-expanding it if collapsed), or drag vertically to scrub across groups.
+- **Grouping dropdown:** Group the grid by **Dimension** (`> 4K`, `4K / UHD`, `HD – QHD`, `≤ 720p`), **Format** (`JPG`, `PNG`, `MP4`, etc.), **Orientation** (`Landscape`, `Portrait`, `Square`), **Path**, **Ratings**, or **Tag**. Click any group header to collapse or expand it, or click the **Expand / Collapse All** button in the toolbar to toggle every group at once. 
+- When 2 or more groups are visible, a floating **Section Indicator Dot Rail** appears on the right edge — click any dot to jump directly to its corresponding group.
 - **Sort dropdown & direction button:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (available when **Videos** is selected), or **Size**.
 - **Top-right sort chips:** When sorting by a non-name field, thumbnails display the sort value at the top-right. In **Card view**, if your primary or secondary card label already displays that exact same field, the redundant top-right chip is hidden automatically.
+
+### How do copy, cut, paste, and drag-and-drop file operations work?
+- **Copy, Cut & Paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`):** Copy or cut selected files from the grid (or right-click context menu) and paste them into any folder in TagShelf (right-click a folder → **Paste**, or press `Ctrl+V` while viewing a folder) — or paste them directly into Windows File Explorer, and vice versa.
+- **Drag & Drop to folders or Explorer:** Drag one or more thumbnails onto any folder in the **Folders** sidebar to move (same drive) or copy (different drive) — hold `Ctrl` to force Copy or `Shift` to force Move. You can also drag files out of TagShelf into Windows File Explorer or other apps, or drop files from Explorer onto a sidebar folder or the center grid (when viewing a folder).
 
 ### What keyboard/mouse shortcuts are available?
 
@@ -87,6 +93,8 @@
 | `Ctrl+Click` *(sidebar filter)* | Combine filters (tags, folder, untagged, rating) |
 | `Ctrl+Scroll` *(grid)* | Increase or decrease thumbnail size (grid density) |
 | `Drag & Drop` *(media ↔ tag)* | Drag files onto a sidebar tag (or a tag onto files) to add it |
+| `Drag & Drop` *(media → folder / Explorer)* | Move/copy files to a sidebar folder (`Ctrl` = Copy, `Shift` = Move) or drag out to File Explorer |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut, and paste files (interoperates with Windows File Explorer) |
 | `T` | Edit tags (selected files in grid, or current file in Lightbox) |
 | `0` – `5` | Clear rating (`0`) or set `1★`–`5★` (selection or Lightbox) |
 | `F2` | Rename file(s) (batch rename on multi-select; current file in Lightbox) |
@@ -97,9 +105,10 @@
 | `Left` / `Right` / `Scroll` *(Lightbox)* | Previous / Next item |
 | `Ctrl+Scroll` *(Lightbox)* | Zoom in / out (photos and videos) |
 | `Click + Drag` *(Lightbox, zoomed)* | Pan zoomed photo or video |
-| `Esc` | Close Lightbox or Appearance panel |
+| `Esc` | Close Lightbox, overlay drawer, or Appearance panel |
 | `Ctrl+Z` | Undo tag and rating edits |
 | `Ctrl+Y` / `Ctrl+Shift+Z` | Redo tag and rating edits |
+| `F12` | Toggle draggable live diagnostic overlay (CPU, RAM, GPU VRAM, thumbnails) |
 
 ---
 
@@ -108,9 +117,15 @@
 ### Quickly change theme & layout
 Click the **palette icon** in the top-right title bar (next to Settings) to open the floating **Appearance & Layout** panel. The background stays undimmed and the panel stays open while you adjust options so you can preview every change live. Click anywhere outside (or press `Esc`) to close it.
 
-### Themes & window backdrops
+### Themes, window backdrops & side panels
 - **App theme:** Switch between **System**, **Light**, and **Dark**.
 - **Window backdrop:** Choose **Mica**, **Mica Alt**, or **Acrylic**.
+- **Side Panels:** Toggle the **Library** and **Details** panels on or off directly from the **Panels** section (synced with each panel's pin/close buttons and edge pull tabs).
+
+### Adaptive layout & sidebars
+- **Wide windows (`≥ 1280px`):** Both the **Library** and **Details pane** stay pinned side-by-side by default, and either can be unpinned from its header.
+- **Medium (`900px–1279px`) & Compact (`< 900px`) windows:** Unpinned sidebars automatically become slide-over drawers (at Medium width, you can pin one sidebar at a time). Click the top-edge pull tab (`>` on the left edge or `<` on the right edge) anytime to open a hidden sidebar, and click outside or press `Esc` to dismiss an overlay drawer.
+- **Responsive toolbar:** On narrower windows, the center toolbar automatically wraps into a clean 2-row layout so search, filtering, grouping, and sorting stay within reach.
 
 ### Layout styles
 Switch styles from the **Appearance & Layout** panel or by clicking the layout-switcher icon next to the thumbnail size slider in the toolbar:
@@ -130,20 +145,24 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 ## Built-in viewer (Lightbox)
 
 ### How do I open and navigate media in the Lightbox?
-- **Open:** Double-click a thumbnail, press `Enter`, or click **View** in the Preview or context menu.
+- **Open:** Double-click a thumbnail, press `Enter`, or click **View** in the Details pane or context menu.
 - **Multi-select viewing:** If you have multiple files selected and click **View** (or press `Enter`), the lightbox scopes navigation to just your selected items (shown as `1 / N selected`).
 - **Navigate:** Use `Left` / `Right` arrow keys, the on-screen arrows, or scroll your mouse wheel.
-- **Video playback:** Press `Space` to play/pause (or replay after a video ends), and click the speed badge (`0.25×–2×`) on the transport bar to change playback speed (your chosen speed persists across videos).
+- **Video playback:** Press `Space` to play/pause (or replay after a video ends), and click the speed badge (`0.25×–2×`) on the transport bar to change playback speed (your chosen speed persists across videos and app launches).
 - **Quick actions:** Press `T` to edit tags, `0`–`5` to set/clear rating, `F2` to rename, `I` for Windows Properties, or `Delete` to recycle the current file.
 - **Close:** Press `Esc` or click **×**.
 
 ### How do I zoom and pan inside the Lightbox?
-- Switch between **Fit** and **100%** (1:1 pixels) using the toolbar toggle.
+- Switch between **Fit** and **100%** (1:1 pixels) using the toolbar toggle. When zoomed to another level, the `100%` button displays your current zoom percentage — click it to reset back to `100%`.
 - Use `Ctrl+Scroll` or the `+`/`-` buttons to zoom in and out on both photos and videos.
 - Click and drag anywhere on the media to pan when zoomed in.
 
 ### How can I customize Lightbox behavior?
-- Open **Settings → Media Viewer** to configure double-click behavior (in-app viewer vs. default Windows app), floating HUD controls position (5 positions), and whether **Fit** mode upscales small images.
+- Open **Settings → Media Viewer** to configure:
+  - **Double-click behavior:** Open in the built-in Lightbox or your default Windows app.
+  - **Viewer toolbar style:** Choose **Unified pill** (single floating pill combining zoom, tags, and rating) or **Split pills** (zoom controls separated from fast tags and rating controls).
+  - **Viewer toolbar position:** Dock the floating controls to any of 5 screen positions (available in both styles). Video playback controls and the top-left HUD automatically reposition when needed to prevent overlapping.
+  - **Fit mode upscaling:** Choose whether **Fit** mode upscales small images to fill the window.
 
 ---
 
@@ -159,8 +178,8 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 
 ### Where do I configure file watching, Date Modified, viewer options, and diagnostics?
 - **Files & Metadata:** Toggle **Preserve original Date Modified** (keeps original file timestamps intact when writing tags/ratings) and **Watch folders for external file changes** (auto-syncs changes made outside TagShelf).
-- **Media Viewer:** Configure double-click action, HUD controls position, and Fit mode scaling for small images.
-- **Troubleshooting & Diagnostics:** Enable **Verbose diagnostic logging**, open the logs folder, export privacy-scrubbed diagnostic logs, or report a bug on GitHub.
+- **Media Viewer:** Configure double-click action, **Viewer toolbar style** (`Unified pill` vs. `Split pills`), **Viewer toolbar position** (5 positions), and Fit mode scaling for small images.
+- **Troubleshooting & Diagnostics:** Enable **Verbose diagnostic logging**, open the logs folder, export privacy-scrubbed diagnostic logs, or report a bug on GitHub. You can also press `F12` anytime to toggle a draggable live performance overlay showing CPU %, RAM, Managed Heap/GC, GPU VRAM, and thumbnail cache stats (with a manual **GC** button).
 
 ### Are my sidebar and pane sizes saved automatically?
 - Yes — drag the vertical splitters between panes, resize the Tags/Folders panels (or toggle **Fit** / **Fixed** sizing), and collapse or expand sidebar sections. All layout adjustments are saved automatically across sessions.
@@ -183,4 +202,4 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 
 ### Clicking a file in a large selection or empty space
 - Click any empty area in the center grid to deselect all files.
-- To open selected files in their default Windows apps from the Preview, click **Default App** (TagShelf prompts before opening more than 5 files at once and caps bulk external launch at 15 files).
+- To open selected files in their default Windows apps from the Details pane, click **Default App** (TagShelf prompts before opening more than 5 files at once and caps bulk external launch at 15 files).

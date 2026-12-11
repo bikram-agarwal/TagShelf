@@ -359,10 +359,10 @@ Open Microsoft's official download page now?</value>
     <value>Rescan folders</value>
   </data>
   <data name="TooltipToggleLibraryPane" xml:space="preserve">
-    <value>Toggle library sidebar</value>
+    <value>Show Library</value>
   </data>
   <data name="TooltipToggleInspectorPane" xml:space="preserve">
-    <value>Toggle inspector sidebar</value>
+    <value>Show Details</value>
   </data>
   <data name="TooltipPinPane" xml:space="preserve">
     <value>Pin sidebar</value>
@@ -377,7 +377,19 @@ Open Microsoft's official download page now?</value>
     <value>Library</value>
   </data>
   <data name="PaneHeaderInspector" xml:space="preserve">
-    <value>Inspector</value>
+    <value>Details pane</value>
+  </data>
+  <data name="PanelsSectionTitle" xml:space="preserve">
+    <value>Panels</value>
+  </data>
+  <data name="AppearanceSidePanels" xml:space="preserve">
+    <value>Side Panels</value>
+  </data>
+  <data name="AppearancePanelLibrary" xml:space="preserve">
+    <value>Library</value>
+  </data>
+  <data name="AppearancePanelDetails" xml:space="preserve">
+    <value>Details</value>
   </data>
   <data name="DiagHudTitle" xml:space="preserve">
     <value>Live Diagnostics (F12)</value>

@@ -333,26 +333,20 @@
           Drop="RootGrid_Drop">
 
         <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
+            <RowDefinition Height="32" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Custom Windows 11 Title Bar -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,148,0" ColumnSpacing="8">
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="32" Padding="12,0,148,0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button x:Name="ToggleLeftPaneButton" Click="ToggleLeftPaneButton_Click"
-                        IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="{res:Loc Key=TooltipToggleLibraryPane}"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
-                    <FontIcon Glyph="&#xE8A0;" FontSize="14" />
-                </Button>
-                <Image Source="ms-appx:///Assets/AppIcon.png" Width="24" Height="24" />
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image Source="ms-appx:///Assets/AppIcon.png" Width="18" Height="18" />
                 <TextBlock x:Name="TitleBarAppNameText" Text="{res:Loc Key=AppName}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
 
@@ -366,34 +360,16 @@
 
             <!-- Top-right quick actions (IsTabStop=False so closing overlays never dumps focus rings onto title bar) -->
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <Button Click="UndoButton_Click" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}"
-                        IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="{res:Loc Key=TooltipUndo}"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
-                    <FontIcon Glyph="&#xE7A7;" FontSize="14" />
-                </Button>
-                <Button Click="RedoButton_Click" IsEnabled="{x:Bind ViewModel.CanRedo, Mode=OneWay}"
-                        IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="{res:Loc Key=TooltipRedo}"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
-                    <FontIcon Glyph="&#xE7A6;" FontSize="14" />
-                </Button>
                 <Button x:Name="AppearanceButton" Click="AppearanceButton_Click"
                         IsTabStop="False" UseSystemFocusVisuals="False"
                         ToolTipService.ToolTip="{res:Loc Key=TooltipAppearanceAndLayout}"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
+                        Style="{StaticResource SubtleButtonStyle}" Width="32" Height="28" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="6">
                     <FontIcon Glyph="&#xE790;" FontSize="14" />
                 </Button>
                 <Button Click="SettingsButton_Click" IsTabStop="False" UseSystemFocusVisuals="False"
                         ToolTipService.ToolTip="{res:Loc Key=TooltipSettingsDialog}"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
+                        Style="{StaticResource SubtleButtonStyle}" Width="32" Height="28" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="6">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
-                </Button>
-                <Button x:Name="ToggleRightPaneButton" Click="ToggleRightPaneButton_Click"
-                        IsTabStop="False" UseSystemFocusVisuals="False"
-                        ToolTipService.ToolTip="{res:Loc Key=TooltipToggleInspectorPane}"
-                        Style="{StaticResource SubtleButtonStyle}" Padding="8,6">
-                    <FontIcon Glyph="&#xE89F;" FontSize="14" />
                 </Button>
             </StackPanel>
         </Grid>
@@ -408,10 +384,34 @@
                 <ColumnDefinition x:Name="RightInspectorColumn" Width="400" MinWidth="0" MaxWidth="560" />
             </Grid.ColumnDefinitions>
 
-            <!-- Backdrop scrim shown behind overlay drawers in Medium / Compact widths -->
+            <!-- Backdrop scrim shown behind overlay drawers when sidebars are unpinned -->
             <Border x:Name="SidebarDrawerScrim" Grid.Column="0" Grid.ColumnSpan="5" Canvas.ZIndex="20"
                     Background="#4D000000" Visibility="Collapsed"
                     Tapped="SidebarDrawerScrim_Tapped" />
+
+            <!-- Half-circle edge pull tabs shown when a sidebar is unpinned and closed -->
+            <Button x:Name="LeftSidebarEdgeTab" Grid.Column="0" Grid.ColumnSpan="5" Canvas.ZIndex="18"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,6,0,0"
+                    Width="24" Height="42" Padding="0" MinWidth="0" MinHeight="0"
+                    CornerRadius="0,21,21,0"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="0,1,1,1"
+                    Opacity="0.94" Visibility="Collapsed"
+                    Click="ToggleLeftPaneButton_Click"
+                    ToolTipService.ToolTip="{res:Loc Key=TooltipToggleLibraryPane}">
+                <FontIcon Glyph="&#xE76C;" FontSize="12" Margin="-2,0,0,0" />
+            </Button>
+            <Button x:Name="RightSidebarEdgeTab" Grid.Column="0" Grid.ColumnSpan="5" Canvas.ZIndex="18"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,0,0"
+                    Width="24" Height="42" Padding="0" MinWidth="0" MinHeight="0"
+                    CornerRadius="21,0,0,21"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1,1,0,1"
+                    Opacity="0.94" Visibility="Collapsed"
+                    Click="ToggleRightPaneButton_Click"
+                    ToolTipService.ToolTip="{res:Loc Key=TooltipToggleInspectorPane}">
+                <FontIcon Glyph="&#xE76B;" FontSize="12" Margin="2,0,0,0" />
+            </Button>
 
             <!-- LEFT PANE: Rounded Fluent 2 card -->
             <Border x:Name="LeftSidebarBorder" Grid.Column="0" Margin="6,0,0,6" CornerRadius="8"
@@ -426,8 +426,8 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Adaptive drawer/pin header (visible in Medium / Compact modes) -->
-                    <Grid x:Name="LeftPaneDrawerHeader" Grid.Row="0" Padding="12,8,8,6" Visibility="Collapsed"
+                    <!-- Sidebar header (title + pin/unpin + close when overlay) -->
+                    <Grid x:Name="LeftPaneDrawerHeader" Grid.Row="0" Padding="12,8,8,6"
                           BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -1232,10 +1232,11 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- Adaptive drawer/pin header (visible in Medium / Compact modes) -->
-                    <Grid x:Name="RightPaneDrawerHeader" Grid.Row="0" Padding="14,8,8,6" Visibility="Collapsed"
+                    <!-- Details pane header (title + pin/unpin + close when overlay) -->
+                    <Grid x:Name="RightPaneDrawerHeader" Grid.Row="0" Padding="14,8,8,6"
                           BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -1488,6 +1489,25 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
+
+                <!-- Details pane footer: centered Undo / Redo actions -->
+                <Border Grid.Row="2" Padding="10,6"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Button Click="UndoButton_Click" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}"
+                                IsTabStop="False" UseSystemFocusVisuals="False"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipUndo}"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="10,6">
+                            <FontIcon Glyph="&#xE7A7;" FontSize="14" />
+                        </Button>
+                        <Button Click="RedoButton_Click" IsEnabled="{x:Bind ViewModel.CanRedo, Mode=OneWay}"
+                                IsTabStop="False" UseSystemFocusVisuals="False"
+                                ToolTipService.ToolTip="{res:Loc Key=TooltipRedo}"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="10,6">
+                            <FontIcon Glyph="&#xE7A6;" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+                </Border>
                 </Grid>
             </Border>
         </Grid>

@@ -9,16 +9,19 @@
   <em>Your tags stay in your files, not the app.</em>
 </p>
 
-**TagShelf** is a fast, lightweight, tag-first local media browser for Windows 11. Point it at your library of photos and videos to browse by tag, hunt down mistyped or stray tags across thousands of files in seconds, and batch-edit embedded tags and star ratings — with every change written directly into the files themselves.
+**TagShelf** is a fast, lightweight, tag-first local media browser for Windows 11. Browse your photo and video libraries by tags, clean up mistyped or stray tags across thousands of files in seconds, and batch-edit embedded tags and star ratings — with every change written directly into the files themselves.
 
 ## 🔓 Why TagShelf? No Lock-In.
 
-Most media organizers lock your tags and ratings inside a proprietary app database. The moment you stop using the app, switch PCs, or move your files, all the time you spent organizing is lost — your metadata is held hostage by the app.
+Most media organizers lock your tags and ratings inside a proprietary app database. The moment you stop using the app or move your files, all the time you spent organizing is lost — your metadata is held hostage by the app.
 
 **TagShelf flips that around:**
-- Every tag and star rating is written **directly into the media file itself** using standard Windows Property System (`System.Keywords`, `System.Rating`) and embedded XMP metadata.
-- Move your files to another folder, copy them to a new drive, sync them via OneDrive, or **uninstall TagShelf completely** — 100% of your tags and ratings stay right inside your files, readable by Windows File Explorer and other XMP-aware apps.
-- TagShelf's local database is only a disposable search cache. Delete it and rescan anytime — nothing is lost.
+
+- **Your metadata stays in your files:** Every tag and star rating is embedded directly into the media file itself.
+- **Take your organization anywhere:** Move files to another folder, copy them to a new drive, sync them through OneDrive, or uninstall TagShelf completely — your tags and ratings stay with your files, readable by Windows File Explorer and other XMP-aware apps.
+- **No proprietary database dependency:** TagShelf's local database is just a disposable search cache. Delete it and rescan anytime — your entire tagged library can be rebuilt from the metadata already embedded in your files.
+
+Your files. Your metadata. No lock-in.
 
 ---
 
@@ -26,9 +29,9 @@ Most media organizers lock your tags and ratings inside a proprietary app databa
 
 Download the latest release from [GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest):
 
-- **Windows Installer (`TagShelf-v*-win-x64-setup.exe`)** — Recommended self-contained installer with Start Menu shortcuts and uninstaller (no extra runtime needed; stores app data in `%LocalAppData%\TagShelf`).
-- **Portable Zip (`TagShelf-v*-win-x64-portable.zip`)** — Self-contained zero-install zip (no extra runtime needed; stores settings and cache in a local `Data\` folder next to `TagShelf.exe`).
-- **Lite Zip (`TagShelf-v*-win-x64-lite.zip`)** — Lightweight framework-dependent zip for systems that already have the .NET Desktop Runtime and Windows App Runtime installed (also stores settings and cache locally in `Data\`).
+- **Windows Installer (`TagShelf-v*-win-x64-setup.exe`)** — Recommended self-contained installer with Start Menu shortcuts and uninstaller. Stores app data in `%LocalAppData%\TagShelf`.
+- **Portable Zip (`TagShelf-v*-win-x64-portable.zip`)** — Self-contained, zero-install version. Stores settings and cache in a local `Data\` folder alongside `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
+- **Lite Zip (`TagShelf-v*-win-x64-lite.zip`)** — Lightweight framework-dependent version (~12 MB) for PCs with the .NET Desktop Runtime and Windows App Runtime already installed. Also stores data locally in `Data\`.
 
 > **Requirements:** Windows 11 (22H2 / build 22621+), 64-bit (`x64`).
 
@@ -37,41 +40,39 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 ## ✨ Key Features
 
 ### 🏷️ Native File Tagging & Ratings
+
 - **Writes directly to your files:** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever.
-- **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set star ratings (`0`–`5`), batch rename (`F2`), or drag files directly onto sidebar tags (or tags onto files).
-- **Global tag cleanup & renaming:** Spot a typo'd tag or decide to standardize a tag name across thousands of files? Hover any tag in the sidebar and click `•••` (or right-click) to combine tags with an AND filter, rename a tag globally across every file in one shot, or delete a stray tag from your entire library.
-- **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Reverses tag and rating writes directly on disk.
-- **Preserve Date Modified:** Keeps original file timestamps intact when editing tags or ratings (enabled by default).
+- **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set ratings (`0`–`5`), or batch-rename files (`F2`). Drag files onto sidebar tags to apply them, or drag tags onto files.
+- **Global tag cleanup & renaming:** Spotted a typo or want to standardize inconsistent tags? Combine tags with an AND filter, rename a tag globally across every file in one operation, or remove a stray tag from your entire library.
+- **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Reverses tag and rating changes directly on disk.
+- **Preserve Date Modified:** Keeps original file modification timestamps intact when editing metadata (enabled by default).
 
 ### 🔍 Tag-First Browsing & Organization
-- **Sidebar navigation & combinable filters:** Jump straight into **All Media**, **Untagged**, **Tags** (sortable by Count or A–Z, searchable), **Folders** (with optional subfolder inclusion), or **Ratings** (`5★` down to `1★` + Unrated). Hold `Ctrl+Click` to combine multiple filters (tags, folder, untagged, rating) with removable chips and a live filtered file count.
-- **Live search & filtering:** Filter instantaneously by filename or tag, and narrow by media type (**All types**, **Photos**, **Videos**).
-- **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag** (with collapsible sections).
-- **Sorting:** Sort ascending or descending by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**.
+
+- **Sidebar navigation & combinable filters:** Browse **All Media**, **Untagged**, **Tags**, **Folders**, or **Ratings**. Combine tags, folders, and ratings using `Ctrl+Click`, with removable filter chips and live result counts.
+- **Live search & filtering:** Instantly filter by filename or tag, and narrow results by **All types**, **Photos**, or **Videos**.
+- **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag**, with collapsible groups and quick navigation.
+- **Sorting:** Sort by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**, in either direction.
+- **Windows Explorer–style file management:** Copy (`Ctrl+C`), cut (`Ctrl+X`), and paste (`Ctrl+V`) files bidirectionally with Windows File Explorer. Drag files between folders, out to Explorer or external apps, or directly into TagShelf.
 - **Live folder watching:** Automatically syncs external file additions, renames, and edits on disk.
-- **Session persistence:** Optionally restores your last active folder, tags, grouping, and sort order on every launch.
+- **Session persistence:** Optionally restores your last active folder, filters, grouping, and sort order on startup.
 
 ### 🎨 Modern Windows 11 UI & Custom Layouts
-- **Live Appearance & Layout slide-out panel:** Click the palette icon in the title bar to customize everything live without switching back and forth from Settings panel:
-  - **Themes:** `System`, `Light`, or `Dark`.
-  - **Window Backdrops:** `Mica`, `Mica Alt`, or `Acrylic`.
-  - **4 Layout Styles:** **Card view**, **Tile view**, **Justified view** (aspect-ratio-preserving horizontal rows), and **Masonry view** (aspect-ratio-preserving waterfall columns) — plus a quick layout-switcher button right in the toolbar.
-  - **Thumbnail Scaling:** **Fit entire photo** or **Crop to fill** (for Card and Tile views).
-  - **Customizable Labels:** Pick mutually exclusive primary and secondary metadata labels for Card view (`Name`, `Created`, `Modified`, `Dimension`, `Folder`, `Format`, `Size`, `Tags`, or `(Empty)`), plus an optional **Label on hover** chip for non-card views.
-- **Adjustable thumbnail size & grid density:** Drag the toolbar slider or use `Ctrl+Mouse Wheel` to make thumbnails larger or smaller so more or fewer items fit on screen at once.
-- **Resizable 3-pane layout:** Drag the left sidebar, right preview pane, and collapsible sidebar sections to fit your workflow; all sizes persist automatically.
+- **Live Appearance & Layout panel:** Restyle your workspace on the fly with **System / Light / Dark** themes, **Mica / Mica Alt / Acrylic** backdrops, **4 layout styles** (**Card**, **Tile**, **Justified**, **Masonry**), selectable metadata labels, and adjustable grid density.
+- **Adaptive 3-pane workspace:** Resizable, collapsible **Library** and **Details** panels that adapt automatically into slide-over drawers on narrower windows. Or toggle them yourself. Your workspace adapts to your needs.
 
 ### 🖼️ Built-In Immersive Viewer
-- **Smooth lightbox:** Open any photo or video in the full-window lightbox with smooth thumbnail-to-fullscreen morph transitions.
-- **Fit & 100% pan/zoom:** Toggle between Fit-to-window and 1:1 original size, zoom photos and videos with `Ctrl+Scroll`, drag to pan, and step through media with arrow keys or mouse wheel.
-- **Video playback controls:** Play/pause/replay with `Space`, adjust playback speed (`0.25×–2×`), and tag (`T`), rate (`0`–`5`), rename (`F2`), or inspect Properties (`I`) right inside the viewer.
-- **Multi-select scoped viewing:** Open the viewer with multiple files selected to cycle cleanly through only your selected subset.
-- **Configurable HUD:** Dock the floating viewer controls to any of 5 screen positions.
+- **Smooth Lightbox & zoom:** Inspect photos and videos full-screen with Fit / `100%` 1:1 toggle, `Ctrl+Scroll` zoom, drag-to-pan, and multi-select slideshow scoping.
+- **Inline video & metadata controls:** Play videos with speed control (`0.25×–2×`), tag (`T`), and rate (`0`–`5`) without leaving the viewer.
+- **Configurable HUD & toolbar styles:** Pick a minimal clean look or a toolbar with quick edit buttons. Choose where to dock the controls and let TagShelf keep them tidy.
 
 ### 🛡️ Safety & Windows Integration
-- **Large-batch guardrail:** Prompts for confirmation (defaulting to Cancel) before writing metadata across 50+ files at once, with a notice if any selected files are OneDrive online-only.
-- **OneDrive aware:** Displays cloud-only indicators and avoids accidentally hydrating online-only files during scans.
-- **Recycle Bin delete, Shell actions & Diagnostics:** Rename or batch-rename files (`F2`), open with any installed Windows app, reveal in File Explorer, copy filename/path, open single or multi-file Windows Properties (`I`), move files safely to the Recycle Bin, and export privacy-scrubbed diagnostic logs for bug reports.
+
+- **Large-batch guardrail:** Confirmation (defaulting to Cancel) before metadata writes affecting 50+ files, with warnings for OneDrive online-only files that may need downloading.
+- **OneDrive awareness:** Identifies cloud-only placeholders and avoids accidentally downloading them during library scans.
+- **Native Windows file operations:** Rename or batch-rename files (`F2`), open them with installed applications, reveal them in File Explorer, copy filenames or paths, access Windows Properties (`I`), and safely move files to the Recycle Bin.
+- **Performance overlay (`F12`):** Toggle a draggable live diagnostic overlay showing CPU, RAM, GPU VRAM, and thumbnail statistics.
+- **Privacy-conscious diagnostics:** Export diagnostic logs with personal information scrubbed for bug reports.
 
 ---
 
@@ -86,7 +87,7 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 ## 📖 Documentation
 
-- See [docs/HELP.md](docs/HELP.md) for the full user guide, workflow tips, and troubleshooting FAQ.
+See [docs/HELP.md](docs/HELP.md) for the complete user guide, including setup instructions, feature explanations, keyboard shortcuts, settings, and troubleshooting.
 
 ---
 

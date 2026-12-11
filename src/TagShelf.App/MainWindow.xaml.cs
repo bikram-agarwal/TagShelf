@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
             AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            // Standard = 32px caption buttons, matching the 32px custom title bar row.
+            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         }
 
         // Cover the 1px frame row above the XAML host (the stray hairline along the window's top edge).
