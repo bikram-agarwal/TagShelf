@@ -223,7 +223,7 @@ public sealed partial class MainPage : Page
         ViewModel.SelectionAutoAdvanced += OnSelectionAutoAdvanced;
         ViewModel.GroupedMediaItems.CollectionChanged += (_, _) =>
         {
-            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+            QueueActiveSectionDotUpdate();
         };
 
         LoadCustomPanCursors();
@@ -1003,7 +1003,7 @@ public sealed partial class MainPage : Page
         if (animatedCount == 0)
         {
             foreach (var aboveGroup in deferredAboveGroups) aboveGroup.CommitCollapsedBody();
-            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+            QueueActiveSectionDotUpdate();
             return;
         }
 
@@ -1017,7 +1017,7 @@ public sealed partial class MainPage : Page
             {
                 aboveGroup.CommitCollapsedBody();
             }
-            DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll);
+            QueueActiveSectionDotUpdate();
         }
 
         for (int visibleIndex = 0; visibleIndex < animatedCount; visibleIndex++)
@@ -2479,7 +2479,12 @@ public sealed partial class MainPage : Page
         if (args.ClickedItem is TagSummaryViewModel tag)
         {
             bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
-            if (ctrlDown)
+            bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+            if (altDown)
+            {
+                ViewModel.ToggleExcludeTagFilter(tag.Name);
+            }
+            else if (ctrlDown)
             {
                 ViewModel.ToggleTagFilter(tag.Name);
             }
@@ -2522,7 +2527,7 @@ public sealed partial class MainPage : Page
             int groupIndex = ViewModel.GroupedMediaItems.IndexOf(group);
             ViewModel.ToggleGroupExpanded(group, deferCollapseBody: true);
             AnimateGroupExpandCollapse(group, groupIndex, expanding: willExpand, onCompleted: () =>
-                DispatcherQueue.TryEnqueue(UpdateActiveSectionDotFromScroll));
+                QueueActiveSectionDotUpdate());
         }
     }
 
@@ -2719,6 +2724,14 @@ public sealed partial class MainPage : Page
         if (sender is MenuFlyoutItem { Tag: string tagName })
         {
             ViewModel.ToggleTagFilter(tagName);
+        }
+    }
+
+    private void ExcludeTagFromFilterMenu_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is MenuFlyoutItem { Tag: string tagName })
+        {
+            ViewModel.ExcludeTagFromFilter(tagName);
         }
     }
 
@@ -3290,6 +3303,21 @@ public sealed partial class MainPage : Page
         double maxScroll = Math.Max(0, GroupedMediaScrollViewer.ScrollableHeight);
         double offset = Math.Clamp(top.Y, 0, maxScroll);
         GroupedMediaScrollViewer.ChangeView(null, offset, null, disableAnimation);
+    }
+
+    private bool _activeSectionDotUpdateQueued;
+
+    // A rebuild raises one collection change per group, and every refresh forces a layout pass (TransformToVisual), so the
+    // queued refresh is coalesced: one pending refresh covers the whole batch.
+    private void QueueActiveSectionDotUpdate()
+    {
+        if (_activeSectionDotUpdateQueued) return;
+        _activeSectionDotUpdateQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _activeSectionDotUpdateQueued = false;
+            UpdateActiveSectionDotFromScroll();
+        });
     }
 
     private void UpdateActiveSectionDotFromScroll()
@@ -7874,6 +7902,7 @@ public sealed partial class MainPage : Page
                 VideoPlaybackRate = current.VideoPlaybackRate,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
+                LastExcludedTags = string.Join('\u001F', ViewModel.ExcludedTags),
                 LastCollapsedGroups = ViewModel.GetCollapsedGroupsSetting(),
                 LastCollapsedRootFolders = ViewModel.GetCollapsedRootFoldersSetting(),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,
@@ -8293,10 +8322,66 @@ public sealed partial class MainPage : Page
             UseSystemFocusVisuals = false
         };
 
+        var scanRing = new ProgressRing
+        {
+            Width = 14,
+            Height = 14,
+            IsActive = ViewModel.IsScanning,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var scanStatusText = new TextBlock
+        {
+            Text = ViewModel.StatusMessage,
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var scanStatusBar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Visibility = ViewModel.IsScanning ? Visibility.Visible : Visibility.Collapsed
+        };
+        scanStatusBar.Children.Add(scanRing);
+        scanStatusBar.Children.Add(scanStatusText);
+
+        var headerRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12
+        };
+        headerRow.Children.Add(addButton);
+        headerRow.Children.Add(scanStatusBar);
+
+        void SyncScanningStatus()
+        {
+            bool scanning = ViewModel.IsScanning;
+            scanRing.IsActive = scanning;
+            scanStatusBar.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
+            scanStatusText.Text = ViewModel.StatusMessage;
+            addButton.IsEnabled = !scanning;
+        }
+
+        void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName is nameof(MainViewModel.IsScanning) or nameof(MainViewModel.StatusMessage))
+            {
+                DispatcherQueue.TryEnqueue(SyncScanningStatus);
+            }
+        }
+
+        panel.Loaded += (_, _) =>
+        {
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            SyncScanningStatus();
+        };
+        panel.Unloaded += (_, _) => ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+
         void RebuildFolderList()
         {
             panel.Children.Clear();
-            panel.Children.Add(addButton);
+            panel.Children.Add(headerRow);
 
             if (ViewModel.RootFolders.Count == 0)
             {
@@ -8690,6 +8775,7 @@ public sealed partial class MainPage : Page
                 VideoPlaybackRate = current.VideoPlaybackRate,
                 LastViewMode = (int)ViewModel.ViewMode,
                 LastSelectedTags = string.Join('\u001F', ViewModel.ActiveTags),
+                LastExcludedTags = string.Join('\u001F', ViewModel.ExcludedTags),
                 LastCollapsedGroups = ViewModel.GetCollapsedGroupsSetting(),
                 LastCollapsedRootFolders = ViewModel.GetCollapsedRootFoldersSetting(),
                 LastSelectedFolderPath = ViewModel.ActiveFolderPath,

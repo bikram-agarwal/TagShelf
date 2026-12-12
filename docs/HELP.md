@@ -64,7 +64,8 @@
 ### How do sidebar filters work?
 - **All Media:** Shows every indexed photo and video across all library folders you've added to the app.
 - **Untagged:** Shows files that currently have no tags — useful for working through unorganized media.
-- **Tags:** Click a tag to filter by it. Hold `Ctrl` and click additional tags, folders, or ratings (or use a tag's **•••** menu → **Add to active filter (AND)**) to combine filters. When multiple filters are active, the filter bar above the grid displays removable filter chips and the live filtered file count on the right. Click **×** on any chip (or **Clear**) to remove it.
+- **File issues:** Appears automatically when TagShelf detects files with metadata or container issues (fragmented MP4s, files with wrong extension, or malformed multi-root JPEG XMP packets).
+- **Tags:** Click a tag to filter by it. Hold `Ctrl` and click additional tags, folders, or ratings (or use a tag's **•••** menu → **Add to active filter (AND)**) to combine filters. Hold `Alt` and click a tag (or use **•••** → **Hide files with this tag**) to exclude files with that tag. Click **×** on any chip (or **Clear**) to remove it.
 - **Folders:** Browse your library's folder hierarchy. By default, clicking a folder shows only direct files inside it (like Windows Explorer). Enable **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to include nested subfolders.
 - **Ratings:** Filter by `5★` down to `1★`, or **Unrated**.
 
@@ -91,6 +92,7 @@
 | `Shift+Click` *(media)* | Select a continuous range of files |
 | `Click empty space` | Deselect all files |
 | `Ctrl+Click` *(sidebar filter)* | Combine filters (tags, folder, untagged, rating) |
+| `Alt+Click` *(sidebar tag)* | Exclude files with that tag |
 | `Ctrl+Scroll` *(grid)* | Increase or decrease thumbnail size (grid density) |
 | `Drag & Drop` *(media ↔ tag)* | Drag files onto a sidebar tag (or a tag onto files) to add it |
 | `Drag & Drop` *(media → folder / Explorer)* | Move/copy files to a sidebar folder (`Ctrl` = Copy, `Shift` = Move) or drag out to File Explorer |
@@ -191,6 +193,14 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 ### Newly added or externally edited files aren't showing up
 - Click the **Rescan** (`↻`) button at the right end of the toolbar.
 - Make sure **Watch folders for external file changes** is enabled in **Settings → Files & Metadata** for automatic live syncing.
+
+### A file has a warning badge (⚠️) or appears under "File issues"
+- TagShelf detects three common issues that prevent Windows Explorer or WIC from reading/writing tags cleanly:
+  - **Fragmented MP4 (DASH/fMP4):** Windows Explorer cannot read or edit tags on fragmented MP4s. If `ffmpeg.exe` is on your `PATH`, TagShelf can losslessly remux them to standard MP4s (`-c copy -movflags +faststart`) while preserving existing XMP tags and ratings.
+  - **Wrong extension (WebM saved as `.mp4`/`.m4v`/`.mov`):** TagShelf can rename the file to `.webm`.
+  - **Malformed multi-root JPEG XMP:** TagShelf automatically merges and repairs the XMP packet when saving tags, or you can repair it directly.
+- Click the warning badge on a tile (or right-click selected flagged files → **Fix file issue…**) to repair them.
+- To check an existing library for issues without a full rescan, open **Settings → Library** and click **Scan for file issues**.
 
 ### A file has a cloud icon in the top-left corner
 - That badge indicates a **OneDrive online-only** placeholder file.

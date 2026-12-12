@@ -511,6 +511,7 @@ public sealed class TagSummaryViewModel : ObservableObject
     public string Name { get; }
     public int FileCount { get => field; set => SetProperty(ref field, value); }
     public bool IsSelected { get => field; set => SetProperty(ref field, value); }
+    public bool IsExcluded { get => field; set => SetProperty(ref field, value); }
 
     public TagSummaryViewModel(string name, int fileCount)
     {

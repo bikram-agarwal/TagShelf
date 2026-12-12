@@ -366,6 +366,30 @@ public sealed class TagShelfCoreTests : IDisposable
     }
 
     [Fact]
+    public void ExcludedTags_KeepOnlyFilesWithoutAnySpellingOfThem()
+    {
+        using var db = new LibraryDatabase(Path.Combine(_tempDir, "excluded_tags.db"));
+        var rootDir = Path.Combine(_tempDir, "ExcludedRoot");
+        Directory.CreateDirectory(rootDir);
+        var root = db.AddRootFolder(rootDir);
+
+        db.UpsertMediaBatch(
+        [
+            NewItem(root.Id, Path.Combine(rootDir, "beach-only.jpg"), "beach"),
+            NewItem(root.Id, Path.Combine(rootDir, "beach-and-night.jpg"), "beach", "night"),
+            NewItem(root.Id, Path.Combine(rootDir, "night-only.jpg"), "night"),
+            NewItem(root.Id, Path.Combine(rootDir, "beach-and-capital.jpg"), "beach", "Night")
+        ]);
+
+        var withoutNight = db.QueryMedia(requiredTags: ["beach"], excludedTags: ["NIGHT"])
+            .Select(item => item.FileName).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.Equal(["beach-only.jpg"], withoutNight);
+
+        Assert.Single(db.QueryMedia(excludedTags: ["night"]));
+        Assert.Equal(4, db.QueryMedia(excludedTags: ["no-such-tag"]).Count);
+    }
+
+    [Fact]
     public async Task Undo_WhenNothingCouldBeReverted_KeepsTheActionAvailable()
     {
         using var db = new LibraryDatabase(Path.Combine(_tempDir, "undo_keep.db"));

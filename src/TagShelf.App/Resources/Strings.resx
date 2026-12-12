@@ -1067,6 +1067,9 @@ Open Microsoft's official download page now?</value>
   <data name="StatusConvertedMp4SummaryFormat" xml:space="preserve">
     <value>Converted {0}/{1} MP4(s); {2} failed ({3}).</value>
   </data>
+  <data name="TagMenuHideFilesWithTag" xml:space="preserve">
+    <value>Hide files with this tag</value>
+  </data>
   <data name="SettingsSectionStartupBrowsing" xml:space="preserve">
     <value>Startup &amp; Browsing</value>
   </data>

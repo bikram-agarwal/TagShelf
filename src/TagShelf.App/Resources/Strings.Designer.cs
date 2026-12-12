@@ -349,6 +349,7 @@ public static class Strings
     public static string FragmentedMp4ConvertAndSaveButton => Get(nameof(FragmentedMp4ConvertAndSaveButton));
     public static string FragmentedMp4SaveViaXmpButton => Get(nameof(FragmentedMp4SaveViaXmpButton));
     public static string StatusConvertedMp4SummaryFormat => Get(nameof(StatusConvertedMp4SummaryFormat));
+    public static string TagMenuHideFilesWithTag => Get(nameof(TagMenuHideFilesWithTag));
     public static string SettingsSectionStartupBrowsing => Get(nameof(SettingsSectionStartupBrowsing));
     public static string SettingsRememberSessionTitle => Get(nameof(SettingsRememberSessionTitle));
     public static string SettingsRememberSessionOn => Get(nameof(SettingsRememberSessionOn));

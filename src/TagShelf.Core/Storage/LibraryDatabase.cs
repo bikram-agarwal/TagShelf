@@ -298,6 +298,9 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.LastSelectedTags):
                     settings.LastSelectedTags = value;
                     break;
+                case nameof(AppSettings.LastExcludedTags):
+                    settings.LastExcludedTags = value;
+                    break;
                 case nameof(AppSettings.LastCollapsedGroups):
                     settings.LastCollapsedGroups = value;
                     break;
@@ -364,6 +367,7 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.VideoPlaybackRate), settings.VideoPlaybackRate.ToString(System.Globalization.CultureInfo.InvariantCulture));
             UpsertSetting(connection, transaction, nameof(AppSettings.LastViewMode), settings.LastViewMode.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedTags), settings.LastSelectedTags ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastExcludedTags), settings.LastExcludedTags ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedGroups), settings.LastCollapsedGroups ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedRootFolders), settings.LastCollapsedRootFolders ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedFolderPath), settings.LastSelectedFolderPath ?? string.Empty);
@@ -986,7 +990,8 @@ public sealed class LibraryDatabase : IDisposable
         MediaSortField sortField = MediaSortField.Name,
         bool sortDescending = false,
         IReadOnlyCollection<string>? onlyPaths = null,
-        bool fileIssuesOnly = false)
+        bool fileIssuesOnly = false,
+        IReadOnlyCollection<string>? excludedTags = null)
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
@@ -1038,7 +1043,27 @@ public sealed class LibraryDatabase : IDisposable
                 }
 
                 whereClauses.Add(
-                    $"EXISTS (SELECT 1 FROM FileTags ft INNER JOIN Tags t ON t.Id = ft.TagId WHERE ft.MediaFileId = m.Id AND t.Name IN ({string.Join(", ", paramNames)}))");
+                    $"m.Id IN (SELECT ft.MediaFileId FROM FileTags ft INNER JOIN Tags t ON t.Id = ft.TagId WHERE t.Name IN ({string.Join(", ", paramNames)}))");
+            }
+        }
+
+        if (excludedTags is { Count: > 0 })
+        {
+            int excludedIndex = 0;
+            foreach (var excludedTag in excludedTags)
+            {
+                var spellings = ResolveTagSpellings(connection, excludedTag);
+                var paramNames = new List<string>(spellings.Count);
+                for (int spelling = 0; spelling < spellings.Count; spelling++)
+                {
+                    var paramName = $"$excludedTag{excludedIndex}_{spelling}";
+                    paramNames.Add(paramName);
+                    command.Parameters.AddWithValue(paramName, spellings[spelling]);
+                }
+
+                whereClauses.Add(
+                    $"NOT EXISTS (SELECT 1 FROM FileTags ft INNER JOIN Tags t ON t.Id = ft.TagId WHERE ft.MediaFileId = m.Id AND t.Name IN ({string.Join(", ", paramNames)}))");
+                excludedIndex++;
             }
         }
 
@@ -1293,7 +1318,7 @@ public sealed class LibraryDatabase : IDisposable
     {
         using var cleanup = connection.CreateCommand();
         cleanup.Transaction = transaction;
-        cleanup.CommandText = "DELETE FROM Tags WHERE Id NOT IN (SELECT DISTINCT TagId FROM FileTags);";
+        cleanup.CommandText = "DELETE FROM Tags WHERE NOT EXISTS (SELECT 1 FROM FileTags ft WHERE ft.TagId = Tags.Id);";
         cleanup.ExecuteNonQuery();
     }
 

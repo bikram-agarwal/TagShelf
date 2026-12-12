@@ -91,6 +91,7 @@ public sealed class AppSettings
     public double VideoPlaybackRate { get; set; } = 1.0;
     public int LastViewMode { get; set; } = 0; // 0=AllMedia, 1=Untagged, 2=Tags, 3=Folder, 4=Rating
     public string LastSelectedTags { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
+    public string LastExcludedTags { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string LastCollapsedGroups { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string LastCollapsedRootFolders { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string? LastSelectedFolderPath { get; set; }

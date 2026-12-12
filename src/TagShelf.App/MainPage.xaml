@@ -571,6 +571,13 @@
                                                   DragOver="TagRow_DragOver"
                                                   DragLeave="TagRow_DragLeave"
                                                   Drop="TagRow_Drop">
+                                            <Rectangle RadiusX="6" RadiusY="6"
+                                                       Fill="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                       Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       StrokeThickness="1.25"
+                                                       StrokeDashArray="2,2"
+                                                       IsHitTestVisible="False"
+                                                       Visibility="{x:Bind IsExcluded, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
                                             <Border CornerRadius="6" Padding="8,4"
                                                     BorderThickness="1.5" BorderBrush="Transparent"
                                                     Background="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource SelectedRowBackground}}"
@@ -581,6 +588,10 @@
                                                         <MenuFlyout>
                                                             <MenuFlyoutItem Text="{x:Bind res:Strings.TagMenuAddToFilter}" Click="AddTagToFilterMenu_Click" Tag="{x:Bind Name}">
                                                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutSeparator />
+                                                            <MenuFlyoutItem Text="{x:Bind res:Strings.TagMenuHideFilesWithTag}" Click="ExcludeTagFromFilterMenu_Click" Tag="{x:Bind Name}">
+                                                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE733;" /></MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                             <MenuFlyoutSeparator />
                                                             <MenuFlyoutItem Text="{x:Bind res:Strings.TagMenuRenameGlobally}" Click="RenameTagMenu_Click" Tag="{x:Bind Name}">
@@ -919,19 +930,47 @@
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ActiveFilterChip">
-                                    <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14" Padding="10,4">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="11"
-                                                      Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                      VerticalAlignment="Center" />
-                                            <TextBlock Text="{x:Bind Label}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                       Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                            <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
-                                                    Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0">
-                                                <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                                            </Button>
-                                        </StackPanel>
-                                    </Border>
+                                    <Grid>
+                                        <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14" Padding="10,4"
+                                                Visibility="{x:Bind IsExcluded, Converter={StaticResource InverseBoolToVisibility}}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="11"
+                                                          Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind Label}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                                <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
+                                                        Style="{StaticResource SubtleButtonStyle}"
+                                                        CornerRadius="9" Width="18" Height="18" Padding="0" MinWidth="0" MinHeight="0">
+                                                    <Button.Resources>
+                                                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#28FFFFFF" />
+                                                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#40FFFFFF" />
+                                                    </Button.Resources>
+                                                    <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Border>
+                                        <Grid Visibility="{x:Bind IsExcluded, Converter={StaticResource BoolToVisibility}}">
+                                            <Rectangle RadiusX="14" RadiusY="14"
+                                                       Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                                       Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       StrokeThickness="1.25"
+                                                       StrokeDashArray="2,2"
+                                                       IsHitTestVisible="False" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,4">
+                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="11"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind Label}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                                <Button Click="RemoveActiveFilterChip_Click" Tag="{x:Bind}"
+                                                        Style="{StaticResource SubtleButtonStyle}"
+                                                        CornerRadius="9" Width="18" Height="18" Padding="0" MinWidth="0" MinHeight="0">
+                                                    <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Grid>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>

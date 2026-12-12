@@ -210,16 +210,16 @@ public sealed class TagEditService
         return changes;
     }
 
-    public Task<TagWriteResult> RenameTagGloballyAsync(string oldTag, string newTag, CancellationToken cancellationToken = default)
+    public async Task<TagWriteResult> RenameTagGloballyAsync(string oldTag, string newTag, CancellationToken cancellationToken = default)
     {
         var cleanOld = oldTag.Trim();
         var cleanNew = newTag.Trim();
         if (cleanOld.Length == 0 || cleanNew.Length == 0 || cleanOld.Equals(cleanNew, StringComparison.Ordinal))
         {
-            return Task.FromResult(new TagWriteResult(0, []));
+            return new TagWriteResult(0, []);
         }
 
-        var affectedItems = _database.QueryMedia(requiredTags: [cleanOld]);
+        var affectedItems = await Task.Run(() => _database.QueryMedia(requiredTags: [cleanOld]), cancellationToken);
         var changes = new List<FileTagSnapshot>(affectedItems.Count);
 
         foreach (var item in affectedItems)
@@ -233,18 +233,18 @@ public sealed class TagEditService
         }
 
         var description = $"Rename '{cleanOld}' → '{cleanNew}' ({changes.Count} files)";
-        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return await ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
     }
 
-    public Task<TagWriteResult> DeleteTagGloballyAsync(string tagToDelete, CancellationToken cancellationToken = default)
+    public async Task<TagWriteResult> DeleteTagGloballyAsync(string tagToDelete, CancellationToken cancellationToken = default)
     {
         var cleanTag = tagToDelete.Trim();
         if (cleanTag.Length == 0)
         {
-            return Task.FromResult(new TagWriteResult(0, []));
+            return new TagWriteResult(0, []);
         }
 
-        var affectedItems = _database.QueryMedia(requiredTags: [cleanTag]);
+        var affectedItems = await Task.Run(() => _database.QueryMedia(requiredTags: [cleanTag]), cancellationToken);
         var changes = new List<FileTagSnapshot>(affectedItems.Count);
 
         foreach (var item in affectedItems)
@@ -257,7 +257,7 @@ public sealed class TagEditService
         }
 
         var description = $"Delete tag '{cleanTag}' ({changes.Count} files)";
-        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return await ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
     }
 
     public async Task<TagWriteResult> UndoAsync(CancellationToken cancellationToken = default)

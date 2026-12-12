@@ -29,10 +29,14 @@ public enum FilterChipKind
     Folder,
     Untagged,
     Tag,
+    ExcludedTag,
     Rating
 }
 
-public sealed record ActiveFilterChip(FilterChipKind Kind, string Key, string Label, string Glyph);
+public sealed record ActiveFilterChip(FilterChipKind Kind, string Key, string Label, string Glyph)
+{
+    public bool IsExcluded => Kind == FilterChipKind.ExcludedTag;
+}
 
 /// <summary>What a batch rename did: how many files were renamed, and which ones could not be, with the reason.</summary>
 public sealed record RenameResult(int RenamedCount, IReadOnlyList<(string FileName, string Error)> Failures);
@@ -104,6 +108,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<RatingSummaryViewModel> RatingSummaries { get; } = [];
     public ObservableCollection<FolderTreeNode> FolderTreeRoots { get; } = [];
     public ObservableCollection<string> ActiveTags { get; } = [];
+    public ObservableCollection<string> ExcludedTags { get; } = [];
     public ObservableCollection<ActiveFilterChip> ActiveFilterChips { get; } = [];
     public bool HasActiveFilterChips => ActiveFilterChips.Count > 0;
     public bool HasMultipleFilterChips => ActiveFilterChips.Count > 1;
@@ -180,6 +185,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         !IsUntaggedFilterActive &&
         !IsFileIssuesFilterActive &&
         ActiveTags.Count == 0 &&
+        ExcludedTags.Count == 0 &&
         string.IsNullOrEmpty(ActiveFolderPath) &&
         !ActiveRatingFilter.HasValue;
 
@@ -652,7 +658,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SortOrderIndex = 0;
         }
 
-        MediaItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(FilteredResultCountText));
+        MediaItems.CollectionChanged += (_, _) =>
+        {
+            if (!_suppressFilteredCountNotify) OnPropertyChanged(nameof(FilteredResultCountText));
+        };
         GroupedMediaItems.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(ShowSectionDotRail));
@@ -680,6 +689,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         IsUntaggedFilterActive = false;
         ActiveTags.Clear();
+        ExcludedTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
 
@@ -713,7 +723,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var savedTags = (Settings.LastSelectedTags ?? string.Empty)
                 .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
-            if (savedTags.Length > 0)
+            var savedExcludedTags = (Settings.LastExcludedTags ?? string.Empty)
+                .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+            if (savedTags.Length > 0 || savedExcludedTags.Length > 0)
             {
                 var existingTagNames = _database.GetAllTagSummaries()
                     .Select(summary => summary.Name)
@@ -721,6 +733,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var tag in savedTags.Where(tag => existingTagNames.Contains(tag)))
                 {
                     ActiveTags.Add(tag);
+                }
+                foreach (var tag in savedExcludedTags.Where(tag => existingTagNames.Contains(tag) && !ActiveTags.Contains(tag, StringComparer.OrdinalIgnoreCase)))
+                {
+                    ExcludedTags.Add(tag);
                 }
             }
         }
@@ -736,7 +752,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void SyncViewModeAndChips()
     {
         if (IsUntaggedFilterActive) ViewMode = LibraryViewMode.Untagged;
-        else if (ActiveTags.Count > 0) ViewMode = LibraryViewMode.Tags;
+        else if (ActiveTags.Count > 0 || ExcludedTags.Count > 0) ViewMode = LibraryViewMode.Tags;
         else if (!string.IsNullOrEmpty(ActiveFolderPath)) ViewMode = LibraryViewMode.Folder;
         else if (ActiveRatingFilter.HasValue) ViewMode = LibraryViewMode.Rating;
         else ViewMode = LibraryViewMode.AllMedia;
@@ -755,6 +771,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var tag in ActiveTags)
         {
             ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Tag, tag, tag, "\uE8EC"));
+        }
+        foreach (var tag in ExcludedTags)
+        {
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.ExcludedTag, tag, tag, "\uE8EC"));
         }
         if (ActiveRatingFilter.HasValue)
         {
@@ -775,6 +795,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (Settings is null || _database is null) return;
         Settings.LastViewMode = (int)ViewMode;
         Settings.LastSelectedTags = string.Join('\u001F', ActiveTags);
+        Settings.LastExcludedTags = string.Join('\u001F', ExcludedTags);
         Settings.LastSelectedFolderPath = ActiveFolderPath;
         Settings.LastSelectedRating = ActiveRatingFilter;
         Settings.KindFilterIndex = KindFilterIndex;
@@ -794,6 +815,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsUntaggedFilterActive = false;
         IsFileIssuesFilterActive = false;
         ActiveTags.Clear();
+        ExcludedTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         ApplyFilterNavigationChange();
@@ -803,6 +825,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         IsUntaggedFilterActive = false;
         ActiveTags.Clear();
+        ExcludedTags.Clear();
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         IsFileIssuesFilterActive = true;
@@ -814,12 +837,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (combine)
         {
             IsUntaggedFilterActive = !IsUntaggedFilterActive;
-            if (IsUntaggedFilterActive) ActiveTags.Clear();
+            if (IsUntaggedFilterActive)
+            {
+                ActiveTags.Clear();
+                ExcludedTags.Clear();
+            }
         }
         else
         {
             IsFileIssuesFilterActive = false;
             ActiveTags.Clear();
+            ExcludedTags.Clear();
             ActiveFolderPath = null;
             ActiveRatingFilter = null;
             IsUntaggedFilterActive = true;
@@ -834,12 +862,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveFolderPath = null;
         ActiveRatingFilter = null;
         ActiveTags.Clear();
+        ExcludedTags.Clear();
         ActiveTags.Add(tagName);
         ApplyFilterNavigationChange();
     }
 
     public void ToggleTagFilter(string tagName)
     {
+        var excluded = ExcludedTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+        if (excluded is not null)
+        {
+            ExcludedTags.Remove(excluded);
+        }
+
         var existing = ActiveTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
         {
@@ -851,6 +886,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ActiveTags.Add(tagName);
         }
         ApplyFilterNavigationChange();
+    }
+
+    public void ExcludeTagFromFilter(string tagName)
+    {
+        var included = ActiveTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+        if (included is not null)
+        {
+            ActiveTags.Remove(included);
+        }
+        if (!ExcludedTags.Contains(tagName, StringComparer.OrdinalIgnoreCase))
+        {
+            ExcludedTags.Add(tagName);
+        }
+        IsUntaggedFilterActive = false;
+        ApplyFilterNavigationChange();
+    }
+
+    public void ToggleExcludeTagFilter(string tagName)
+    {
+        var excluded = ExcludedTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+        if (excluded is not null)
+        {
+            ExcludedTags.Remove(excluded);
+            ApplyFilterNavigationChange();
+            return;
+        }
+        ExcludeTagFromFilter(tagName);
     }
 
     public void RemoveActiveTagFilter(string tagName)
@@ -877,6 +939,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 var existing = ActiveTags.FirstOrDefault(tag => tag.Equals(chip.Key, StringComparison.OrdinalIgnoreCase));
                 if (existing is not null) ActiveTags.Remove(existing);
                 break;
+            case FilterChipKind.ExcludedTag:
+                var excludedMatch = ExcludedTags.FirstOrDefault(tag => tag.Equals(chip.Key, StringComparison.OrdinalIgnoreCase));
+                if (excludedMatch is not null) ExcludedTags.Remove(excludedMatch);
+                break;
             case FilterChipKind.Rating:
                 ActiveRatingFilter = null;
                 break;
@@ -902,6 +968,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             IsUntaggedFilterActive = false;
             ActiveTags.Clear();
+            ExcludedTags.Clear();
             ActiveRatingFilter = null;
             ActiveFolderPath = folderPath;
         }
@@ -918,6 +985,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             IsUntaggedFilterActive = false;
             ActiveTags.Clear();
+            ExcludedTags.Clear();
             ActiveFolderPath = null;
             ActiveRatingFilter = rating;
         }
@@ -1585,16 +1653,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var result = await _editService.RenameTagGloballyAsync(oldTag, newTag);
-            bool activeTagRenamed = false;
+            bool filterTagRenamed = false;
             for (int index = 0; index < ActiveTags.Count; index++)
             {
                 if (ActiveTags[index].Equals(oldTag, StringComparison.OrdinalIgnoreCase))
                 {
                     ActiveTags[index] = newTag.Trim();
-                    activeTagRenamed = true;
+                    filterTagRenamed = true;
                 }
             }
-            if (activeTagRenamed)
+            for (int index = 0; index < ExcludedTags.Count; index++)
+            {
+                if (ExcludedTags[index].Equals(oldTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    ExcludedTags[index] = newTag.Trim();
+                    filterTagRenamed = true;
+                }
+            }
+            if (filterTagRenamed)
             {
                 PersistNavigationState();
             }
@@ -1614,8 +1690,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var result = await _editService.DeleteTagGloballyAsync(tagName);
-            RemoveActiveTagFilter(tagName);
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusDeletedTagFormat, tagName, result.SucceededCount));
+            bool filterChanged = false;
+            var activeMatch = ActiveTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+            if (activeMatch is not null)
+            {
+                ActiveTags.Remove(activeMatch);
+                filterChanged = true;
+            }
+            var excludedMatch = ExcludedTags.FirstOrDefault(tag => tag.Equals(tagName, StringComparison.OrdinalIgnoreCase));
+            if (excludedMatch is not null)
+            {
+                ExcludedTags.Remove(excludedMatch);
+                filterChanged = true;
+            }
+            if (filterChanged)
+            {
+                SyncViewModeAndChips();
+                PersistNavigationState();
+                UpdateSidebarSelectionHighlights();
+                RefreshMediaGrid(keepView: false);
+            }
+            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusDeletedTagFormat, tagName, result.SucceededCount), gridAlreadyRefreshed: filterChanged);
         }
         finally
         {
@@ -2152,7 +2247,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyPostEditRefresh(TagWriteResult result, string successText, bool recordMetadataUndo = true)
+    private bool _suppressFilteredCountNotify;
+
+    private void ApplyPostEditRefresh(TagWriteResult result, string successText, bool recordMetadataUndo = true, bool gridAlreadyRefreshed = false)
     {
         // 1. Update sidebar counts & summaries without rebuilding MediaItems (prevents full-grid flash)
         var (total, untagged) = _database.GetLibraryCounts();
@@ -2164,13 +2261,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ApplySidebarTagFilter();
         SyncRatingSummaries();
 
+        bool selectedPreviewStale = false;
+        if (!gridAlreadyRefreshed)
+        {
         // 2. Patch affected MediaItemViewModels in-place so loaded thumbnails stay untouched
         var byPath = ToCaseInsensitiveMap(MediaItems, item => item.FilePath);
 
         // The write also changed the files themselves: they grew, and unless "preserve date modified" is on they were
         // touched. Size / Modified labels and the Size / Modified / Created sort have to follow.
         bool fileStampsChanged = false;
-        bool selectedPreviewStale = false;
         if (result.UpdatedFiles is { Count: > 0 })
         {
             foreach (var (path, stamp) in result.UpdatedFiles)
@@ -2258,6 +2357,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else
         {
             UpdateSelection(SelectedMediaItems.ToList());
+        }
         }
         if (recordMetadataUndo && result.SucceededCount > 0)
         {
@@ -2448,7 +2548,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Navigation modes and searches whose membership is decided by tags / ratings, which edits change.</summary>
     private bool ViewMembershipDependsOnEdits =>
-        IsUntaggedFilterActive || ActiveTags.Count > 0 || ActiveRatingFilter.HasValue ||
+        IsUntaggedFilterActive || ActiveTags.Count > 0 || ExcludedTags.Count > 0 || ActiveRatingFilter.HasValue ||
         !string.IsNullOrWhiteSpace(MediaSearchQuery);
 
     private const int MaxEditedFilesToPatch = 5000;
@@ -2630,10 +2730,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void UpdateSidebarSelectionHighlights()
     {
         var activeTagSet = new HashSet<string>(ActiveTags, StringComparer.OrdinalIgnoreCase);
+        var excludedTagSet = new HashSet<string>(ExcludedTags, StringComparer.OrdinalIgnoreCase);
 
         foreach (var tagVm in FilteredTags)
         {
             tagVm.IsSelected = activeTagSet.Contains(tagVm.Name);
+            tagVm.IsExcluded = excludedTagSet.Contains(tagVm.Name);
         }
 
         foreach (var ratingVm in RatingSummaries)
@@ -2884,6 +2986,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         return _database.QueryMedia(
             requiredTags: ActiveTags.Count > 0 ? ActiveTags : null,
+            excludedTags: ExcludedTags.Count > 0 ? ExcludedTags : null,
             untaggedOnly: IsUntaggedFilterActive,
             ratingFilter: ActiveRatingFilter,
             folderFilter: !string.IsNullOrEmpty(ActiveFolderPath) ? ActiveFolderPath : null,
@@ -2922,12 +3025,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var items = QueryCurrentView();
 
         if (keepScroll) MediaItemsRebuilding?.Invoke();
-        MediaItems.Clear();
-        foreach (var model in items)
+        _suppressFilteredCountNotify = true;
+        try
         {
-            var vm = new MediaItemViewModel(model, _thumbnailService, TileSizing);
-            vm.UpdateSortValue(sortField);
-            MediaItems.Add(vm);
+            MediaItems.Clear();
+            foreach (var model in items)
+            {
+                var vm = new MediaItemViewModel(model, _thumbnailService, TileSizing);
+                vm.UpdateSortValue(sortField);
+                MediaItems.Add(vm);
+            }
+        }
+        finally
+        {
+            _suppressFilteredCountNotify = false;
+            OnPropertyChanged(nameof(FilteredResultCountText));
         }
 
         if (keepScroll && IsGrouped)

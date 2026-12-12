@@ -49,7 +49,7 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 ### 🔍 Tag-First Browsing & Organization
 
-- **Sidebar navigation & combinable filters:** Browse **All Media**, **Untagged**, **Tags**, **Folders**, or **Ratings**. Combine tags, folders, and ratings using `Ctrl+Click`, with removable filter chips and live result counts.
+- **Sidebar navigation & combinable filters:** Browse **All Media**, **Untagged**, **File issues**, **Tags**, **Folders**, or **Ratings**. Combine tags, folders, and ratings using `Ctrl+Click`, or exclude tags with `Alt+Click`, with removable filter chips and live result counts.
 - **Live search & filtering:** Instantly filter by filename or tag, and narrow results by **All types**, **Photos**, or **Videos**.
 - **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag**, with collapsible groups and quick navigation.
 - **Sorting:** Sort by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**, in either direction.
@@ -69,6 +69,8 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 ### 🛡️ Safety & Windows Integration
 
 - **Large-batch guardrail:** Confirmation (defaulting to Cancel) before metadata writes affecting 50+ files, with warnings for OneDrive online-only files that may need downloading.
+- **Built-in library health check & repair:** Automatically spots files with wrong extensions, malformed headers, or fragmented MP4 containers — filter them instantly under **File issues** and repair them on the spot.
+
 - **OneDrive awareness:** Identifies cloud-only placeholders and avoids accidentally downloading them during library scans.
 - **Native Windows file operations:** Rename or batch-rename files (`F2`), open them with installed applications, reveal them in File Explorer, copy filenames or paths, access Windows Properties (`I`), and safely move files to the Recycle Bin.
 - **Performance overlay (`F12`):** Toggle a draggable live diagnostic overlay showing CPU, RAM, GPU VRAM, and thumbnail statistics.
