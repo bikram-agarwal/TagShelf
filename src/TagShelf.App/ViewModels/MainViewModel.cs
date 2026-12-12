@@ -1429,8 +1429,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         StatusMessage = failures.Count > 0
-            ? $"Fixed {fixedCount} file(s); {failures.Count} failed ({failures[0].Error})."
-            : $"Fixed {fixedCount} file issue(s).";
+            ? Strings.Format(Strings.StatusFixedFileIssuesWithFailuresFormat, fixedCount, failures.Count, failures[0].Error)
+            : Strings.Format(Strings.StatusFixedFileIssuesFormat, fixedCount);
 
         return (fixedCount, failures);
     }
@@ -1467,7 +1467,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.AddTagAsync(models, tagName);
             ClearRepairedJpegIssues(targets, result);
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedAddedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
+            string addedMessage = result.SucceededCount == 1
+                ? Strings.Format(Strings.StatusSavedAddedTagSingleFormat, tagName.Trim())
+                : Strings.Format(Strings.StatusSavedAddedTagFormat, tagName.Trim(), result.SucceededCount, Strings.WordFilePlural);
+            ApplyPostEditRefresh(result, addedMessage);
         }
         finally
         {
@@ -1487,7 +1490,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.RemoveTagAsync(models, tagName);
             ClearRepairedJpegIssues(targets, result);
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedRemovedTagFormat, tagName.Trim(), result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
+            string removedMessage = result.SucceededCount == 1
+                ? Strings.Format(Strings.StatusSavedRemovedTagSingleFormat, tagName.Trim())
+                : Strings.Format(Strings.StatusSavedRemovedTagFormat, tagName.Trim(), result.SucceededCount, Strings.WordFilePlural);
+            ApplyPostEditRefresh(result, removedMessage);
         }
         finally
         {
@@ -1509,7 +1515,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var models = targets.Select(item => item.Model).ToList();
             var result = await _editService.ApplyTagDiffAsync(models, tagsToAdd, tagsToRemove);
             ClearRepairedJpegIssues(targets, result);
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedTagChangesFormat, result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
+            string tagChangesMessage = result.SucceededCount == 1
+                ? Strings.StatusSavedTagChangesSingle
+                : Strings.Format(Strings.StatusSavedTagChangesFormat, result.SucceededCount, Strings.WordFilePlural);
+            ApplyPostEditRefresh(result, tagChangesMessage);
         }
         finally
         {
@@ -1529,7 +1538,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var result = await _editService.SetRatingAsync(models, stars);
             ClearRepairedJpegIssues(targets, result);
             var label = stars == 0 ? Strings.StatusClearedRatingLabel : Strings.Format(Strings.StatusSetRatingLabelFormat, stars);
-            ApplyPostEditRefresh(result, Strings.Format(Strings.StatusSavedRatingFormat, label, result.SucceededCount, result.SucceededCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural));
+            string ratingMessage = result.SucceededCount == 1
+                ? Strings.Format(Strings.StatusSavedRatingSingleFormat, label)
+                : Strings.Format(Strings.StatusSavedRatingFormat, label, result.SucceededCount, Strings.WordFilePlural);
+            ApplyPostEditRefresh(result, ratingMessage);
+        }
+        finally
+        {
+            IsWriting = false;
+        }
+    }
+
+    public async Task ApplyTagDiffAndRatingToItemsAsync(
+        IReadOnlyList<MediaItemViewModel> targets,
+        IReadOnlyList<string> tagsToAdd,
+        IReadOnlyList<string> tagsToRemove,
+        int stars)
+    {
+        if (targets.Count == 0) return;
+        if (!await PrepareTargetsForWriteAsync(targets)) return;
+
+        if (!TryBeginWrite()) return;
+        try
+        {
+            var models = targets.Select(item => item.Model).ToList();
+            var result = await _editService.ApplyTagDiffAndRatingAsync(models, tagsToAdd, tagsToRemove, stars);
+            ClearRepairedJpegIssues(targets, result);
+            var label = stars == 0 ? Strings.StatusClearedRatingLabel : Strings.Format(Strings.StatusSetRatingLabelFormat, stars);
+            int affectedFileCount = result.UpdatedFiles?.Count ?? 0;
+            string combinedMessage = affectedFileCount == 1
+                ? Strings.Format(Strings.StatusSavedTagAndRatingSingleFormat, label)
+                : Strings.Format(Strings.StatusSavedTagAndRatingFormat, label, affectedFileCount, Strings.WordFilePlural);
+            ApplyPostEditRefresh(result, combinedMessage);
         }
         finally
         {

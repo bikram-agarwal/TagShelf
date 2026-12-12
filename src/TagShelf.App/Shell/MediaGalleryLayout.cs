@@ -372,6 +372,20 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
         public bool IsDirty { get; set; } = true;
     }
 
+    private LayoutState? _lastState;
+
+    public bool TryGetItemTop(int itemIndex, out double top)
+    {
+        var boxes = _lastState?.Boxes;
+        if (boxes is not null && (uint)itemIndex < (uint)boxes.Length)
+        {
+            top = boxes[itemIndex].Y;
+            return true;
+        }
+        top = 0;
+        return false;
+    }
+
     protected override void InitializeForContextCore(VirtualizingLayoutContext context)
     {
         context.LayoutState = new LayoutState();
@@ -379,6 +393,7 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
 
     protected override void UninitializeForContextCore(VirtualizingLayoutContext context)
     {
+        if (ReferenceEquals(_lastState, context.LayoutState)) _lastState = null;
         context.LayoutState = null;
     }
 
@@ -398,6 +413,7 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
         int itemCount = context.ItemCount;
         var state = context.LayoutState as LayoutState ?? new LayoutState();
         context.LayoutState = state;
+        _lastState = state;
         state.Realized.Clear();
 
         if (itemCount == 0)

@@ -672,11 +672,20 @@ Open Microsoft's official download page now?</value>
   <data name="StatusStillSavingPreviousChange" xml:space="preserve">
     <value>Still saving the previous change — try again in a moment</value>
   </data>
+  <data name="StatusSavedAddedTagSingleFormat" xml:space="preserve">
+    <value>Saved: added '{0}'</value>
+  </data>
   <data name="StatusSavedAddedTagFormat" xml:space="preserve">
     <value>Saved: added '{0}' ({1} {2})</value>
   </data>
+  <data name="StatusSavedRemovedTagSingleFormat" xml:space="preserve">
+    <value>Saved: removed '{0}'</value>
+  </data>
   <data name="StatusSavedRemovedTagFormat" xml:space="preserve">
     <value>Saved: removed '{0}' ({1} {2})</value>
+  </data>
+  <data name="StatusSavedTagChangesSingle" xml:space="preserve">
+    <value>Saved tag changes</value>
   </data>
   <data name="StatusSavedTagChangesFormat" xml:space="preserve">
     <value>Saved tag changes ({0} {1})</value>
@@ -687,8 +696,17 @@ Open Microsoft's official download page now?</value>
   <data name="StatusSetRatingLabelFormat" xml:space="preserve">
     <value>set {0}★</value>
   </data>
+  <data name="StatusSavedRatingSingleFormat" xml:space="preserve">
+    <value>Saved: {0}</value>
+  </data>
   <data name="StatusSavedRatingFormat" xml:space="preserve">
     <value>Saved: {0} ({1} {2})</value>
+  </data>
+  <data name="StatusSavedTagAndRatingSingleFormat" xml:space="preserve">
+    <value>Saved tag changes &amp; {0}</value>
+  </data>
+  <data name="StatusSavedTagAndRatingFormat" xml:space="preserve">
+    <value>Saved tag changes &amp; {0} ({1} {2})</value>
   </data>
   <data name="StatusRenamedTagFormat" xml:space="preserve">
     <value>Renamed '{0}' → '{1}' across {2} files</value>
@@ -976,6 +994,78 @@ Open Microsoft's official download page now?</value>
   </data>
   <data name="LibraryScanFileIssues" xml:space="preserve">
     <value>Scan for file issues</value>
+  </data>
+  <data name="SidebarFileIssues" xml:space="preserve">
+    <value>File issues</value>
+  </data>
+  <data name="ContextFixFileIssueSingle" xml:space="preserve">
+    <value>Fix file issue…</value>
+  </data>
+  <data name="ContextFixFileIssuesFormat" xml:space="preserve">
+    <value>Fix {0} file issues…</value>
+  </data>
+  <data name="FixFileIssuesTitleSingleFormat" xml:space="preserve">
+    <value>Fix "{0}"?</value>
+  </data>
+  <data name="FixFileIssuesTitleFormat" xml:space="preserve">
+    <value>Fix {0} file issues?</value>
+  </data>
+  <data name="FixFileIssuesConvertLineFormat" xml:space="preserve">
+    <value>- Convert {0} fragmented MP4(s) losslessly to standard MP4 via FFmpeg (preserving any existing XMP tags/ratings).</value>
+  </data>
+  <data name="FixFileIssuesRepairJpegLineFormat" xml:space="preserve">
+    <value>- Repair malformed multi-root XMP metadata in {0} JPEG(s).</value>
+  </data>
+  <data name="FixFileIssuesRenameLineFormat" xml:space="preserve">
+    <value>- Rename {0} WebM video(s) with wrong extension to .webm.</value>
+  </data>
+  <data name="CommonFix" xml:space="preserve">
+    <value>Fix</value>
+  </data>
+  <data name="FfmpegRequiredTitle" xml:space="preserve">
+    <value>FFmpeg required</value>
+  </data>
+  <data name="FfmpegRequiredMessage" xml:space="preserve">
+    <value>Converting fragmented MP4s to standard MP4s requires ffmpeg.exe on PATH.</value>
+  </data>
+  <data name="StatusFixedFileIssuesFormat" xml:space="preserve">
+    <value>Fixed {0} file issue(s).</value>
+  </data>
+  <data name="StatusFixedFileIssuesWithFailuresFormat" xml:space="preserve">
+    <value>Fixed {0} file(s); {1} failed ({2}).</value>
+  </data>
+  <data name="FragmentedMp4TitleSingle" xml:space="preserve">
+    <value>Fragmented MP4 detected</value>
+  </data>
+  <data name="FragmentedMp4TitleFormat" xml:space="preserve">
+    <value>{0} fragmented MP4s detected</value>
+  </data>
+  <data name="FragmentedMp4MessageSingleFormat" xml:space="preserve">
+    <value>"{0}" is a fragmented MP4 (DASH/fMP4), so Windows Explorer cannot read or edit its tags.&#10;&#10;{1}</value>
+  </data>
+  <data name="FragmentedMp4MessageMultipleFormat" xml:space="preserve">
+    <value>{0} selected files are fragmented MP4s (DASH/fMP4), so Windows Explorer cannot read or edit their tags.&#10;&#10;{1}</value>
+  </data>
+  <data name="FragmentedMp4ConvertSingle" xml:space="preserve">
+    <value>Convert it losslessly to a standard MP4 using FFmpeg first?</value>
+  </data>
+  <data name="FragmentedMp4ConvertMultiple" xml:space="preserve">
+    <value>Convert them losslessly to standard MP4s using FFmpeg first?</value>
+  </data>
+  <data name="FragmentedMp4InstallFfmpegSingle" xml:space="preserve">
+    <value>Install ffmpeg.exe on PATH to convert it losslessly, or save via XMP (visible in TagShelf only).</value>
+  </data>
+  <data name="FragmentedMp4InstallFfmpegMultiple" xml:space="preserve">
+    <value>Install ffmpeg.exe on PATH to convert them losslessly, or save via XMP (visible in TagShelf only).</value>
+  </data>
+  <data name="FragmentedMp4ConvertAndSaveButton" xml:space="preserve">
+    <value>Convert &amp; Save</value>
+  </data>
+  <data name="FragmentedMp4SaveViaXmpButton" xml:space="preserve">
+    <value>Save via XMP only</value>
+  </data>
+  <data name="StatusConvertedMp4SummaryFormat" xml:space="preserve">
+    <value>Converted {0}/{1} MP4(s); {2} failed ({3}).</value>
   </data>
   <data name="SettingsSectionStartupBrowsing" xml:space="preserve">
     <value>Startup &amp; Browsing</value>

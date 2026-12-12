@@ -70,7 +70,7 @@
         <!-- One context menu for every tile (it used to be built again, 19 items deep, for each realized tile).
              The handlers take the clicked tile from _contextMenuTarget, set on RightTapped, not from the flyout. -->
         <MenuFlyout x:Key="FileContextFlyout" Opening="FileContextMenu_Opening">
-            <MenuFlyoutItem x:Name="ContextFixFileIssueMenuItem" Text="Fix file issue…" Click="ContextFixFileIssue_Click" Visibility="Collapsed">
+            <MenuFlyoutItem x:Name="ContextFixFileIssueMenuItem" Text="{res:Loc Key=ContextFixFileIssueSingle}" Click="ContextFixFileIssue_Click" Visibility="Collapsed">
                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7BA;" Foreground="#D89614" /></MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutSeparator x:Name="ContextFixFileIssueSeparator" Visibility="Collapsed" />
@@ -500,7 +500,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
                                         <FontIcon Glyph="&#xE7BA;" FontSize="15" Foreground="#D89614" />
-                                        <TextBlock Text="File issues" Style="{StaticResource BodyTextBlockStyle}" />
+                                        <TextBlock Text="{res:Loc Key=SidebarFileIssues}" Style="{StaticResource BodyTextBlockStyle}" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.FileIssuesCount, Mode=OneWay}"
                                                VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.85" />
@@ -1839,19 +1839,18 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="x:String">
-                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                <Button Click="LightboxRemoveTagChip_Click" Tag="{x:Bind}"
+                                        IsTabStop="False" AllowFocusOnInteraction="False"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1" CornerRadius="14" Padding="10,4">
+                                        BorderThickness="1" CornerRadius="14" Padding="10,4"
+                                        MinWidth="0" MinHeight="0"
+                                        ToolTipService.ToolTip="{res:Loc Key=TooltipRemoveTag}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="{x:Bind}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Button Click="LightboxRemoveTagChip_Click" Tag="{x:Bind}"
-                                                IsTabStop="False" AllowFocusOnInteraction="False"
-                                                Background="Transparent" BorderThickness="0" Padding="2" MinWidth="0" MinHeight="0"
-                                                ToolTipService.ToolTip="{res:Loc Key=TooltipRemoveTag}">
-                                            <FontIcon Glyph="&#xE711;" FontSize="10" />
-                                        </Button>
+                                        <FontIcon Glyph="&#xE711;" FontSize="10" VerticalAlignment="Center" />
                                     </StackPanel>
-                                </Border>
+                                </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

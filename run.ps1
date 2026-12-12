@@ -1,7 +1,10 @@
 $ErrorActionPreference = 'Stop'
 
-$zipPath = 'D:\git\MyProjects\TagShelf\publish\release\TagShelf-v0.1.0-win-x64-lite.zip'
 $destinationDir = 'E:\SW\TagShelf'
+$zipPath = Get-ChildItem -Path 'D:\git\MyProjects\TagShelf\publish\release' -Filter 'TagShelf-v*-win-x64-lite.zip' |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
+if (-not $zipPath) { throw 'No TagShelf lite zip found in publish\release. Run .\scripts\build-release.ps1 -Target lite first.' }
 
 $runningProcesses = Get-Process -ErrorAction SilentlyContinue | Where-Object {
     $_.ProcessName -eq 'TagShelf' -or ($_.Path -and $_.Path.StartsWith($destinationDir, [System.StringComparison]::OrdinalIgnoreCase))

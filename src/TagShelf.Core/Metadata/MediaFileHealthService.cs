@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
 using TagShelf.Core.Models;
+using TagShelf.Core.Resources;
 
 namespace TagShelf.Core.Metadata;
 
@@ -50,7 +51,7 @@ public static class MediaFileHealthService
         if (header[..4].SequenceEqual(EbmlMagic))
         {
             return (MediaFileIssue.WrongExtension,
-                $"This file is a WebM/Matroska video saved with a '{ext}' extension.");
+                Strings.Format(Strings.FileIssueWrongExtensionDetailFormat, ext));
         }
 
         // Walk top-level ISO-BMFF boxes (seeking past mdat so even multi-GB videos finish in <1ms).
@@ -83,13 +84,13 @@ public static class MediaFileHealthService
             if (boxType == "moof")
             {
                 return (MediaFileIssue.FragmentedMp4,
-                    "Fragmented MP4 (DASH/fMP4) - Windows Explorer cannot read or edit its tags.");
+                    Strings.FileIssueFragmentedMp4Detail);
             }
 
             if (boxType == "moov" && ContainsChildBox(stream, position + headerLength, position + boxSize, "mvex"))
             {
                 return (MediaFileIssue.FragmentedMp4,
-                    "Fragmented MP4 (DASH/fMP4) - Windows Explorer cannot read or edit its tags.");
+                    Strings.FileIssueFragmentedMp4Detail);
             }
 
             position += boxSize;
@@ -178,7 +179,7 @@ public static class MediaFileHealthService
                     if (firstIdx >= 0 && text.IndexOf("<x:xmpmeta", firstIdx + 10, StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         return (MediaFileIssue.MalformedJpegXmp,
-                            "Malformed XMP metadata (multiple root packets) - TagShelf will repair it when saving tags.");
+                            Strings.FileIssueMalformedJpegXmpDetail);
                     }
 
                     return (MediaFileIssue.None, null);
@@ -224,7 +225,7 @@ public static class MediaFileHealthService
         CancellationToken cancellationToken = default)
     {
         string ffmpegPath = FindFfmpegPath()
-            ?? throw new InvalidOperationException("ffmpeg.exe was not found on PATH.");
+            ?? throw new InvalidOperationException(Strings.FfmpegNotFoundError);
 
         DateTime originalCreationUtc = File.GetCreationTimeUtc(filePath);
         DateTime originalWriteUtc = File.GetLastWriteTimeUtc(filePath);
@@ -253,7 +254,7 @@ public static class MediaFileHealthService
             startInfo.ArgumentList.Add(tempPath);
 
             using var process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("Failed to start ffmpeg.exe.");
+                ?? throw new InvalidOperationException(Strings.FfmpegStartFailedError);
 
             Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
@@ -262,9 +263,9 @@ public static class MediaFileHealthService
             if (process.ExitCode != 0 || !File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
             {
                 string detail = string.IsNullOrWhiteSpace(stderr)
-                    ? $"ffmpeg exited with code {process.ExitCode}."
+                    ? Strings.Format(Strings.FfmpegExitCodeFormat, process.ExitCode)
                     : stderr.Trim().Split('\n')[^1].Trim();
-                throw new InvalidOperationException($"FFmpeg remux failed: {detail}");
+                throw new InvalidOperationException(Strings.Format(Strings.FfmpegRemuxFailedFormat, detail));
             }
 
             File.Move(tempPath, filePath, overwrite: true);

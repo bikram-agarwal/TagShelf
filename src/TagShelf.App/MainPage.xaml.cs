@@ -288,6 +288,7 @@ public sealed partial class MainPage : Page
             try
             {
                 await ViewModel.InitializeAsync();
+                ScrollToFirstExpandedGroupOnStartup();
             }
             catch (Exception ex)
             {
@@ -1027,8 +1028,134 @@ public sealed partial class MainPage : Page
     }
     private void CycleLayoutStyle_Click(object sender, RoutedEventArgs args)
     {
-        ViewModel.CycleLayoutStyle();
-        SyncFlatGridItemSize();
+        ApplyLayoutChangeKeepingPosition(() =>
+        {
+            ViewModel.CycleLayoutStyle();
+            SyncFlatGridItemSize();
+        });
+    }
+
+    /// <summary>
+    /// Changing the layout style swaps which grid/repeater is showing (or re-binds it), and each of them starts at the top.
+    /// The first item in view is noted before the change and put back at the top edge once the new layout has been laid out,
+    /// so the user stays where they were and only the style changes.
+    /// </summary>
+    private void ApplyLayoutChangeKeepingPosition(Action applyChange)
+    {
+        var anchor = FindFirstVisibleItem();
+        applyChange();
+        RestoreScrollAnchorAfterLayout(anchor);
+    }
+
+    private void RestoreScrollAnchorAfterLayout(MediaItemViewModel? anchor)
+    {
+        if (anchor is null) return;
+
+        UpdateLayout();
+        RestoreScrollAnchor(anchor);
+        // Virtualized layouts only know their real extents after a pass or two, so the position is re-asserted twice more.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            UpdateLayout();
+            RestoreScrollAnchor(anchor);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => RestoreScrollAnchor(anchor));
+        });
+    }
+
+    private MediaItemViewModel? FindFirstVisibleItem()
+    {
+        if (!ViewModel.IsGrouped && !ViewModel.IsGeometryLayout)
+        {
+            if (MediaGridView.ItemsPanelRoot is ItemsWrapGrid wrapGrid &&
+                wrapGrid.FirstVisibleIndex >= 0 && wrapGrid.FirstVisibleIndex < ViewModel.MediaItems.Count)
+            {
+                return ViewModel.MediaItems[wrapGrid.FirstVisibleIndex];
+            }
+            return null;
+        }
+
+        ScrollViewer viewer = ViewModel.IsGrouped ? GroupedMediaScrollViewer : FlatGeometryScrollViewer;
+        MediaItemViewModel? best = null;
+        double bestTop = double.MaxValue;
+        double bestLeft = double.MaxValue;
+
+        void Walk(DependencyObject node)
+        {
+            if (node is ItemsRepeater repeater && !ReferenceEquals(repeater, GroupedSectionsRepeater))
+            {
+                if (repeater.Visibility != Visibility.Visible || repeater.ItemsSourceView is not { } source) return;
+                int childCount = VisualTreeHelper.GetChildrenCount(repeater);
+                for (int childIndex = 0; childIndex < childCount; childIndex++)
+                {
+                    if (VisualTreeHelper.GetChild(repeater, childIndex) is not FrameworkElement element) continue;
+                    int itemIndex = repeater.GetElementIndex(element);
+                    if (itemIndex < 0 || source.GetAt(itemIndex) is not MediaItemViewModel item) continue;
+
+                    var origin = element.TransformToVisual(viewer).TransformPoint(new Windows.Foundation.Point(0, 0));
+                    if (origin.Y + element.ActualHeight <= 1) continue;   // already scrolled out above the viewport
+                    if (origin.Y < bestTop - 1 || (Math.Abs(origin.Y - bestTop) <= 1 && origin.X < bestLeft))
+                    {
+                        best = item;
+                        bestTop = origin.Y;
+                        bestLeft = origin.X;
+                    }
+                }
+                return;
+            }
+
+            int count = VisualTreeHelper.GetChildrenCount(node);
+            for (int index = 0; index < count; index++)
+            {
+                Walk(VisualTreeHelper.GetChild(node, index));
+            }
+        }
+
+        Walk(viewer);
+        return best;
+    }
+
+    private void RestoreScrollAnchor(MediaItemViewModel item)
+    {
+        var options = new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.0 };
+        if (ViewModel.IsGrouped)
+        {
+            for (int groupIndex = 0; groupIndex < ViewModel.GroupedMediaItems.Count; groupIndex++)
+            {
+                int itemIndex = ViewModel.GroupedMediaItems[groupIndex].Items.IndexOf(item);
+                if (itemIndex < 0) continue;
+                var repeater = FindInnerRepeaterForGroup(groupIndex);
+                if (repeater is not null &&
+                    repeater.Layout is Shell.MediaGalleryLayout galleryLayout &&
+                    galleryLayout.TryGetItemTop(itemIndex, out double itemTop) &&
+                    GroupedMediaScrollViewer.Content is UIElement scrollContent)
+                {
+                    double repeaterTop = repeater.TransformToVisual(scrollContent).TransformPoint(new Point(0, 0)).Y;
+                    GroupedMediaScrollViewer.ChangeView(null, Math.Max(0, repeaterTop + itemTop), null, disableAnimation: true);
+                    return;
+                }
+                repeater?.GetOrCreateElement(itemIndex)?.StartBringIntoView(options);
+                return;
+            }
+        }
+        else if (ViewModel.IsGeometryLayout)
+        {
+            int itemIndex = ViewModel.MediaItems.IndexOf(item);
+            if (itemIndex >= 0)
+            {
+                if (FlatGeometryLayout.TryGetItemTop(itemIndex, out double itemTop))
+                {
+                    FlatGeometryScrollViewer.ChangeView(null, Math.Max(0, itemTop), null, disableAnimation: true);
+                }
+                else
+                {
+                    FlatGeometryRepeater.GetOrCreateElement(itemIndex)?.StartBringIntoView(options);
+                }
+            }
+        }
+        else if (MediaGridView.ItemsSource is not null)
+        {
+            MediaGridView.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
+        }
     }
 
     private void TagsFitButton_Click(object sender, RoutedEventArgs args)
@@ -2023,6 +2150,9 @@ public sealed partial class MainPage : Page
     private void CenterGridEmptySpace_Tapped(object sender, TappedRoutedEventArgs args)
     {
         if (!ViewModel.HasSelection) return;
+        bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        bool shiftDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        if (ctrlDown || shiftDown) return;
 
         var stopAt = sender as DependencyObject;
         var current = args.OriginalSource as DependencyObject;
@@ -2062,21 +2192,23 @@ public sealed partial class MainPage : Page
     {
         bool hasFfmpeg = TagShelf.Core.Metadata.MediaFileHealthService.FindFfmpegPath() is not null;
         bool isSingle = fragmentedTargets.Count == 1;
-        string title = isSingle ? "Fragmented MP4 detected" : $"{fragmentedTargets.Count} fragmented MP4s detected";
+        string title = isSingle
+            ? Strings.FragmentedMp4TitleSingle
+            : Strings.Format(Strings.FragmentedMp4TitleFormat, fragmentedTargets.Count);
 
         if (hasFfmpeg)
         {
             string message = isSingle
-                ? $"\"{fragmentedTargets[0].FileName}\" is a fragmented MP4 (DASH/fMP4), so Windows Explorer cannot read or edit its tags.\n\nConvert it losslessly to a standard MP4 using FFmpeg first?"
-                : $"{fragmentedTargets.Count} selected files are fragmented MP4s (DASH/fMP4), so Windows Explorer cannot read or edit their tags.\n\nConvert them losslessly to standard MP4s using FFmpeg first?";
+                ? Strings.Format(Strings.FragmentedMp4MessageSingleFormat, fragmentedTargets[0].FileName, Strings.FragmentedMp4ConvertSingle)
+                : Strings.Format(Strings.FragmentedMp4MessageMultipleFormat, fragmentedTargets.Count, Strings.FragmentedMp4ConvertMultiple);
 
             var dialog = CreateAppDialog(
                 title: title,
                 content: message,
-                primaryButtonText: "Convert & Save",
+                primaryButtonText: Strings.FragmentedMp4ConvertAndSaveButton,
                 closeButtonText: Strings.CommonCancel,
                 defaultButton: ContentDialogButton.Primary);
-            dialog.SecondaryButtonText = "Save via XMP only";
+            dialog.SecondaryButtonText = Strings.FragmentedMp4SaveViaXmpButton;
 
             var result = await ShowDialogWithScrimAsync(dialog);
             if (result == ContentDialogResult.Primary)
@@ -2084,7 +2216,7 @@ public sealed partial class MainPage : Page
                 var (convertedCount, failures) = await ViewModel.RemuxFragmentedMp4sAsync(fragmentedTargets);
                 if (failures.Count > 0)
                 {
-                    ViewModel.StatusMessage = $"Converted {convertedCount}/{fragmentedTargets.Count} MP4(s); {failures.Count} failed ({failures[0].Error}).";
+                    ViewModel.StatusMessage = Strings.Format(Strings.StatusConvertedMp4SummaryFormat, convertedCount, fragmentedTargets.Count, failures.Count, failures[0].Error);
                 }
                 return true;
             }
@@ -2094,13 +2226,13 @@ public sealed partial class MainPage : Page
         else
         {
             string message = isSingle
-                ? $"\"{fragmentedTargets[0].FileName}\" is a fragmented MP4 (DASH/fMP4), so Windows Explorer cannot read or edit its tags.\n\nInstall ffmpeg.exe on PATH to convert it losslessly, or save via XMP (visible in TagShelf only)."
-                : $"{fragmentedTargets.Count} selected files are fragmented MP4s (DASH/fMP4), so Windows Explorer cannot read or edit their tags.\n\nInstall ffmpeg.exe on PATH to convert them losslessly, or save via XMP (visible in TagShelf only).";
+                ? Strings.Format(Strings.FragmentedMp4MessageSingleFormat, fragmentedTargets[0].FileName, Strings.FragmentedMp4InstallFfmpegSingle)
+                : Strings.Format(Strings.FragmentedMp4MessageMultipleFormat, fragmentedTargets.Count, Strings.FragmentedMp4InstallFfmpegMultiple);
 
             var dialog = CreateAppDialog(
                 title: title,
                 content: message,
-                primaryButtonText: "Save via XMP only",
+                primaryButtonText: Strings.FragmentedMp4SaveViaXmpButton,
                 closeButtonText: Strings.CommonCancel,
                 defaultButton: ContentDialogButton.Primary);
 
@@ -3097,6 +3229,31 @@ public sealed partial class MainPage : Page
         }
 
         return bestIndex;
+    }
+
+    private void ScrollToFirstExpandedGroupOnStartup()
+    {
+        if (!ViewModel.IsGrouped || ViewModel.GroupedMediaItems.Count == 0) return;
+
+        int firstExpandedIndex = -1;
+        for (int groupIndex = 0; groupIndex < ViewModel.GroupedMediaItems.Count; groupIndex++)
+        {
+            if (ViewModel.GroupedMediaItems[groupIndex].IsExpanded)
+            {
+                firstExpandedIndex = groupIndex;
+                break;
+            }
+        }
+
+        // Stay at the top when the first group is already expanded or every group is collapsed.
+        if (firstExpandedIndex <= 0) return;
+
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!ViewModel.IsGrouped || firstExpandedIndex >= ViewModel.GroupedMediaItems.Count) return;
+            GroupedSectionsRepeater.UpdateLayout();
+            ScrollToSectionGroup(firstExpandedIndex, disableAnimation: true, autoExpand: false);
+        });
     }
 
     private void ScrollToSectionGroup(int index, bool disableAnimation, bool autoExpand)
@@ -4204,14 +4361,13 @@ public sealed partial class MainPage : Page
         }
         LightboxVideoReplayOverlay.Visibility = Visibility.Visible;
 
-        var flushTask = FlushDeferredLightboxVideoEditAsync();
         if (!item.IsCloudOnly)
         {
-            _ = LoadLightboxVideoReplayFrameAsync(item, flushTask);
+            _ = LoadLightboxVideoReplayFrameAsync(item);
         }
     }
 
-    private async Task LoadLightboxVideoReplayFrameAsync(MediaItemViewModel item, Task deferredEditFlush)
+    private async Task LoadLightboxVideoReplayFrameAsync(MediaItemViewModel item)
     {
         CancelLightboxReplayFrameLoad();
         var cts = new CancellationTokenSource();
@@ -4219,7 +4375,6 @@ public sealed partial class MainPage : Page
 
         try
         {
-            await deferredEditFlush;
             if (cts.IsCancellationRequested || !ViewModel.IsLightboxOpen ||
                 !ReferenceEquals(ViewModel.LightboxItem, item) ||
                 LightboxVideoReplayOverlay.Visibility != Visibility.Visible)
@@ -5136,8 +5291,16 @@ public sealed partial class MainPage : Page
             ReferenceEquals(_deferredLightboxVideoEdit.Item, previousItem))
         {
             await FlushDeferredLightboxVideoEditAsync();
-            // If flushing caused the item to leave the active filter and auto-advance, we're already on the next item.
-            if (!ViewModel.IsLightboxOpen || !ReferenceEquals(ViewModel.LightboxItem, previousItem)) return;
+            if (!ViewModel.IsLightboxOpen) return;
+            if (!ReferenceEquals(ViewModel.LightboxItem, previousItem))
+            {
+                // Flushing removed previousItem from the active filter and auto-advanced to the next item.
+                // Forward navigation is already on the right item; backward navigation steps back one.
+                if (delta > 0) return;
+                ViewModel.StepLightbox(delta);
+                LoadAndSlideLightbox(null, null, delta);
+                return;
+            }
         }
 
         // Capture outgoing photo rect & source before switching
@@ -5787,10 +5950,6 @@ public sealed partial class MainPage : Page
         {
             _deferredLightboxVideoEdit = null;
         }
-
-        ShowStatusToast(stars == 0
-            ? Strings.StatusClearedRatingLabel
-            : Strings.Format(Strings.StatusSetRatingLabelFormat, stars));
     }
 
     private void QueueDeferredLightboxVideoTags(MediaItemViewModel item, IReadOnlyList<string> toAdd, IReadOnlyList<string> toRemove)
@@ -5847,12 +6006,22 @@ public sealed partial class MainPage : Page
         pending.Item.Model.Rating = pending.OriginalRating;
         pending.Item.Model.Tags = pending.OriginalTags.ToList();
 
-        if (pending.PendingRating.HasValue)
-        {
-            await ViewModel.SetRatingOnItemsAsync(new[] { pending.Item }, pending.PendingRating.Value);
-        }
+        bool hasRating = pending.PendingRating.HasValue;
+        bool hasTags = pending.PendingTagsToAdd.Count > 0 || pending.PendingTagsToRemove.Count > 0;
 
-        if (pending.PendingTagsToAdd.Count > 0 || pending.PendingTagsToRemove.Count > 0)
+        if (hasRating && hasTags)
+        {
+            await ViewModel.ApplyTagDiffAndRatingToItemsAsync(
+                new[] { pending.Item },
+                pending.PendingTagsToAdd.ToList(),
+                pending.PendingTagsToRemove.ToList(),
+                pending.PendingRating!.Value);
+        }
+        else if (hasRating)
+        {
+            await ViewModel.SetRatingOnItemsAsync(new[] { pending.Item }, pending.PendingRating!.Value);
+        }
+        else if (hasTags)
         {
             await ViewModel.ApplyTagDiffToItemsAsync(
                 new[] { pending.Item },
@@ -5897,8 +6066,8 @@ public sealed partial class MainPage : Page
                 ContextFixFileIssueMenuItem.Visibility = issueVisibility;
                 if (ContextFixFileIssueSeparator is not null) ContextFixFileIssueSeparator.Visibility = issueVisibility;
                 ContextFixFileIssueMenuItem.Text = flaggedCount > 1
-                    ? $"Fix {flaggedCount} file issues…"
-                    : "Fix file issue…";
+                    ? Strings.Format(Strings.ContextFixFileIssuesFormat, flaggedCount)
+                    : Strings.ContextFixFileIssueSingle;
             }
 
             var openWithSubmenu = flyout.Items
@@ -5939,8 +6108,8 @@ public sealed partial class MainPage : Page
         if (fmp4Count > 0 && !hasFfmpeg)
         {
             var noFfmpegDialog = CreateAppDialog(
-                title: "FFmpeg required",
-                content: "Converting fragmented MP4s to standard MP4s requires ffmpeg.exe on PATH.",
+                title: Strings.FfmpegRequiredTitle,
+                content: Strings.FfmpegRequiredMessage,
                 closeButtonText: Strings.CommonClose,
                 defaultButton: ContentDialogButton.Close);
             await ShowDialogWithScrimAsync(noFfmpegDialog);
@@ -5952,21 +6121,23 @@ public sealed partial class MainPage : Page
         var lines = new List<string>();
         if (fmp4Count > 0)
         {
-            lines.Add($"- Convert {fmp4Count} fragmented MP4(s) losslessly to standard MP4 via FFmpeg (preserving any existing XMP tags/ratings).");
+            lines.Add(Strings.Format(Strings.FixFileIssuesConvertLineFormat, fmp4Count));
         }
         if (jpegXmpCount > 0)
         {
-            lines.Add($"- Repair malformed multi-root XMP metadata in {jpegXmpCount} JPEG(s).");
+            lines.Add(Strings.Format(Strings.FixFileIssuesRepairJpegLineFormat, jpegXmpCount));
         }
         if (wrongExtCount > 0)
         {
-            lines.Add($"- Rename {wrongExtCount} WebM video(s) with wrong extension to .webm.");
+            lines.Add(Strings.Format(Strings.FixFileIssuesRenameLineFormat, wrongExtCount));
         }
 
         var dialog = CreateAppDialog(
-            title: flagged.Count == 1 ? $"Fix \"{flagged[0].FileName}\"?" : $"Fix {flagged.Count} file issues?",
+            title: flagged.Count == 1
+                ? Strings.Format(Strings.FixFileIssuesTitleSingleFormat, flagged[0].FileName)
+                : Strings.Format(Strings.FixFileIssuesTitleFormat, flagged.Count),
             content: string.Join("\n", lines),
-            primaryButtonText: "Fix",
+            primaryButtonText: Strings.CommonFix,
             closeButtonText: Strings.CommonCancel,
             defaultButton: ContentDialogButton.Primary);
 
@@ -7168,12 +7339,22 @@ public sealed partial class MainPage : Page
             }
         }
 
-        if (pending.PendingRating.HasValue)
-        {
-            await ViewModel.SetRatingOnItemsAsync(pending.Targets, pending.PendingRating.Value);
-        }
+        bool hasRating = pending.PendingRating.HasValue;
+        bool hasTags = pending.PendingTagsToRemove.Count > 0;
 
-        if (pending.PendingTagsToRemove.Count > 0)
+        if (hasRating && hasTags)
+        {
+            await ViewModel.ApplyTagDiffAndRatingToItemsAsync(
+                pending.Targets,
+                Array.Empty<string>(),
+                pending.PendingTagsToRemove.ToList(),
+                pending.PendingRating!.Value);
+        }
+        else if (hasRating)
+        {
+            await ViewModel.SetRatingOnItemsAsync(pending.Targets, pending.PendingRating!.Value);
+        }
+        else if (hasTags)
         {
             await ViewModel.ApplyTagDiffToItemsAsync(
                 pending.Targets,
@@ -7655,6 +7836,8 @@ public sealed partial class MainPage : Page
             int newHoverLabel = GetComboLabelValue(hoverLabelCombo);
 
             var current = ViewModel.Settings;
+            bool layoutStyleChanging = newLayoutStyle != ViewModel.LayoutStyle;
+            var anchorItem = layoutStyleChanging ? FindFirstVisibleItem() : null;
             ViewModel.SaveSettings(new AppSettings
             {
                 OpenInAppViewerOnDoubleClick = current.OpenInAppViewerOnDoubleClick,
@@ -7700,6 +7883,10 @@ public sealed partial class MainPage : Page
                 VerboseLogging = current.VerboseLogging
             });
             SyncFlatGridItemSize();
+            if (layoutStyleChanging)
+            {
+                RestoreScrollAnchorAfterLayout(anchorItem);
+            }
             (_hostWindow as MainWindow)?.ApplyAppearance(selectedAppTheme, newBackdropMode);
 
             if (rebuildPanelTheme)

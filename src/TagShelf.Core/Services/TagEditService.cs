@@ -1,5 +1,6 @@
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
+using TagShelf.Core.Resources;
 using TagShelf.Core.Scanning;
 using TagShelf.Core.Storage;
 
@@ -109,6 +110,61 @@ public sealed class TagEditService
             return Task.FromResult(new TagWriteResult(0, []));
         }
 
+        var changes = BuildTagDiffChanges(items, tagsToAdd, tagsToRemove);
+
+        var description = items.Count == 1
+            ? "Update tags"
+            : $"Update tags on {changes.Count} files";
+
+        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+    }
+
+    public Task<TagWriteResult> SetRatingAsync(IReadOnlyList<MediaItem> items, int newRating, CancellationToken cancellationToken = default)
+    {
+        int clamped = Math.Clamp(newRating, 0, 5);
+        if (items.Count == 0)
+        {
+            return Task.FromResult(new TagWriteResult(0, []));
+        }
+
+        var changes = BuildRatingChanges(items, clamped);
+
+        var label = clamped == 0 ? "Clear rating" : $"Set rating to {clamped}★";
+        var description = items.Count == 1 ? label : $"{label} on {changes.Count} files";
+
+        return ApplyActionAsync(new MetadataEditAction(description, RatingChanges: changes), recordForUndo: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Tag diff and rating in ONE history entry, so a single Undo reverses both and the write touches each file once.
+    /// </summary>
+    public Task<TagWriteResult> ApplyTagDiffAndRatingAsync(
+        IReadOnlyList<MediaItem> items,
+        IReadOnlyList<string> tagsToAdd,
+        IReadOnlyList<string> tagsToRemove,
+        int newRating,
+        CancellationToken cancellationToken = default)
+    {
+        if (items.Count == 0)
+        {
+            return Task.FromResult(new TagWriteResult(0, []));
+        }
+
+        int clamped = Math.Clamp(newRating, 0, 5);
+        var tagChanges = BuildTagDiffChanges(items, tagsToAdd, tagsToRemove);
+        var ratingChanges = BuildRatingChanges(items, clamped);
+
+        return ApplyActionAsync(
+            new MetadataEditAction(Strings.UndoDescriptionTagAndRating, TagChanges: tagChanges, RatingChanges: ratingChanges),
+            recordForUndo: true,
+            cancellationToken);
+    }
+
+    private static List<FileTagSnapshot> BuildTagDiffChanges(
+        IReadOnlyList<MediaItem> items,
+        IReadOnlyList<string> tagsToAdd,
+        IReadOnlyList<string> tagsToRemove)
+    {
         var addList = WindowsPropertyMetadataService.NormalizeTags(tagsToAdd);
         var removeSet = new HashSet<string>(
             WindowsPropertyMetadataService.NormalizeTags(tagsToRemove),
@@ -139,32 +195,19 @@ public sealed class TagEditService
             }
         }
 
-        var description = items.Count == 1
-            ? "Update tags"
-            : $"Update tags on {changes.Count} files";
-
-        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return changes;
     }
 
-    public Task<TagWriteResult> SetRatingAsync(IReadOnlyList<MediaItem> items, int newRating, CancellationToken cancellationToken = default)
+    private static List<FileRatingSnapshot> BuildRatingChanges(IReadOnlyList<MediaItem> items, int clampedRating)
     {
-        int clamped = Math.Clamp(newRating, 0, 5);
-        if (items.Count == 0)
-        {
-            return Task.FromResult(new TagWriteResult(0, []));
-        }
-
         var changes = new List<FileRatingSnapshot>();
         foreach (var item in items)
         {
-            if (item.Rating == clamped) continue;
-            changes.Add(new FileRatingSnapshot(item.FilePath, item.Rating, clamped));
+            if (item.Rating == clampedRating) continue;
+            changes.Add(new FileRatingSnapshot(item.FilePath, item.Rating, clampedRating));
         }
 
-        var label = clamped == 0 ? "Clear rating" : $"Set rating to {clamped}★";
-        var description = items.Count == 1 ? label : $"{label} on {changes.Count} files";
-
-        return ApplyActionAsync(new MetadataEditAction(description, RatingChanges: changes), recordForUndo: true, cancellationToken);
+        return changes;
     }
 
     public Task<TagWriteResult> RenameTagGloballyAsync(string oldTag, string newTag, CancellationToken cancellationToken = default)
