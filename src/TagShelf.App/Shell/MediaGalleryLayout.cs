@@ -203,6 +203,11 @@ public sealed class UniformVirtualizingGridLayout : VirtualizingLayout
         public List<(int Index, UIElement Element)> Realized { get; } = [];
     }
 
+    private UniformState? _lastState;
+
+    /// <summary>The column count computed in the most recent measure pass, or 0 if not yet measured.</summary>
+    public int CurrentColumns => _lastState?.Columns ?? 0;
+
     protected override void InitializeForContextCore(VirtualizingLayoutContext context)
     {
         context.LayoutState = new UniformState();
@@ -210,6 +215,7 @@ public sealed class UniformVirtualizingGridLayout : VirtualizingLayout
 
     protected override void UninitializeForContextCore(VirtualizingLayoutContext context)
     {
+        if (ReferenceEquals(_lastState, context.LayoutState)) _lastState = null;
         context.LayoutState = null;
     }
 
@@ -228,6 +234,7 @@ public sealed class UniformVirtualizingGridLayout : VirtualizingLayout
         int itemCount = context.ItemCount;
         var state = context.LayoutState as UniformState ?? new UniformState();
         context.LayoutState = state;
+        _lastState = state;
         state.Realized.Clear();
 
         if (itemCount == 0)
@@ -384,6 +391,165 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
         }
         top = 0;
         return false;
+    }
+
+    /// <summary>Returns the horizontal center of the arranged tile at <paramref name="itemIndex"/>.</summary>
+    public bool TryGetItemCenterX(int itemIndex, out double centerX)
+    {
+        var boxes = _lastState?.Boxes;
+        if (boxes is not null && (uint)itemIndex < (uint)boxes.Length)
+        {
+            centerX = boxes[itemIndex].X + (boxes[itemIndex].Width * 0.5);
+            return true;
+        }
+        centerX = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Finds the index of the tile visually above or below <paramref name="currentIndex"/> using the
+    /// arranged item boxes (handling both variable-count Justified rows and column-based Masonry).
+    /// </summary>
+    public int FindVerticalNeighborIndex(int currentIndex, bool moveDown)
+    {
+        var state = _lastState;
+        if (state is null || (uint)currentIndex >= (uint)state.Boxes.Length) return -1;
+
+        var boxes = state.Boxes;
+        var current = boxes[currentIndex];
+        double currentCenterX = current.X + (current.Width * 0.5);
+        int mode = state.LastMode >= 0 ? state.LastMode : LayoutMode;
+
+        if (mode == 3)
+        {
+            // Masonry: each column has fixed X bounds; pick the closest item in the same column.
+            int bestIndex = -1;
+            double bestY = moveDown ? double.MaxValue : double.MinValue;
+            for (int index = 0; index < boxes.Length; index++)
+            {
+                if (index == currentIndex) continue;
+                var candidate = boxes[index];
+                if (currentCenterX < candidate.X - 1.0 || currentCenterX > candidate.Right + 1.0) continue;
+
+                if (moveDown)
+                {
+                    if (candidate.Y >= current.Bottom - 1.0 && candidate.Y < bestY)
+                    {
+                        bestY = candidate.Y;
+                        bestIndex = index;
+                    }
+                }
+                else
+                {
+                    if (candidate.Bottom <= current.Y + 1.0 && candidate.Y > bestY)
+                    {
+                        bestY = candidate.Y;
+                        bestIndex = index;
+                    }
+                }
+            }
+            return bestIndex;
+        }
+
+        // Justified: find the nearest row strictly above/below, then pick the tile in that row
+        // closest horizontally to currentCenterX (preferring one that spans currentCenterX).
+        double targetRowY = moveDown ? double.MaxValue : double.MinValue;
+        for (int index = 0; index < boxes.Length; index++)
+        {
+            var candidate = boxes[index];
+            if (moveDown)
+            {
+                if (candidate.Y >= current.Bottom - 1.0 && candidate.Y < targetRowY)
+                {
+                    targetRowY = candidate.Y;
+                }
+            }
+            else
+            {
+                if (candidate.Bottom <= current.Y + 1.0 && candidate.Y > targetRowY)
+                {
+                    targetRowY = candidate.Y;
+                }
+            }
+        }
+
+        if (moveDown ? targetRowY == double.MaxValue : targetRowY == double.MinValue) return -1;
+
+        return PickClosestInRowByY(boxes, targetRowY, currentCenterX);
+    }
+
+    /// <summary>
+    /// Finds the tile on the top or bottom edge of this layout closest horizontally to <paramref name="targetCenterX"/>.
+    /// </summary>
+    public int FindEdgeItemNearX(double targetCenterX, bool fromTop)
+    {
+        var state = _lastState;
+        if (state is null || state.Boxes.Length == 0) return -1;
+
+        var boxes = state.Boxes;
+        int mode = state.LastMode >= 0 ? state.LastMode : LayoutMode;
+
+        if (mode == 3)
+        {
+            // Masonry: pick the top-most (or bottom-most) item in the column nearest to targetCenterX.
+            int bestIndex = -1;
+            double bestDistance = double.MaxValue;
+            double bestY = fromTop ? double.MaxValue : double.MinValue;
+
+            for (int index = 0; index < boxes.Length; index++)
+            {
+                var candidate = boxes[index];
+                double distance = Math.Abs((candidate.X + (candidate.Width * 0.5)) - targetCenterX);
+                if (bestIndex < 0 ||
+                    distance < bestDistance - 1.0 ||
+                    (Math.Abs(distance - bestDistance) <= 1.0 && (fromTop ? candidate.Y < bestY : candidate.Y > bestY)))
+                {
+                    bestIndex = index;
+                    bestDistance = distance;
+                    bestY = candidate.Y;
+                }
+            }
+            return bestIndex;
+        }
+
+        double edgeY = fromTop ? double.MaxValue : double.MinValue;
+        for (int index = 0; index < boxes.Length; index++)
+        {
+            double itemY = boxes[index].Y;
+            if (fromTop ? itemY < edgeY : itemY > edgeY)
+            {
+                edgeY = itemY;
+            }
+        }
+
+        return PickClosestInRowByY(boxes, edgeY, targetCenterX);
+    }
+
+    private static int PickClosestInRowByY(Rect[] boxes, double rowY, double targetCenterX)
+    {
+        int bestIndex = -1;
+        bool bestContainsX = false;
+        double bestDistance = double.MaxValue;
+
+        for (int index = 0; index < boxes.Length; index++)
+        {
+            var candidate = boxes[index];
+            if (Math.Abs(candidate.Y - rowY) >= 4.0) continue;
+
+            bool containsX = targetCenterX >= candidate.X && targetCenterX <= candidate.Right;
+            double distance = Math.Abs((candidate.X + (candidate.Width * 0.5)) - targetCenterX);
+
+            if (bestIndex < 0 ||
+                (containsX && !bestContainsX) ||
+                (containsX == bestContainsX && distance < bestDistance))
+            {
+                bestIndex = index;
+                bestContainsX = containsX;
+                bestDistance = distance;
+            }
+        }
+
+        return bestIndex;
     }
 
     protected override void InitializeForContextCore(VirtualizingLayoutContext context)

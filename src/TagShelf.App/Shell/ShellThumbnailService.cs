@@ -30,7 +30,7 @@ public sealed class ShellThumbnailService
     private readonly ConcurrentDictionary<string, CachedThumbnail> _pixelCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _cacheOrder = new();
     private long _cachedBytes;
-    private const long MaxCacheBytes = 96L * 1024 * 1024;
+    private const long MaxCacheBytes = 24L * 1024 * 1024;
 
     public (int CachedCount, long CachedBytes, int ActiveJobs) GetCacheStats() =>
         (_pixelCache.Count, Volatile.Read(ref _cachedBytes), Math.Max(0, 6 - _concurrencyGate.CurrentCount));

@@ -1782,6 +1782,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
+            foreach (var target in targets)
+            {
+                string? dir = Path.GetDirectoryName(target.FilePath);
+                if (!string.IsNullOrEmpty(dir)) _watcher.SuppressFolderBriefly(dir);
+            }
             var snapshots = targets.Select(t => t.Model).ToList();
             var records = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
             RefreshAllViews();
@@ -1824,6 +1829,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (entry is DeleteUndoEntry deleteEntry)
             {
+                foreach (var record in deleteEntry.Records)
+                {
+                    string? dir = Path.GetDirectoryName(record.Snapshot.FilePath);
+                    if (!string.IsNullOrEmpty(dir)) _watcher.SuppressFolderBriefly(dir);
+                }
                 int restored = _fileOperations.RestoreFromRecycleBin(deleteEntry.Records);
                 if (restored > 0)
                 {
@@ -1887,6 +1897,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (entry is DeleteUndoEntry deleteEntry)
             {
+                foreach (var record in deleteEntry.Records)
+                {
+                    string? dir = Path.GetDirectoryName(record.Snapshot.FilePath);
+                    if (!string.IsNullOrEmpty(dir)) _watcher.SuppressFolderBriefly(dir);
+                }
                 var snapshots = deleteEntry.Records.Select(record => record.Snapshot).ToList();
                 var freshRecords = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
                 if (freshRecords.Count > 0)
@@ -3024,22 +3039,69 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var sortField = (MediaSortField)Math.Clamp(SortOrderIndex, 0, 5);
         var items = QueryCurrentView();
 
-        if (keepScroll) MediaItemsRebuilding?.Invoke();
-        _suppressFilteredCountNotify = true;
-        try
+        bool patchedInPlace = false;
+        if (keepScroll && MediaItems.Count > 0)
         {
-            MediaItems.Clear();
+            var existingByPath = ToCaseInsensitiveMap(MediaItems, item => item.FilePath);
+            var targetList = new List<MediaItemViewModel>(items.Count);
+            int survivors = 0;
+
             foreach (var model in items)
             {
-                var vm = new MediaItemViewModel(model, _thumbnailService, TileSizing);
-                vm.UpdateSortValue(sortField);
-                MediaItems.Add(vm);
+                if (existingByPath.TryGetValue(model.FilePath, out var existing) &&
+                    existing.Model.LastWriteTimeUtc == model.LastWriteTimeUtc &&
+                    existing.Model.FileSizeBytes == model.FileSizeBytes &&
+                    existing.Model.Rating == model.Rating &&
+                    existing.Model.FileIssue == model.FileIssue &&
+                    existing.Model.Tags.SequenceEqual(model.Tags))
+                {
+                    existing.UpdateSortValue(sortField);
+                    targetList.Add(existing);
+                    survivors++;
+                }
+                else
+                {
+                    var vm = new MediaItemViewModel(model, _thumbnailService, TileSizing);
+                    vm.UpdateSortValue(sortField);
+                    targetList.Add(vm);
+                }
+            }
+
+            if (survivors * 2 >= Math.Max(MediaItems.Count, targetList.Count))
+            {
+                _suppressFilteredCountNotify = true;
+                try
+                {
+                    SyncObservableItems(MediaItems, targetList);
+                }
+                finally
+                {
+                    _suppressFilteredCountNotify = false;
+                    OnPropertyChanged(nameof(FilteredResultCountText));
+                }
+                patchedInPlace = true;
             }
         }
-        finally
+
+        if (!patchedInPlace)
         {
-            _suppressFilteredCountNotify = false;
-            OnPropertyChanged(nameof(FilteredResultCountText));
+            if (keepScroll) MediaItemsRebuilding?.Invoke();
+            _suppressFilteredCountNotify = true;
+            try
+            {
+                MediaItems.Clear();
+                foreach (var model in items)
+                {
+                    var vm = new MediaItemViewModel(model, _thumbnailService, TileSizing);
+                    vm.UpdateSortValue(sortField);
+                    MediaItems.Add(vm);
+                }
+            }
+            finally
+            {
+                _suppressFilteredCountNotify = false;
+                OnPropertyChanged(nameof(FilteredResultCountText));
+            }
         }
 
         if (keepScroll && IsGrouped)
@@ -3052,7 +3114,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         RebindSelection(keepView, selectedPaths, priorSelectionIndex);
         RebindLightbox(lightboxPath, lightboxScopePaths);
-        if (keepScroll) MediaItemsRebuilt?.Invoke();
+        if (keepScroll && !patchedInPlace) MediaItemsRebuilt?.Invoke();
     }
 
     /// <summary>
@@ -3258,6 +3320,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         RefreshAllViews();
     }
+
+    public void ClearThumbnailCache() => _thumbnailService.ClearCache();
 
     public (int VisibleItems, int LoadedThumbnails, int CachedThumbnails, long CachedThumbBytes, int ActiveThumbJobs) GetDiagnosticCounts()
     {
@@ -3548,6 +3612,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             current.ReplaceAll(target);
             return;
         }
+
+        SyncObservableItems(current, target, wanted);
+    }
+
+    private static void SyncObservableItems(
+        ObservableCollection<MediaItemViewModel> current,
+        IReadOnlyList<MediaItemViewModel> target,
+        HashSet<MediaItemViewModel>? wanted = null)
+    {
+        wanted ??= new HashSet<MediaItemViewModel>(target);
 
         for (int index = current.Count - 1; index >= 0; index--)
         {

@@ -352,7 +352,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
     private void LoadViaShellThumbnail(DispatcherQueue dispatcher, int generation, int retryAttempt = 0)
     {
         bool isCloudOnly = Model.IsCloudOnly;
-        int requestedSize = isCloudOnly ? 256 : 512;
+        const int requestedSize = 256;
         _ = Task.Run(async () =>
         {
             var bitmap = await _thumbnailService.GetThumbnailAsync(Model.FilePath, requestedSize, isCloudOnly, dispatcher, IsVideo);

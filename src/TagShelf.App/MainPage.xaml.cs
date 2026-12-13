@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
@@ -775,8 +776,8 @@ public sealed partial class MainPage : Page
             FreeLibrary(_cursorModuleHandle);
             _cursorModuleHandle = IntPtr.Zero;
         }
-        ReleaseVideoPlayerSource(InspectorVideoPlayer);
-        ReleaseVideoPlayerSource(LightboxVideoPlayer);
+        ReleaseVideoPlayerSource(InspectorVideoPlayer, disposePlayer: true);
+        ReleaseVideoPlayerSource(LightboxVideoPlayer, disposePlayer: true);
         StopDiagnosticsHud();
         ViewModel.Dispose();
     }
@@ -840,6 +841,7 @@ public sealed partial class MainPage : Page
 
     private void DiagnosticsForceGcButton_Click(object sender, RoutedEventArgs args)
     {
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
@@ -2088,11 +2090,18 @@ public sealed partial class MainPage : Page
                 return;
             }
 
-            if (ViewModel.IsGrouped &&
+            if (ViewModel.UsesRepeaterSelection &&
                 args.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down)
             {
                 args.Handled = true;
-                NavigateGroupedSelection(args.Key);
+                if (ViewModel.IsGrouped)
+                {
+                    NavigateGroupedSelection(args.Key);
+                }
+                else
+                {
+                    NavigateFlatGeometrySelection(args.Key);
+                }
             }
         }
     }
@@ -2265,7 +2274,8 @@ public sealed partial class MainPage : Page
 
         int allGroupIdx = ViewModel.GroupedMediaItems.IndexOf(expandedGroups[groupIdx]);
         var currentRepeater = FindInnerRepeaterForGroup(allGroupIdx);
-        int cols = GetExactColumnCount(currentRepeater);
+        var galleryLayout = currentRepeater?.Layout as MediaGalleryLayout;
+        int cols = galleryLayout is null ? GetExactColumnCount(currentRepeater) : 1;
         var groupItems = expandedGroups[groupIdx].Items;
 
         int targetExpandedGroupIdx = groupIdx;
@@ -2298,7 +2308,25 @@ public sealed partial class MainPage : Page
                 break;
 
             case VirtualKey.Up:
-                if (itemIdx - cols >= 0)
+                if (galleryLayout is not null)
+                {
+                    targetItemIdx = galleryLayout.FindVerticalNeighborIndex(itemIdx, moveDown: false);
+                    if (targetItemIdx < 0 && groupIdx > 0)
+                    {
+                        targetExpandedGroupIdx = groupIdx - 1;
+                        var prevGroup = expandedGroups[targetExpandedGroupIdx];
+                        int prevAllGroupIdx = ViewModel.GroupedMediaItems.IndexOf(prevGroup);
+                        var prevGallery = FindInnerRepeaterForGroup(prevAllGroupIdx)?.Layout as MediaGalleryLayout;
+                        targetItemIdx = galleryLayout.TryGetItemCenterX(itemIdx, out double centerX) && prevGallery is not null
+                            ? prevGallery.FindEdgeItemNearX(centerX, fromTop: false)
+                            : -1;
+                        if (targetItemIdx < 0)
+                        {
+                            targetItemIdx = prevGroup.Items.Count - 1;
+                        }
+                    }
+                }
+                else if (itemIdx - cols >= 0)
                 {
                     targetItemIdx = itemIdx - cols;
                 }
@@ -2313,7 +2341,25 @@ public sealed partial class MainPage : Page
                 break;
 
             case VirtualKey.Down:
-                if (itemIdx + cols < groupItems.Count)
+                if (galleryLayout is not null)
+                {
+                    targetItemIdx = galleryLayout.FindVerticalNeighborIndex(itemIdx, moveDown: true);
+                    if (targetItemIdx < 0 && groupIdx < expandedGroups.Count - 1)
+                    {
+                        targetExpandedGroupIdx = groupIdx + 1;
+                        var nextGroup = expandedGroups[targetExpandedGroupIdx];
+                        int nextAllGroupIdx = ViewModel.GroupedMediaItems.IndexOf(nextGroup);
+                        var nextGallery = FindInnerRepeaterForGroup(nextAllGroupIdx)?.Layout as MediaGalleryLayout;
+                        targetItemIdx = galleryLayout.TryGetItemCenterX(itemIdx, out double centerX) && nextGallery is not null
+                            ? nextGallery.FindEdgeItemNearX(centerX, fromTop: true)
+                            : -1;
+                        if (targetItemIdx < 0)
+                        {
+                            targetItemIdx = 0;
+                        }
+                    }
+                }
+                else if (itemIdx + cols < groupItems.Count)
                 {
                     targetItemIdx = itemIdx + cols;
                 }
@@ -2331,10 +2377,39 @@ public sealed partial class MainPage : Page
         {
             var targetGroup = expandedGroups[targetExpandedGroupIdx];
             var target = targetGroup.Items[targetItemIdx];
+            _selectionAnchorItem = target;
             ApplyGroupedSelection(new List<MediaItemViewModel> { target });
 
             int targetAllGroupIdx = ViewModel.GroupedMediaItems.IndexOf(targetGroup);
             BringGroupedItemIntoView(targetAllGroupIdx, targetItemIdx);
+        }
+    }
+
+    private void NavigateFlatGeometrySelection(VirtualKey key)
+    {
+        var current = ViewModel.PrimarySelectedItem;
+        if (current is null) return;
+
+        var items = ViewModel.MediaItems;
+        if (items.Count == 0) return;
+
+        int itemIdx = items.IndexOf(current);
+        if (itemIdx < 0) return;
+
+        int targetIdx = key switch
+        {
+            VirtualKey.Left => itemIdx > 0 ? itemIdx - 1 : -1,
+            VirtualKey.Right => itemIdx < items.Count - 1 ? itemIdx + 1 : -1,
+            VirtualKey.Up => FlatGeometryLayout.FindVerticalNeighborIndex(itemIdx, moveDown: false),
+            VirtualKey.Down => FlatGeometryLayout.FindVerticalNeighborIndex(itemIdx, moveDown: true),
+            _ => -1
+        };
+
+        if (targetIdx >= 0 && targetIdx < items.Count)
+        {
+            var target = items[targetIdx];
+            _selectionAnchorItem = target;
+            SyncGridSelectionToItem(target);
         }
     }
 
@@ -2380,6 +2455,11 @@ public sealed partial class MainPage : Page
 
     private int GetExactColumnCount(ItemsRepeater? repeater)
     {
+        if (repeater?.Layout is UniformVirtualizingGridLayout uniformLayout && uniformLayout.CurrentColumns > 0)
+        {
+            return uniformLayout.CurrentColumns;
+        }
+
         // Measure actual rendered row count from realized items when available (100% exact at every zoom level)
         if (repeater is not null && repeater.ItemsSource is IList<MediaItemViewModel> list && list.Count > 1)
         {
@@ -3391,27 +3471,66 @@ public sealed partial class MainPage : Page
 
     private bool _syncingFlatItemsSources;
     private double? _cardGridOffsetBeforeRebuild;
+    private double? _flatGeometryOffsetBeforeRebuild;
+    private double? _groupedOffsetBeforeRebuild;
     private ScrollViewer? _cardGridScrollViewer;
 
     /// <summary>
     /// A GridView whose items are replaced goes back to the top, wherever the user had scrolled to — which is what a delete,
     /// a rename or a rescan did to the card grid. The view-model says when such a refresh starts and ends; the position is
-    /// noted before and put back after the new items are laid out. (The other layouts keep their position by themselves.)
+    /// noted before and put back after the new items are laid out.
     /// </summary>
     private void NoteCardGridScrollPosition()
     {
         _cardGridOffsetBeforeRebuild = MediaGridView.ItemsSource is not null ? CardGridScrollViewer()?.VerticalOffset : null;
+        _flatGeometryOffsetBeforeRebuild = FlatGeometryRepeater.ItemsSource is not null ? FlatGeometryScrollViewer.VerticalOffset : null;
+        _groupedOffsetBeforeRebuild = ViewModel.IsGrouped ? GroupedMediaScrollViewer.VerticalOffset : null;
     }
 
     private void RestoreCardGridScrollPosition()
     {
-        if (_cardGridOffsetBeforeRebuild is not { } offset) return;
-        _cardGridOffsetBeforeRebuild = null;
-        if (offset <= 0 || MediaGridView.ItemsSource is null || CardGridScrollViewer() is not { } viewer) return;
+        if (_cardGridOffsetBeforeRebuild is { } cardOffset)
+        {
+            _cardGridOffsetBeforeRebuild = null;
+            if (cardOffset > 0 && MediaGridView.ItemsSource is not null && CardGridScrollViewer() is { } cardViewer)
+            {
+                MediaGridView.UpdateLayout();   // the scroll extent has to know the new items before the offset can be put back
+                cardViewer.ChangeView(null, cardOffset, null, disableAnimation: true);
+                MediaGridView.UpdateLayout();   // and the change is applied now, not in a later frame that would show the top first
 
-        MediaGridView.UpdateLayout();   // the scroll extent has to know the new items before the offset can be put back
-        viewer.ChangeView(null, offset, null, disableAnimation: true);
-        MediaGridView.UpdateLayout();   // and the change is applied now, not in a later frame that would show the top first
+                // WinUI GridView can reset ScrollViewer.VerticalOffset asynchronously after an ObservableCollection Reset;
+                // re-apply on the next dispatcher pass if the offset was overwritten.
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (MediaGridView.ItemsSource is not null && CardGridScrollViewer() is { } deferredViewer &&
+                        Math.Abs(deferredViewer.VerticalOffset - cardOffset) > 2.0)
+                    {
+                        double targetOffset = Math.Min(cardOffset, deferredViewer.ScrollableHeight);
+                        deferredViewer.ChangeView(null, targetOffset, null, disableAnimation: true);
+                    }
+                });
+            }
+        }
+
+        if (_flatGeometryOffsetBeforeRebuild is { } geoOffset)
+        {
+            _flatGeometryOffsetBeforeRebuild = null;
+            if (geoOffset > 0 && FlatGeometryRepeater.ItemsSource is not null)
+            {
+                FlatGeometryScrollViewer.UpdateLayout();
+                FlatGeometryScrollViewer.ChangeView(null, Math.Min(geoOffset, FlatGeometryScrollViewer.ScrollableHeight), null, disableAnimation: true);
+            }
+        }
+
+        if (_groupedOffsetBeforeRebuild is { } groupedOffset)
+        {
+            _groupedOffsetBeforeRebuild = null;
+            if (groupedOffset > 0 && ViewModel.IsGrouped)
+            {
+                GroupedMediaScrollViewer.UpdateLayout();
+                GroupedMediaScrollViewer.ChangeView(null, Math.Min(groupedOffset, GroupedMediaScrollViewer.ScrollableHeight), null, disableAnimation: true);
+            }
+        }
     }
 
     private ScrollViewer? CardGridScrollViewer() => _cardGridScrollViewer ??= FindFirstDescendant<ScrollViewer>(MediaGridView);
@@ -4122,6 +4241,8 @@ public sealed partial class MainPage : Page
     /// Reads the file into memory (so it is never held open: edits and deletes aren't blocked) and decodes it, at
     /// <paramref name="decodeWidth"/> device pixels wide, or at full resolution when that is 0. Null if it can't.
     /// </summary>
+    private const int MaxLightboxDecodeDimension = 4096;
+
     private static async Task<BitmapImage?> DecodeLightboxBitmapAsync(string filePath, int decodeWidth, long maxBytes, CancellationToken cancellationToken)
     {
         byte[]? imageBytes;
@@ -4171,17 +4292,33 @@ public sealed partial class MainPage : Page
     /// <summary>
     /// How wide to decode a lightbox photo, in device pixels. In Fit mode at zoom 1 the picture is never drawn bigger than its
     /// fitted size, so it is decoded at that: a 24 MP photo takes about 96 MB decoded at full size and about 15 MB at the size of
-    /// a 2800 x 1600 window, and the lightbox keeps three (the current one and both neighbours). 0 means full resolution: 100%
-    /// mode, zoomed in, a size the index doesn't know, or a picture that isn't much bigger than the window anyway.
-    /// The longer fitted side is asked for as the width so the decode is never too small whichever way the decoder applies the
-    /// photo's EXIF rotation; at worst a portrait photo gets a few more pixels than it needs.
+    /// a 2800 x 1600 window, and the lightbox keeps three (the current one and both neighbours). 0 means full resolution when the
+    /// photo fits within <see cref="MaxLightboxDecodeDimension"/>; larger photos are capped so WinUI's internal stream-bitmap cache
+    /// cannot pin hundreds of megabytes per image.
     /// </summary>
     private int GetLightboxDecodeWidth(MediaItemViewModel item, bool zoomedIn)
     {
-        if (!_lightboxFitToWindow || zoomedIn || item.Model.Width <= 0 || item.Model.Height <= 0) return 0;
+        int maxAllowedWidth = 0;
+        int longestSide = Math.Max(item.Model.Width, item.Model.Height);
+        if (longestSide > MaxLightboxDecodeDimension && item.Model.Width > 0 && item.Model.Height > 0)
+        {
+            maxAllowedWidth = item.Model.Width >= item.Model.Height
+                ? MaxLightboxDecodeDimension
+                : Math.Max(1, (int)Math.Round((double)item.Model.Width * MaxLightboxDecodeDimension / item.Model.Height));
+        }
+
+        if (!_lightboxFitToWindow || zoomedIn || item.Model.Width <= 0 || item.Model.Height <= 0)
+        {
+            return maxAllowedWidth;
+        }
+
         var fit = ComputeLightboxFitRect(item);
         int needed = (int)Math.Ceiling(Math.Max(fit.Width, fit.Height) * DevicePixelScale);
-        return needed > 0 && needed < Math.Max(item.Model.Width, item.Model.Height) * 0.9 ? needed : 0;
+        if (needed <= 0 || needed >= longestSide * 0.9)
+        {
+            return maxAllowedWidth;
+        }
+        return maxAllowedWidth > 0 ? Math.Min(needed, maxAllowedWidth) : needed;
     }
 
     private void CancelLightboxSharpen()
@@ -4244,7 +4381,7 @@ public sealed partial class MainPage : Page
     {
         CancelLightboxSharpen();
         _suspendedLightboxVideoPath = null;
-        ReleaseVideoPlayerSource(LightboxVideoPlayer);
+        ReleaseVideoPlayerSource(LightboxVideoPlayer, disposePlayer: ViewModel.LightboxItem is { IsVideo: false });
         LightboxVideoPlayer.Visibility = Visibility.Collapsed;
         LightboxVideoReplayOverlay.Visibility = Visibility.Collapsed;
         LightboxImage.Source = null;
@@ -5238,7 +5375,7 @@ public sealed partial class MainPage : Page
         _lightboxBitmapCache.Clear();
 
         CancelLightboxReplayFrameLoad();
-        ReleaseVideoPlayerSource(LightboxVideoPlayer);
+        ReleaseVideoPlayerSource(LightboxVideoPlayer, disposePlayer: true);
         LightboxVideoPlayer.Visibility = Visibility.Collapsed;
         LightboxVideoReplayOverlay.Visibility = Visibility.Collapsed;
         LightboxOverlay.Opacity = 0.0;
@@ -5249,15 +5386,74 @@ public sealed partial class MainPage : Page
         _hostWindow?.SetTitleBar(AppTitleBar);
         _ = FlushDeferredLightboxVideoEditAsync();
 
-        // Return focus programmatically to the center pane instead of letting WinUI dump keyboard focus onto sidebar buttons
+        // Return focus programmatically to the selected item in the center pane instead of letting WinUI
+        // dump focus onto sidebar buttons or jump scroll back to the top of the grid.
+        var focusTarget = ViewModel.PrimarySelectedItem ?? closingItem;
         DispatcherQueue.TryEnqueue(() =>
         {
             if (ViewModel.IsGrouped)
             {
                 GroupedMediaScrollViewer.Focus(FocusState.Programmatic);
+                if (focusTarget is not null)
+                {
+                    for (int groupIndex = 0; groupIndex < ViewModel.GroupedMediaItems.Count; groupIndex++)
+                    {
+                        int itemIndex = ViewModel.GroupedMediaItems[groupIndex].Items.IndexOf(focusTarget);
+                        if (itemIndex >= 0)
+                        {
+                            BringGroupedItemIntoView(groupIndex, itemIndex, animateScroll: false);
+                            break;
+                        }
+                    }
+                }
+            }
+            else if (ViewModel.IsGeometryLayout)
+            {
+                FlatGeometryScrollViewer.Focus(FocusState.Programmatic);
+                if (focusTarget is not null)
+                {
+                    int itemIndex = ViewModel.MediaItems.IndexOf(focusTarget);
+                    if (itemIndex >= 0)
+                    {
+                        var element = FlatGeometryRepeater.GetOrCreateElement(itemIndex);
+                        element?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                    }
+                }
             }
             else
             {
+                if (focusTarget is not null)
+                {
+                    if (!ReferenceEquals(MediaGridView.SelectedItem, focusTarget) &&
+                        !MediaGridView.SelectedItems.Contains(focusTarget))
+                    {
+                        MediaGridView.SelectedItem = focusTarget;
+                    }
+                    MediaGridView.ScrollIntoView(focusTarget, ScrollIntoViewAlignment.Default);
+                    var container = MediaGridView.ContainerFromItem(focusTarget) as Control;
+                    if (container is null)
+                    {
+                        MediaGridView.UpdateLayout();
+                        container = MediaGridView.ContainerFromItem(focusTarget) as Control;
+                    }
+                    if (container is not null)
+                    {
+                        container.Focus(FocusState.Programmatic);
+                        return;
+                    }
+
+                    // ScrollIntoView can realize the container asynchronously on the next frame; do not fall back to
+                    // MediaGridView.Focus() here because that would jump focus and scroll back to item 0.
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (!ViewModel.IsLightboxOpen && !ViewModel.UsesRepeaterSelection &&
+                            MediaGridView.ContainerFromItem(focusTarget) is Control deferredContainer)
+                        {
+                            deferredContainer.Focus(FocusState.Programmatic);
+                        }
+                    });
+                    return;
+                }
                 MediaGridView.Focus(FocusState.Programmatic);
             }
         });
@@ -5457,6 +5653,11 @@ public sealed partial class MainPage : Page
     {
         SyncGridSelectionToItem(item);
         UpdateInspectorPreview();
+        if (!ViewModel.UsesRepeaterSelection && !ViewModel.IsLightboxOpen &&
+            MediaGridView.ContainerFromItem(item) is Control container)
+        {
+            container.Focus(FocusState.Programmatic);
+        }
     }
 
     private void OnLightboxItemAutoAdvanced()
@@ -6825,7 +7026,7 @@ public sealed partial class MainPage : Page
 
     private int _inspectorPreviewVersion;
 
-    private static void ReleaseVideoPlayerSource(MediaPlayerElement player)
+    private static void ReleaseVideoPlayerSource(MediaPlayerElement player, bool disposePlayer = false)
     {
         var existingSource = player.Source;
         try
@@ -6846,14 +7047,81 @@ public sealed partial class MainPage : Page
             {
             }
         }
+        if (disposePlayer)
+        {
+            var existingPlayer = player.MediaPlayer;
+            if (existingPlayer is not null)
+            {
+                player.SetMediaPlayer(null);
+                try
+                {
+                    existingPlayer.Dispose();
+                }
+                catch
+                {
+                }
+            }
+        }
     }
+
+    public void TrimIdleMemory()
+    {
+        // Never tear down an actively playing video when the user only clicked into another window.
+        bool isPlayingVideo =
+            InspectorVideoPlayer.MediaPlayer?.PlaybackSession?.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing ||
+            LightboxVideoPlayer.MediaPlayer?.PlaybackSession?.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
+        if (isPlayingVideo) return;
+
+        if (InspectorVideoPlayer.Source is null)
+        {
+            ReleaseVideoPlayerSource(InspectorVideoPlayer, disposePlayer: true);
+        }
+        if (LightboxVideoPlayer.Source is null)
+        {
+            ReleaseVideoPlayerSource(LightboxVideoPlayer, disposePlayer: true);
+        }
+
+        _thumbnailReleaseTimer?.Stop();
+        _thumbnailReleaseDraining = false;
+        foreach (var item in _thumbnailReleaseCandidates.Keys.ToList())
+        {
+            _thumbnailReleaseCandidates.Remove(item);
+            item.ReleaseThumbnail();
+        }
+        _thumbnailReleaseOrder.Clear();
+
+        _thumbnailFreeTimer?.Stop();
+        while (_thumbnailsToFree.Count > 0)
+        {
+            FreeOwnBitmap(_thumbnailsToFree.Dequeue());
+        }
+
+        ViewModel.ClearThumbnailCache();
+
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            SetProcessWorkingSetSize(process.Handle, (nint)(-1), (nint)(-1));
+        }
+        catch
+        {
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
 
     private void ReleaseActiveVideoHandles()
     {
         bool hadInspectorVideo = InspectorVideoPlayer.Source is not null;
         if (hadInspectorVideo)
         {
-            ReleaseVideoPlayerSource(InspectorVideoPlayer);
+            ReleaseVideoPlayerSource(InspectorVideoPlayer, disposePlayer: true);
             InspectorVideoPlayer.Visibility = Visibility.Collapsed;
             var item = ViewModel.PrimarySelectedItem;
             if (ViewModel.IsSingleSelection && item is not null && item.IsVideo)

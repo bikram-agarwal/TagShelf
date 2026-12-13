@@ -12,9 +12,13 @@ public sealed partial class MainWindow : Window
 {
     private readonly MainPage _rootPage;
     private readonly TopFrameRowCover _topFrameRowCover;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _idleTrimTimer;
     private int _appliedBackdropKind = -1;
     private bool _isFlushingBeforeClose;
     private bool _allowCloseAfterFlush;
+
+    private static readonly TimeSpan DeactivatedIdleTrimDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MinimizedIdleTrimDelay = TimeSpan.FromSeconds(5);
 
     public MainWindow()
     {
@@ -52,6 +56,34 @@ public sealed partial class MainWindow : Window
         _topFrameRowCover = new TopFrameRowCover(this);
 
         _rootPage.AttachWindow(this);
+
+        _idleTrimTimer = DispatcherQueue.CreateTimer();
+        _idleTrimTimer.IsRepeating = false;
+        _idleTrimTimer.Tick += (_, _) => _rootPage.TrimIdleMemory();
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                bool isMinimized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+                _idleTrimTimer.Interval = isMinimized ? MinimizedIdleTrimDelay : DeactivatedIdleTrimDelay;
+                _idleTrimTimer.Stop();
+                _idleTrimTimer.Start();
+            }
+            else
+            {
+                _idleTrimTimer.Stop();
+            }
+        };
+        AppWindow.Changed += (_, args) =>
+        {
+            if (args.DidPresenterChange && AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+            {
+                _idleTrimTimer.Interval = MinimizedIdleTrimDelay;
+                _idleTrimTimer.Stop();
+                _idleTrimTimer.Start();
+            }
+        };
+
         AppWindow.Closing += async (_, args) =>
         {
             if (_allowCloseAfterFlush || !_rootPage.HasPendingDeferredEdits) return;
@@ -70,6 +102,7 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _idleTrimTimer.Stop();
             _topFrameRowCover.Dispose();
             _rootPage.Cleanup();
         };

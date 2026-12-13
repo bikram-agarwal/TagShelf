@@ -1055,6 +1055,8 @@
                 <ScrollViewer x:Name="FlatGeometryScrollViewer" Grid.Row="2" Padding="14,8,14,14"
                               VerticalScrollBarVisibility="Visible"
                               Background="Transparent"
+                              IsTabStop="True"
+                              UseSystemFocusVisuals="False"
                               Tapped="CenterGridEmptySpace_Tapped"
                               Visibility="{x:Bind ViewModel.IsFlatGeometryGridVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater x:Name="FlatGeometryRepeater"
@@ -1074,6 +1076,8 @@
                 <ScrollViewer x:Name="GroupedMediaScrollViewer" Grid.Row="2" Padding="10,4,10,12"
                               VerticalScrollBarVisibility="Visible"
                               Background="Transparent"
+                              IsTabStop="True"
+                              UseSystemFocusVisuals="False"
                               ViewChanged="GroupedMediaScrollViewer_ViewChanged"
                               SizeChanged="GroupedMediaScrollViewer_SizeChanged"
                               Tapped="CenterGridEmptySpace_Tapped"
