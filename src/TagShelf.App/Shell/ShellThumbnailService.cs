@@ -4,6 +4,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
 using Windows.Media.Editing;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -28,7 +29,9 @@ public sealed class ShellThumbnailService
 
     private readonly SemaphoreSlim _concurrencyGate = new(6, 6);
     private readonly ConcurrentDictionary<string, CachedThumbnail> _pixelCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentQueue<string> _cacheOrder = new();
+    private readonly object _cacheLock = new();
+    private readonly Queue<string> _cacheOrder = new();
+    private long _cacheGeneration;
     private long _cachedBytes;
     private const long MaxCacheBytes = 24L * 1024 * 1024;
 
@@ -37,9 +40,13 @@ public sealed class ShellThumbnailService
 
     public void ClearCache()
     {
-        _pixelCache.Clear();
-        while (_cacheOrder.TryDequeue(out _)) { }
-        Interlocked.Exchange(ref _cachedBytes, 0);
+        lock (_cacheLock)
+        {
+            Interlocked.Increment(ref _cacheGeneration);
+            _pixelCache.Clear();
+            _cacheOrder.Clear();
+            Volatile.Write(ref _cachedBytes, 0);
+        }
     }
 
     /// <summary>
@@ -132,7 +139,7 @@ public sealed class ShellThumbnailService
         }
 
         var completion = new TaskCompletionSource<BitmapImage?>();
-        dispatcher.TryEnqueue(async () =>
+        if (!dispatcher.TryEnqueue(async () =>
         {
             try
             {
@@ -159,8 +166,52 @@ public sealed class ShellThumbnailService
             {
                 completion.TrySetResult(null);
             }
-        });
+        }))
+        {
+            completion.TrySetResult(null);
+        }
         return await completion.Task;
+    }
+
+    internal async Task<ImageSource?> GetLocalPhotoAsync(string filePath, int size,
+        DispatcherQueue dispatcher, CancellationToken token)
+    {
+        try
+        {
+            var thumbnail = await Task.Run(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                using var file = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+                using var stream = file.AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(token).ConfigureAwait(false);
+
+                // BitmapTransform scales before applying EXIF orientation.
+                double scale = Math.Min(1d, (double)size / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+                uint width = Math.Max(1u, (uint)Math.Round(decoder.PixelWidth * scale));
+                uint height = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * scale));
+                var transform = new BitmapTransform { ScaledWidth = width, ScaledHeight = height };
+                var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                    transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb)
+                    .AsTask(token).ConfigureAwait(false);
+                bool swappedAxes = decoder.OrientedPixelWidth != decoder.PixelWidth;
+                return new CachedThumbnail(pixels.DetachPixelData(), (int)(swappedAxes ? height : width),
+                    (int)(swappedAxes ? width : height));
+            }, token).ConfigureAwait(false);
+
+            token.ThrowIfCancellationRequested();
+            // Only the small pixel copy needs the UI thread after a visible row requests a photo.
+            return await CreateBitmapOnUiThreadAsync(dispatcher, thumbnail.Pixels, thumbnail.Width, thumbnail.Height,
+                token, DispatcherQueuePriority.High).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null; // A Windows Shell provider may still have a thumbnail for this file.
+        }
     }
 
     public async Task<ImageSource?> GetThumbnailAsync(
@@ -171,7 +222,9 @@ public sealed class ShellThumbnailService
         bool isVideo = false,
         CancellationToken cancellationToken = default)
     {
-        var cacheKey = $"{size}|{filePath}";
+        cancellationToken.ThrowIfCancellationRequested();
+        long generation = Volatile.Read(ref _cacheGeneration);
+        var cacheKey = $"{size}|{isCloudOnly}|{filePath}";
         if (_pixelCache.TryGetValue(cacheKey, out var cached))
         {
             return await CreateBitmapOnUiThreadAsync(dispatcher, cached.Pixels, cached.Width, cached.Height);
@@ -191,7 +244,8 @@ public sealed class ShellThumbnailService
             if (rawResult is not null)
             {
                 var (pixels, width, height) = rawResult.Value;
-                CachePixels(cacheKey, pixels, width, height);
+                cancellationToken.ThrowIfCancellationRequested();
+                CachePixels(cacheKey, pixels, width, height, generation);
                 return await CreateBitmapOnUiThreadAsync(dispatcher, pixels, width, height);
             }
         }
@@ -213,19 +267,18 @@ public sealed class ShellThumbnailService
         return null;
     }
 
-    private void CachePixels(string cacheKey, byte[] pixels, int width, int height)
+    private void CachePixels(string cacheKey, byte[] pixels, int width, int height, long generation)
     {
-        if (_pixelCache.TryAdd(cacheKey, new CachedThumbnail(pixels, width, height)))
+        lock (_cacheLock)
         {
-            _cacheOrder.Enqueue(cacheKey);
-            Interlocked.Add(ref _cachedBytes, pixels.Length);
+            if (_cacheGeneration != generation || !_pixelCache.TryAdd(cacheKey, new CachedThumbnail(pixels, width, height)))
+                return;
 
-            while (Volatile.Read(ref _cachedBytes) > MaxCacheBytes && _cacheOrder.TryDequeue(out var oldest))
+            _cacheOrder.Enqueue(cacheKey);
+            _cachedBytes += pixels.Length;
+            while (_cachedBytes > MaxCacheBytes && _cacheOrder.TryDequeue(out var oldest))
             {
-                if (_pixelCache.TryRemove(oldest, out var removed))
-                {
-                    Interlocked.Add(ref _cachedBytes, -removed.Pixels.Length);
-                }
+                if (_pixelCache.TryRemove(oldest, out var removed)) _cachedBytes -= removed.Pixels.Length;
             }
         }
     }
@@ -234,24 +287,34 @@ public sealed class ShellThumbnailService
         DispatcherQueue dispatcher,
         byte[] bgraPixels,
         int width,
-        int height)
+        int height,
+        CancellationToken token = default,
+        DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
         var completion = new TaskCompletionSource<WriteableBitmap?>();
-        dispatcher.TryEnqueue(() =>
+        if (!dispatcher.TryEnqueue(priority, () =>
         {
             try
             {
+                token.ThrowIfCancellationRequested();
                 var bitmap = new WriteableBitmap(width, height);
                 using var stream = bitmap.PixelBuffer.AsStream();
                 stream.Write(bgraPixels, 0, bgraPixels.Length);
                 bitmap.Invalidate();
                 completion.TrySetResult(bitmap);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                completion.TrySetCanceled(token);
+            }
             catch
             {
                 completion.TrySetResult(null);
             }
-        });
+        }))
+        {
+            completion.TrySetResult(null);
+        }
         return completion.Task;
     }
 

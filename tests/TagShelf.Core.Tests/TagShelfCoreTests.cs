@@ -426,10 +426,10 @@ public sealed class TagShelfCoreTests : IDisposable
         var root = db.AddRootFolder(rootDir);
 
         var baseTime = new DateTime(2024, 5, 1, 12, 0, 0, DateTimeKind.Utc);
-        MediaItem Make(string name, long size, int modifiedDays, int createdDays, int width, int height, double seconds) => new()
+        MediaItem Make(string name, long size, int modifiedDays, int createdDays, int width, int height, double seconds, string? subfolder = null) => new()
         {
             RootFolderId = root.Id,
-            FilePath = Path.Combine(rootDir, name),
+            FilePath = Path.Combine(rootDir, subfolder ?? string.Empty, name),
             FileName = name,
             Extension = Path.GetExtension(name),
             Kind = MediaKind.Photo,
@@ -441,7 +441,7 @@ public sealed class TagShelfCoreTests : IDisposable
             DurationSeconds = seconds
         };
 
-        // Ties on every field, mixed case, and non-ASCII names (SQLite's NOCASE folds A–Z only, so É and é stay apart).
+        // Ties on every field, mixed case, and non-ASCII names in different folders.
         db.UpsertMediaBatch(
         [
             Make("b.jpg", 500, 3, 1, 100, 100, 0),
@@ -451,7 +451,7 @@ public sealed class TagShelfCoreTests : IDisposable
             Make("_x.jpg", 900, 1, 1, 640, 480, 12.5),
             Make("Z.jpg", 900, 9, 4, 640, 480, 12.5),
             Make("é.jpg", 300, 5, 5, 1, 1, 1),
-            Make("É.jpg", 300, 5, 5, 1, 1, 1),
+            Make("É.jpg", 300, 5, 5, 1, 1, 1, "nested"),
             Make("c.jpg", 1, 0, 0, 0, 0, 0)
         ]);
 
@@ -528,7 +528,7 @@ public sealed class TagShelfCoreTests : IDisposable
     }
 
     [Fact]
-    public void FileOperations_DeleteToRecycleBinAndRestore_RoundTripsFileAndDatabase()
+    public void FileOperations_RecyclesAndRestoresOrLeavesTheFileInPlace()
     {
         using var db = new LibraryDatabase(Path.Combine(_tempDir, "recycle_undo.db"));
         var rootDir = Path.Combine(_tempDir, "RecycleRoot");
@@ -544,15 +544,27 @@ public sealed class TagShelfCoreTests : IDisposable
         db.UpsertMediaBatch([item]);
 
         var ops = new FileOperationsService(db);
-        var records = ops.DeleteToRecycleBinWithRecords([item]);
+        var deleted = ops.DeleteToRecycleBinWithRecords([item]);
 
-        Assert.Single(records);
+        if (deleted.RemovedCount == 0)
+        {
+            // Unattended Windows workers may have no usable Recycle Bin for the fixture's volume.
+            Assert.Empty(deleted.Undoable);
+            Assert.Single(deleted.Failures);
+            Assert.Equal(payload, File.ReadAllBytes(filePath));
+            Assert.Single(db.QueryMedia());
+            return;
+        }
+
+        Assert.Empty(deleted.Failures);
+        Assert.Single(deleted.Undoable);
         Assert.False(File.Exists(filePath));
         Assert.Empty(db.QueryMedia());
 
-        int restored = ops.RestoreFromRecycleBin(records);
+        var restored = ops.RestoreFromRecycleBin(deleted.Undoable);
 
-        Assert.Equal(1, restored);
+        Assert.Empty(restored.Failures);
+        Assert.Single(restored.Restored);
         Assert.True(File.Exists(filePath));
         Assert.Equal(payload, File.ReadAllBytes(filePath));
         var restoredItem = Assert.Single(db.QueryMedia());
@@ -806,7 +818,7 @@ public sealed class TagShelfCoreTests : IDisposable
 
             // WebM saved as .mp4
             string webmAsMp4Path = Path.Combine(tempDir, "wrong.mp4");
-            File.WriteAllBytes(webmAsMp4Path, [0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0xF7, 0x81]);
+            File.WriteAllBytes(webmAsMp4Path, [0x1A, 0x45, 0xDF, 0xA3, 0x87, 0x42, 0x82, 0x84, (byte)'w', (byte)'e', (byte)'b', (byte)'m']);
             var (wrongExtIssue, _) = MediaFileHealthService.Inspect(webmAsMp4Path, isCloudOnly: false);
             Assert.Equal(MediaFileIssue.WrongExtension, wrongExtIssue);
         }

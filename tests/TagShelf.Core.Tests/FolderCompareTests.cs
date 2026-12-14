@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Services;
 using TagShelf.Core.Storage;
@@ -29,6 +30,9 @@ public sealed class FolderCompareTests : IDisposable
     {
         private readonly Dictionary<string, MediaMetadata> _map = new(StringComparer.OrdinalIgnoreCase);
 
+        public string? UnreadablePath { get; set; }
+        public bool ReturnFailedRead { get; set; }
+
         public void Set(string path, int rating, params string[] tags)
         {
             _map[Path.GetFullPath(path)] = new MediaMetadata(tags, null, 100, 100, 0, rating);
@@ -36,6 +40,11 @@ public sealed class FolderCompareTests : IDisposable
 
         public MediaMetadata ReadMetadata(string filePath, bool isCloudOnly)
         {
+            if (filePath == UnreadablePath)
+            {
+                if (ReturnFailedRead) return new MediaMetadata([], null, 0, 0, 0) { IsReadable = false };
+                throw new FileInUseException(filePath, unchecked((int)0x80070020));
+            }
             return _map.TryGetValue(Path.GetFullPath(filePath), out var meta)
                 ? meta
                 : new MediaMetadata([], null, 100, 100, 0, 0);
@@ -166,6 +175,69 @@ public sealed class FolderCompareTests : IDisposable
         Assert.Equal(1, third.CacheHitCount);
         Assert.Empty(third.Differences);
         Assert.Single(third.Same);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void UnreadableMatchIsExcludedUntilMetadataCanBeRead(bool sourceIsLocked, bool returnFailedRead)
+    {
+        using var database = new LibraryDatabase(Path.Combine(_tempDir, "compare.db"));
+        string source = Path.Combine(_sourceDir, "photo.jpg");
+        string dest = Path.Combine(_destDir, "photo.jpg");
+        File.WriteAllText(source, "file");
+        File.WriteAllText(dest, "file");
+        string lockedPath = sourceIsLocked ? source : dest;
+        var metadata = new FakeMetadataService { UnreadablePath = lockedPath, ReturnFailedRead = returnFailedRead };
+        metadata.Set(source, 4, "Vacation");
+        metadata.Set(dest, 4, "Vacation");
+        var service = new FolderCompareService(metadata, database);
+
+        var locked = service.CompareSync(_sourceDir, _destDir);
+
+        Assert.Equal(1, locked.UnreadableFileCount);
+        Assert.Empty(locked.Differences);
+        Assert.Empty(locked.Same);
+        Assert.Empty(locked.NotFound);
+        Assert.Empty(locked.AmbiguousMatches);
+        Assert.DoesNotContain(lockedPath, database.LoadCompareMetadataCache().Keys);
+
+        metadata.UnreadablePath = null;
+        var recovered = service.CompareSync(_sourceDir, _destDir);
+
+        Assert.Equal(1, recovered.CacheHitCount);
+        Assert.Equal(0, recovered.UnreadableFileCount);
+        Assert.Equal(4, Assert.Single(recovered.Same).Source.Rating);
+        Assert.Empty(recovered.Differences);
+    }
+
+    [Fact]
+    public void ComparisonDoesNotReuseLegacyBlankCacheEntries()
+    {
+        using var database = new LibraryDatabase(Path.Combine(_tempDir, "compare.db"));
+        string source = Path.Combine(_sourceDir, "photo.jpg");
+        string dest = Path.Combine(_destDir, "photo.jpg");
+        File.WriteAllText(source, "file");
+        File.WriteAllText(dest, "file");
+        var metadata = new FakeMetadataService();
+        metadata.Set(source, 4, "Vacation");
+        metadata.Set(dest, 4, "Vacation");
+        var service = new FolderCompareService(metadata, database);
+        Assert.Single(service.CompareSync(_sourceDir, _destDir).Same);
+
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database.DatabasePath }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE CompareMetadataCache SET ReadPolicyVersion = 0, Rating = 0, TagsDelimited = '' WHERE FilePath = $path;";
+        command.Parameters.AddWithValue("$path", source);
+        Assert.Equal(1, command.ExecuteNonQuery());
+
+        var repaired = service.CompareSync(_sourceDir, _destDir);
+
+        Assert.Equal(1, repaired.CacheHitCount);
+        Assert.Equal(4, Assert.Single(repaired.Same).Source.Rating);
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TagShelf.App.ViewModels;
+using TagShelf.Core.Models;
 using Windows.Foundation;
 
 namespace TagShelf.App.Shell;
@@ -368,6 +369,8 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
     private sealed class LayoutState
     {
         public Rect[] Boxes { get; set; } = [];
+        public GalleryViewportIndex? ViewportIndex { get; set; }
+        public List<int> VisibleIndices { get; } = [];
         public double[]? Ratios { get; set; }
         public double ContainerHeight { get; set; }
         public double LastWidth { get; set; } = -1;
@@ -585,6 +588,9 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
         if (itemCount == 0)
         {
             state.Boxes = [];
+            state.ViewportIndex = null;
+            state.VisibleIndices.Clear();
+            state.IsDirty = true;
             state.ContainerHeight = 0;
             return new Size(0, 0);
         }
@@ -629,6 +635,7 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
                 (state.Boxes, state.ContainerHeight) = ComputeJustified(ratios, containerWidth, targetSize, spacing);
             }
 
+            state.ViewportIndex = new GalleryViewportIndex(state.Boxes, masonry: mode == 3);
             state.LastWidth = containerWidth;
             state.LastItemCount = itemCount;
             state.LastMode = mode;
@@ -647,11 +654,10 @@ public sealed class MediaGalleryLayout : VirtualizingLayout
 
         // Default ElementRealizationOptions.None lets WinUI's ItemsRepeater automatically recycle
         // any elements not requested in this measure pass — zero orphaned or piled-up tiles.
-        for (int idx = 0; idx < state.Boxes.Length; idx++)
+        state.ViewportIndex!.CollectVisible(minY, maxY, state.VisibleIndices);
+        foreach (int idx in state.VisibleIndices)
         {
             var box = state.Boxes[idx];
-            if (box.Bottom < minY || box.Top > maxY) continue;
-
             var element = context.GetOrCreateElementAt(idx);
             element.Measure(new Size(Math.Max(1, box.Width), Math.Max(1, box.Height)));
             state.Realized.Add((idx, element));

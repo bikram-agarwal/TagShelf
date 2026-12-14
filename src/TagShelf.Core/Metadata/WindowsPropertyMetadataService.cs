@@ -49,7 +49,7 @@ public sealed class WindowsPropertyMetadataService : IMetadataService
                 throw new FileInUseException(filePath, hresult);
             }
 
-            return new MediaMetadata([], null, 0, 0, 0);
+            return new MediaMetadata([], null, 0, 0, 0) { IsReadable = false };
         }
 
         try

@@ -3,13 +3,11 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Services;
 using TagShelf.Core.Storage;
-using Windows.Storage.Streams;
 
 namespace TagShelf.App.ViewModels;
 
@@ -61,11 +59,10 @@ public sealed class PhotoFinderViewModel : INotifyPropertyChanged
     private const int ThumbnailPixelSize = 96;
 
     private readonly PhotoFinderService _finderService;
-    private readonly ShellThumbnailService _thumbnailService = new();
-    private readonly DispatcherQueue _dispatcher;
+    private readonly ResultThumbnailService _thumbnailService;
 
     private CancellationTokenSource? _searchCts;
-    private CancellationTokenSource? _thumbnailCts;
+    private CancellationTokenSource? _targetThumbnailCts;
 
     private string _targetPhotosSummary = string.Empty;
     private string _searchFoldersSummary = string.Empty;
@@ -80,7 +77,7 @@ public sealed class PhotoFinderViewModel : INotifyPropertyChanged
     public PhotoFinderViewModel(IMetadataService metadataService, LibraryDatabase? database, DispatcherQueue dispatcher)
     {
         _finderService = new PhotoFinderService(metadataService, database);
-        _dispatcher = dispatcher;
+        _thumbnailService = new ResultThumbnailService(dispatcher, preferLocalPhoto: false);
     }
 
     public ObservableCollection<string> TargetPhotos { get; } = [];
@@ -245,6 +242,7 @@ public sealed class PhotoFinderViewModel : INotifyPropertyChanged
     public void ClearTargetPhotos()
     {
         TargetPhotos.Clear();
+        _targetThumbnailCts?.Cancel();
         TargetPhotosSummary = string.Empty;
         TargetThumbnail = null;
         OnPropertyChanged(nameof(HasTargetPhoto));
@@ -301,10 +299,6 @@ public sealed class PhotoFinderViewModel : INotifyPropertyChanged
         _searchCts = new CancellationTokenSource();
         var token = _searchCts.Token;
 
-        _thumbnailCts?.Cancel();
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = new CancellationTokenSource();
-
         ErrorMessage = null;
         CloudOnlyWarningText = string.Empty;
         IsSearching = true;
@@ -347,7 +341,6 @@ public sealed class PhotoFinderViewModel : INotifyPropertyChanged
                 CloudOnlyWarningText = Strings.Format(Strings.CompareCloudWarningFormat, summary.CloudOnlySkippedCount);
             }
 
-            _ = LoadMatchThumbnailsAsync(Matches.ToList(), _thumbnailCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -364,116 +357,43 @@ public sealed class PhotoFinderViewModel : INotifyPropertyChanged
         }
     }
 
-    public void EnsureThumbnailLoaded(PhotoFinderMatchRowViewModel row)
-    {
-        var token = _thumbnailCts?.Token ?? CancellationToken.None;
-        if (token.IsCancellationRequested || row.Thumbnail is not null) return;
-        _ = LoadSingleMatchThumbnailAsync(row, token);
-    }
+    internal Task<ImageSource?> LoadThumbnailAsync(PhotoFinderMatchRowViewModel row, CancellationToken token)
+        => _thumbnailService.GetAsync(row.Model.FilePath, ThumbnailPixelSize, cloudOnly: false, video: false, token);
 
     public void Cleanup()
     {
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = null;
-
-        _thumbnailCts?.Cancel();
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = null;
-
-        _thumbnailService.ClearCache();
+        _targetThumbnailCts?.Cancel();
+        _thumbnailService.Clear();
     }
 
     private async Task LoadTargetThumbnailAsync(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            TargetThumbnail = null;
-            return;
-        }
+        _targetThumbnailCts?.Cancel();
+        TargetThumbnail = null;
+        if (string.IsNullOrEmpty(path)) return;
 
-        var image = await LoadThumbnailWithFallbackAsync(path, CancellationToken.None);
-        _dispatcher.TryEnqueue(() => TargetThumbnail = image);
-    }
-
-    private async Task LoadMatchThumbnailsAsync(IReadOnlyList<PhotoFinderMatchRowViewModel> rows, CancellationToken cancellationToken)
-    {
-        if (rows.Count == 0) return;
-
-        await Parallel.ForEachAsync(
-            rows,
-            new ParallelOptions
-            {
-                MaxDegreeOfParallelism = 6,
-                CancellationToken = cancellationToken
-            },
-            async (row, token) => await LoadSingleMatchThumbnailAsync(row, token));
-    }
-
-    private async Task LoadSingleMatchThumbnailAsync(PhotoFinderMatchRowViewModel row, CancellationToken cancellationToken)
-    {
-        if (cancellationToken.IsCancellationRequested || row.Thumbnail is not null) return;
+        using var request = new CancellationTokenSource();
+        _targetThumbnailCts = request;
         try
         {
-            var image = await LoadThumbnailWithFallbackAsync(row.Model.FilePath, cancellationToken);
-            if (image is not null && !cancellationToken.IsCancellationRequested)
-            {
-                _dispatcher.TryEnqueue(() => row.Thumbnail = image);
-            }
+            var image = await _thumbnailService.GetAsync(path, ThumbnailPixelSize, cloudOnly: false, video: false, request.Token);
+            if (!request.IsCancellationRequested) TargetThumbnail = image;
         }
         catch (OperationCanceledException)
         {
-            // Cancelled.
+            // The target selection changed.
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore thumbnail load failures.
+            TagShelf.Core.Diagnostics.DiagnosticLog.Verbose("Thumbnail", $"Target thumbnail failed with {ex.GetType().Name}.");
         }
-    }
-
-    private async Task<ImageSource?> LoadThumbnailWithFallbackAsync(string filePath, CancellationToken cancellationToken)
-    {
-        var image = await _thumbnailService.GetThumbnailAsync(
-            filePath,
-            ThumbnailPixelSize,
-            isCloudOnly: false,
-            _dispatcher,
-            isVideo: false,
-            cancellationToken);
-
-        if (image is not null || cancellationToken.IsCancellationRequested) return image;
-
-        var completion = new TaskCompletionSource<ImageSource?>();
-        _dispatcher.TryEnqueue(async () =>
+        finally
         {
-            try
-            {
-                if (cancellationToken.IsCancellationRequested || !File.Exists(filePath))
-                {
-                    completion.TrySetResult(null);
-                    return;
-                }
-
-                byte[] bytes = await Task.Run(() => File.ReadAllBytes(filePath), cancellationToken);
-                using var stream = new InMemoryRandomAccessStream();
-                using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
-                {
-                    writer.WriteBytes(bytes);
-                    await writer.StoreAsync();
-                    writer.DetachStream();
-                }
-
-                stream.Seek(0);
-                var bitmap = new BitmapImage { DecodePixelWidth = ThumbnailPixelSize };
-                await bitmap.SetSourceAsync(stream);
-                completion.TrySetResult(bitmap);
-            }
-            catch
-            {
-                completion.TrySetResult(null);
-            }
-        });
-        return await completion.Task;
+            if (ReferenceEquals(_targetThumbnailCts, request)) _targetThumbnailCts = null;
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

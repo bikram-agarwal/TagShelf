@@ -166,7 +166,8 @@
         <ScrollViewer Grid.Row="3" Padding="16,0,16,16"
                       Visibility="{x:Bind ViewModel.HasResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <ItemsRepeater ItemsSource="{x:Bind ViewModel.Matches}"
-                           ElementPrepared="MatchesRepeater_ElementPrepared">
+                           ElementPrepared="MatchesRepeater_ElementPrepared"
+                           ElementClearing="MatchesRepeater_ElementClearing">
                 <ItemsRepeater.Layout>
                     <StackLayout Spacing="8" />
                 </ItemsRepeater.Layout>

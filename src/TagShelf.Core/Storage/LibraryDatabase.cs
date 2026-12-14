@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using TagShelf.Core.Models;
 
@@ -28,8 +29,12 @@ public sealed record IndexedFileEdit(
 
 public sealed class LibraryDatabase : IDisposable
 {
+    private const int PhotoHashVersion = 2;
+    private const int CompareCacheVersion = 1;
+
     private readonly string _connectionString;
     private readonly object _writeLock = new();
+    private long _metadataEditVersion;
 
     public string DatabasePath { get; }
 
@@ -61,6 +66,7 @@ public sealed class LibraryDatabase : IDisposable
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         connection.CreateCollation("NATURAL_NOCASE", MediaOrdering.CompareNames);
+        connection.CreateCollation("WINDOWS_PATH", StringComparer.OrdinalIgnoreCase.Compare);
         using var pragma = connection.CreateCommand();
         pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
         pragma.ExecuteNonQuery();
@@ -149,6 +155,9 @@ public sealed class LibraryDatabase : IDisposable
             EnsureColumnExists(connection, "MediaFiles", "CreationTimeUtc", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "MediaFiles", "FileIssue", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "MediaFiles", "FileIssueDetail", "TEXT NULL");
+            EnsureColumnExists(connection, "PhotoHashes", "AlgorithmVersion", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(connection, "CompareMetadataCache", "ReadPolicyVersion", "INTEGER NOT NULL DEFAULT 0");
+            EnsureMediaPathIdentity(connection);
 
             using var indexCmd = connection.CreateCommand();
             indexCmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_MediaFiles_Rating ON MediaFiles(Rating);";
@@ -165,6 +174,30 @@ public sealed class LibraryDatabase : IDisposable
                 """;
             driveRootCmd.ExecuteNonQuery();
         }
+    }
+
+    private static void EnsureMediaPathIdentity(SqliteConnection connection)
+    {
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT 1 FROM sqlite_schema WHERE name = 'IX_MediaFiles_WindowsPath';";
+        if (check.ExecuteScalar() is not null) return;
+
+        using var transaction = connection.BeginTransaction();
+        using var migrate = connection.CreateCommand();
+        migrate.Transaction = transaction;
+        // Keep the newest indexed snapshot and its tags. A subsequent scan verifies the spelling on disk.
+        migrate.CommandText = """
+            DELETE FROM MediaFiles WHERE Id IN (
+                SELECT Id FROM (
+                    SELECT Id, ROW_NUMBER() OVER (PARTITION BY FilePath COLLATE WINDOWS_PATH ORDER BY Id DESC) AS CopyNumber
+                    FROM MediaFiles
+                ) WHERE CopyNumber > 1
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_MediaFiles_WindowsPath ON MediaFiles(FilePath COLLATE WINDOWS_PATH);
+            """;
+        migrate.ExecuteNonQuery();
+        CleanupOrphanTags(connection, transaction);
+        transaction.Commit();
     }
 
     private static void EnsureColumnExists(SqliteConnection connection, string tableName, string columnName, string columnDefinition)
@@ -403,15 +436,47 @@ public sealed class LibraryDatabase : IDisposable
         }
     }
 
-    public Dictionary<string, CachedPhotoHash> LoadPhotoHashes()
+    public Dictionary<string, CachedPhotoHash> LoadPhotoHashes(
+        IEnumerable<string>? filePaths = null, CancellationToken cancellationToken = default)
     {
         var result = new Dictionary<string, CachedPhotoHash>(StringComparer.OrdinalIgnoreCase);
+        cancellationToken.ThrowIfCancellationRequested();
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT FilePath, FileSizeBytes, LastWriteTimeUtcTicks, Width, Height, ImageHash FROM PhotoHashes;";
+        command.Parameters.AddWithValue("$version", PhotoHashVersion);
+
+        const string columns = "PhotoHashes.FilePath, FileSizeBytes, LastWriteTimeUtcTicks, Width, Height, ImageHash";
+        if (filePaths is null)
+        {
+            command.CommandText = $"SELECT {columns} FROM PhotoHashes WHERE AlgorithmVersion = $version;";
+            ReadPhotoHashes(command, result, cancellationToken);
+        }
+        else
+        {
+            // The virtual table drives indexed path lookups. A bounded batch also avoids SQLite's parameter limit.
+            command.CommandText = $"""
+                SELECT {columns}
+                FROM json_each($paths) AS wanted
+                CROSS JOIN PhotoHashes
+                WHERE PhotoHashes.FilePath = wanted.value AND AlgorithmVersion = $version;
+                """;
+            var paths = command.Parameters.Add("$paths", SqliteType.Text);
+            foreach (var batch in filePaths.Chunk(512))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                paths.Value = JsonSerializer.Serialize(batch);
+                ReadPhotoHashes(command, result, cancellationToken);
+            }
+        }
+        return result;
+    }
+
+    private static void ReadPhotoHashes(SqliteCommand command, Dictionary<string, CachedPhotoHash> result, CancellationToken cancellationToken)
+    {
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string filePath = reader.GetString(0);
             result[filePath] = new CachedPhotoHash(
                 filePath,
@@ -421,7 +486,6 @@ public sealed class LibraryDatabase : IDisposable
                 reader.GetInt32(4),
                 unchecked((ulong)reader.GetInt64(5)));
         }
-        return result;
     }
 
     public void UpsertPhotoHashes(IReadOnlyList<CachedPhotoHash> entries)
@@ -435,15 +499,17 @@ public sealed class LibraryDatabase : IDisposable
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
-                INSERT INTO PhotoHashes(FilePath, FileSizeBytes, LastWriteTimeUtcTicks, Width, Height, ImageHash)
-                VALUES($p, $s, $t, $w, $h, $hash)
+                INSERT INTO PhotoHashes(FilePath, FileSizeBytes, LastWriteTimeUtcTicks, Width, Height, ImageHash, AlgorithmVersion)
+                VALUES($p, $s, $t, $w, $h, $hash, $version)
                 ON CONFLICT(FilePath) DO UPDATE SET
                     FileSizeBytes = excluded.FileSizeBytes,
                     LastWriteTimeUtcTicks = excluded.LastWriteTimeUtcTicks,
                     Width = excluded.Width,
                     Height = excluded.Height,
-                    ImageHash = excluded.ImageHash;
+                    ImageHash = excluded.ImageHash,
+                    AlgorithmVersion = excluded.AlgorithmVersion;
                 """;
+            command.Parameters.AddWithValue("$version", PhotoHashVersion);
 
             var pPath = command.Parameters.Add("$p", SqliteType.Text);
             var pSize = command.Parameters.Add("$s", SqliteType.Integer);
@@ -472,7 +538,8 @@ public sealed class LibraryDatabase : IDisposable
         var result = new Dictionary<string, CachedCompareMetadata>(StringComparer.OrdinalIgnoreCase);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT FilePath, FileSizeBytes, LastWriteTimeUtcTicks, IsCloudOnly, Width, Height, Rating, TagsDelimited FROM CompareMetadataCache;";
+        command.CommandText = "SELECT FilePath, FileSizeBytes, LastWriteTimeUtcTicks, IsCloudOnly, Width, Height, Rating, TagsDelimited FROM CompareMetadataCache WHERE ReadPolicyVersion = $version;";
+        command.Parameters.AddWithValue("$version", CompareCacheVersion);
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
@@ -506,8 +573,8 @@ public sealed class LibraryDatabase : IDisposable
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
-                INSERT INTO CompareMetadataCache(FilePath, FileSizeBytes, LastWriteTimeUtcTicks, IsCloudOnly, Width, Height, Rating, TagsDelimited)
-                VALUES($p, $s, $t, $c, $w, $h, $r, $tags)
+                INSERT INTO CompareMetadataCache(FilePath, FileSizeBytes, LastWriteTimeUtcTicks, IsCloudOnly, Width, Height, Rating, TagsDelimited, ReadPolicyVersion)
+                VALUES($p, $s, $t, $c, $w, $h, $r, $tags, $version)
                 ON CONFLICT(FilePath) DO UPDATE SET
                     FileSizeBytes = excluded.FileSizeBytes,
                     LastWriteTimeUtcTicks = excluded.LastWriteTimeUtcTicks,
@@ -515,8 +582,10 @@ public sealed class LibraryDatabase : IDisposable
                     Width = excluded.Width,
                     Height = excluded.Height,
                     Rating = excluded.Rating,
-                    TagsDelimited = excluded.TagsDelimited;
+                    TagsDelimited = excluded.TagsDelimited,
+                    ReadPolicyVersion = excluded.ReadPolicyVersion;
                 """;
+            command.Parameters.AddWithValue("$version", CompareCacheVersion);
 
             var pPath = command.Parameters.Add("$p", SqliteType.Text);
             var pSize = command.Parameters.Add("$s", SqliteType.Integer);
@@ -797,6 +866,17 @@ public sealed class LibraryDatabase : IDisposable
     /// scan of that folder was still running) are skipped instead of violating the foreign key.
     /// </summary>
     /// <returns>False when at least one item was skipped because its root folder no longer exists.</returns>
+    internal long MetadataEditVersion => Volatile.Read(ref _metadataEditVersion);
+
+    internal bool? TryUpsertScannedMedia(IReadOnlyList<MediaItem> items, long editVersion)
+    {
+        lock (_writeLock)
+        {
+            if (_metadataEditVersion != editVersion) return null;
+            return UpsertMediaBatch(items);
+        }
+    }
+
     public bool UpsertMediaBatch(IReadOnlyList<MediaItem> items)
     {
         if (items.Count == 0) return true;
@@ -847,7 +927,7 @@ public sealed class LibraryDatabase : IDisposable
     {
         var prefix = PathNormalizer.AsPrefix(folderPath);
         // Index range [prefix, prefix with its last character incremented): every path that starts with the prefix,
-        // compared with the column's own NOCASE collation, and unlike LIKE it can use the FilePath index.
+        // compared with the same collation as the path index.
         var upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
 
         lock (_writeLock)
@@ -859,7 +939,7 @@ public sealed class LibraryDatabase : IDisposable
             using (var delete = connection.CreateCommand())
             {
                 delete.Transaction = transaction;
-                delete.CommandText = "DELETE FROM MediaFiles WHERE FilePath >= $lower AND FilePath < $upper;";
+                delete.CommandText = "DELETE FROM MediaFiles WHERE FilePath COLLATE WINDOWS_PATH >= $lower AND FilePath COLLATE WINDOWS_PATH < $upper;";
                 delete.Parameters.AddWithValue("$lower", prefix);
                 delete.Parameters.AddWithValue("$upper", upperBound);
                 deleted = delete.ExecuteNonQuery();
@@ -885,7 +965,7 @@ public sealed class LibraryDatabase : IDisposable
 
             using var delete = connection.CreateCommand();
             delete.Transaction = transaction;
-            delete.CommandText = "DELETE FROM MediaFiles WHERE FilePath = $path;";
+            delete.CommandText = "DELETE FROM MediaFiles WHERE FilePath COLLATE WINDOWS_PATH = $path;";
             var pathParam = delete.Parameters.Add("$path", SqliteType.Text);
 
             foreach (var path in filePaths)
@@ -921,7 +1001,7 @@ public sealed class LibraryDatabase : IDisposable
 
             using var find = connection.CreateCommand();
             find.Transaction = transaction;
-            find.CommandText = "SELECT Id FROM MediaFiles WHERE FilePath = $path;";
+            find.CommandText = "SELECT Id FROM MediaFiles WHERE FilePath COLLATE WINDOWS_PATH = $path;";
             var findPath = find.Parameters.Add("$path", SqliteType.Text);
 
             using var updateStamp = connection.CreateCommand();
@@ -990,6 +1070,7 @@ public sealed class LibraryDatabase : IDisposable
                 CleanupOrphanTags(connection, transaction);
             }
             transaction.Commit();
+            Interlocked.Increment(ref _metadataEditVersion);
         }
     }
 
@@ -1008,18 +1089,30 @@ public sealed class LibraryDatabase : IDisposable
         command.ExecuteNonQuery();
     }
 
-    public void RenameMediaPath(string oldFilePath, string newFilePath, string newFileName, string newExtension)
+    public void RenameMediaPath(
+        string oldFilePath, string newFilePath, string newFileName, string newExtension, bool clearFileIssue = false)
     {
         lock (_writeLock)
         {
             using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE MediaFiles SET FilePath = $newPath, FileName = $newName, Extension = $newExt WHERE FilePath = $oldPath;";
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE MediaFiles SET FilePath = $newPath, FileName = $newName, Extension = $newExt,
+                    FileIssue = CASE WHEN $clearIssue THEN 0 ELSE FileIssue END,
+                    FileIssueDetail = CASE WHEN $clearIssue THEN NULL ELSE FileIssueDetail END
+                WHERE FilePath COLLATE WINDOWS_PATH = $oldPath;
+                DELETE FROM CompareMetadataCache WHERE FilePath = $oldPath OR FilePath = $newPath;
+                """;
             command.Parameters.AddWithValue("$newPath", newFilePath);
             command.Parameters.AddWithValue("$newName", newFileName);
             command.Parameters.AddWithValue("$newExt", newExtension);
             command.Parameters.AddWithValue("$oldPath", oldFilePath);
+            command.Parameters.AddWithValue("$clearIssue", clearFileIssue);
             command.ExecuteNonQuery();
+            transaction.Commit();
+            Interlocked.Increment(ref _metadataEditVersion);
         }
     }
 
@@ -1210,7 +1303,7 @@ public sealed class LibraryDatabase : IDisposable
                     names.Add(name);
                     command.Parameters.AddWithValue(name, path);
                 }
-                chunks.Add($"m.FilePath IN ({string.Join(", ", names)})");
+                chunks.Add($"m.FilePath COLLATE WINDOWS_PATH IN ({string.Join(", ", names)})");
             }
             whereClauses.Add("(" + string.Join(" OR ", chunks) + ")");
         }
@@ -1271,17 +1364,13 @@ public sealed class LibraryDatabase : IDisposable
         if (!string.IsNullOrWhiteSpace(folderFilter))
         {
             var prefix = PathNormalizer.AsPrefix(folderFilter);
-            var escapedPrefix = prefix.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
-            if (includeSubfolders)
+            var upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+            whereClauses.Add("(m.FilePath COLLATE WINDOWS_PATH >= $folderPrefix AND m.FilePath COLLATE WINDOWS_PATH < $folderUpper)");
+            command.Parameters.AddWithValue("$folderPrefix", prefix);
+            command.Parameters.AddWithValue("$folderUpper", upperBound);
+            if (!includeSubfolders)
             {
-                whereClauses.Add("m.FilePath LIKE $folderPrefix ESCAPE '\\'");
-                command.Parameters.AddWithValue("$folderPrefix", escapedPrefix + "%");
-            }
-            else
-            {
-                whereClauses.Add("m.FilePath LIKE $folderPrefix ESCAPE '\\' AND instr(substr(m.FilePath, $prefixLen), '\\') = 0");
-                command.Parameters.AddWithValue("$folderPrefix", escapedPrefix + "%");
-                command.Parameters.AddWithValue("$prefixLen", prefix.Length + 1);
+                whereClauses.Add("instr(substr(m.FilePath, length($folderPrefix) + 1), char(92)) = 0");
             }
         }
 
@@ -1396,7 +1485,7 @@ public sealed class LibraryDatabase : IDisposable
             using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            command.CommandText = "UPDATE MediaFiles SET FileIssue = $issue, FileIssueDetail = $detail WHERE FilePath = $path;";
+            command.CommandText = "UPDATE MediaFiles SET FileIssue = $issue, FileIssueDetail = $detail WHERE FilePath COLLATE WINDOWS_PATH = $path;";
             var issueParameter = command.Parameters.Add("$issue", SqliteType.Integer);
             var detailParameter = command.Parameters.Add("$detail", SqliteType.Text);
             var pathParameter = command.Parameters.Add("$path", SqliteType.Text);
@@ -1424,7 +1513,7 @@ public sealed class LibraryDatabase : IDisposable
             VALUES(
                 $rootId, $path, $name, $ext, $kind, $size,
                 $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating, $issue, $issueDetail)
-            ON CONFLICT(FilePath) DO UPDATE SET
+            ON CONFLICT(FilePath COLLATE WINDOWS_PATH) DO UPDATE SET
                 RootFolderId = excluded.RootFolderId,
                 FilePath = excluded.FilePath,
                 FileName = excluded.FileName,

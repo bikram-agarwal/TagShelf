@@ -48,7 +48,7 @@ public sealed partial class PhotoFinderWindow : Window
         Closed += (_, _) =>
         {
             _topFrameRowCover.Dispose();
-            _rootPage.ViewModel.Cleanup();
+            _rootPage.Cleanup();
         };
     }
 

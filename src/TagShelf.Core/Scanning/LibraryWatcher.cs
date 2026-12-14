@@ -79,15 +79,15 @@ public sealed class LibraryWatcher : IDisposable
         {
             if (!Directory.Exists(root.FolderPath)) continue;
 
+            FileSystemWatcher? watcher = null;
             try
             {
-                var watcher = new FileSystemWatcher(root.FolderPath)
+                watcher = new FileSystemWatcher(root.FolderPath)
                 {
                     IncludeSubdirectories = true,
                     // DirectoryName is what makes moving, renaming or deleting a folder visible at all.
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                    InternalBufferSize = WatcherBufferBytes,
-                    EnableRaisingEvents = true
+                    InternalBufferSize = WatcherBufferBytes
                 };
 
                 long rootId = root.Id;
@@ -97,8 +97,7 @@ public sealed class LibraryWatcher : IDisposable
                 watcher.Deleted += (_, args) => QueueChange(args.FullPath, rootId, mayBeFolder: true);
                 watcher.Renamed += (_, args) =>
                 {
-                    QueueChange(args.OldFullPath, rootId, mayBeFolder: true);
-                    QueueChange(args.FullPath, rootId, mayBeFolder: true);
+                    QueueRename(args.OldFullPath, args.FullPath, rootId);
                 };
                 // Buffer overflow (or a dropped network connection): events were lost, so the only safe recovery is to
                 // look at the whole root again.
@@ -108,10 +107,12 @@ public sealed class LibraryWatcher : IDisposable
                     QueueFolder(rootPath, rootId);
                 };
 
+                watcher.EnableRaisingEvents = true;
                 _watchers.Add(watcher);
             }
             catch (Exception ex)
             {
+                watcher?.Dispose();
                 DiagnosticLog.Warn("Watcher", $"Could not watch root #{root.Id}.", ex);
             }
         }
@@ -119,38 +120,65 @@ public sealed class LibraryWatcher : IDisposable
         DiagnosticLog.Verbose("Watcher", $"Active file system watchers: {_watchers.Count} (enabled={enabled}).");
     }
 
-    private void QueueChange(string fullPath, long rootId, bool mayBeFolder)
+    private void QueueRename(string oldPath, string newPath, long rootId)
     {
-        if (_disposed) return;
-
-        if (SupportedMediaFormats.IsSupported(Path.GetExtension(fullPath)))
+        if (string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
         {
-            if (_suppressedPaths.TryGetValue(fullPath, out var expiresUtc))
-            {
-                if (DateTime.UtcNow <= expiresUtc) return;
-                _suppressedPaths.TryRemove(fullPath, out _);
-            }
-
-            string? parentFolder = Path.GetDirectoryName(fullPath)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (!string.IsNullOrEmpty(parentFolder) && _suppressedFolders.TryGetValue(parentFolder, out var folderExpiresUtc))
-            {
-                if (DateTime.UtcNow <= folderExpiresUtc) return;
-                _suppressedFolders.TryRemove(parentFolder, out _);
-            }
-
-            _pendingFiles[fullPath] = rootId;
-            ArmTimer();
+            // Scan the parent so enumeration supplies the real spelling, even if a pending event used the old case.
+            if (!IsSuppressed(newPath) && Path.GetDirectoryName(newPath) is string parent) QueueFolder(parent, rootId);
             return;
         }
 
-        // Not a media file, so it might be a folder that was created, renamed, moved in/out or deleted. A path without
-        // an extension is treated as one, and so is anything that exists as a directory. (A deleted or renamed-away
-        // folder whose name contains a dot can't be told from a file any more; it is picked up by the next scan.)
-        // "Changed" is ignored for folders: it fires for every file added inside, which would rescan constantly.
-        if (mayBeFolder && (!Path.HasExtension(fullPath) || Directory.Exists(fullPath)))
+        if (Directory.Exists(newPath))
+        {
+            QueueFolder(oldPath, rootId);
+            QueueFolder(newPath, rootId);
+            return;
+        }
+
+        QueueChange(oldPath, rootId, mayBeFolder: true);
+        QueueChange(newPath, rootId, mayBeFolder: true);
+    }
+
+    private void QueueChange(string fullPath, long rootId, bool mayBeFolder)
+    {
+        if (_disposed) return;
+        if (mayBeFolder && Directory.Exists(fullPath))
         {
             QueueFolder(fullPath, rootId);
+            return;
         }
+
+        bool isMissing = mayBeFolder && !File.Exists(fullPath);
+        if (SupportedMediaFormats.IsSupported(Path.GetExtension(fullPath)))
+        {
+            if (IsSuppressed(fullPath)) return;
+
+            _pendingFiles[fullPath] = rootId;
+            ArmTimer();
+        }
+
+        // A vanished path can be a directory even when its name has an extension, including a media extension.
+        // Reconciling that prefix also covers move-outs, which arrive as a delete with no matching creation.
+        if (isMissing) QueueFolder(fullPath, rootId);
+    }
+
+    private bool IsSuppressed(string fullPath)
+    {
+        var now = DateTime.UtcNow;
+        if (_suppressedPaths.TryGetValue(fullPath, out var expiresUtc))
+        {
+            if (now <= expiresUtc) return true;
+            _suppressedPaths.TryRemove(fullPath, out _);
+        }
+
+        string? parent = Path.GetDirectoryName(fullPath)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!string.IsNullOrEmpty(parent) && _suppressedFolders.TryGetValue(parent, out var folderExpiresUtc))
+        {
+            if (now <= folderExpiresUtc) return true;
+            _suppressedFolders.TryRemove(parent, out _);
+        }
+        return false;
     }
 
     private void QueueFolder(string folderPath, long rootId)

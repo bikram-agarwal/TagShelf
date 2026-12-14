@@ -9,7 +9,7 @@ public static class SupportedMediaFormats
 
     public static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mp4", ".mov", ".m4v"
+        ".mp4", ".mov", ".m4v", ".webm", ".mkv"
     };
 
     public static bool IsSupported(string extension) =>

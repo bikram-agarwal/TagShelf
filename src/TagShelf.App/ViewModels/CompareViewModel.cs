@@ -3,14 +3,12 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
 using TagShelf.Core.Services;
 using TagShelf.Core.Storage;
-using Windows.Storage.Streams;
 
 namespace TagShelf.App.ViewModels;
 
@@ -150,10 +148,9 @@ public sealed class CompareDifferenceRowViewModel : CompareRowBase
 
 public sealed class CompareSameRowViewModel : CompareRowBase
 {
-    public CompareSameRowViewModel(CompareSameItem model, ImageSource? existingThumbnail = null)
+    public CompareSameRowViewModel(CompareSameItem model)
     {
         Model = model;
-        Thumbnail = existingThumbnail;
     }
 
     public CompareSameItem Model { get; }
@@ -255,9 +252,7 @@ public sealed class CompareFoundElsewhereRowViewModel : CompareRowBase
 {
     public CompareFoundElsewhereRowViewModel(
         CompareFileEntry destination,
-        PhotoMatchResult matchedSource,
-        ImageSource? sourceThumbnail,
-        ImageSource? destinationThumbnail)
+        PhotoMatchResult matchedSource)
     {
         Destination = destination;
         MatchedSource = matchedSource;
@@ -273,7 +268,8 @@ public sealed class CompareFoundElsewhereRowViewModel : CompareRowBase
             matchedSource.LastWriteTimeUtc,
             IsCloudOnly: false,
             matchedSource.Rating,
-            matchedSource.Tags);
+            matchedSource.Tags,
+            matchedSource.Version);
 
         var sourceTagSet = new HashSet<string>(sourceEntry.Tags, StringComparer.OrdinalIgnoreCase);
         var destTagSet = new HashSet<string>(destination.Tags, StringComparer.OrdinalIgnoreCase);
@@ -290,11 +286,7 @@ public sealed class CompareFoundElsewhereRowViewModel : CompareRowBase
             commonTags,
             ratingDiffers,
             IsAmbiguousSourceMatch: false,
-            SourceMatchCount: 1))
-        {
-            SourceThumbnail = sourceThumbnail,
-            DestinationThumbnail = destinationThumbnail
-        };
+            SourceMatchCount: 1));
     }
 
     public CompareFileEntry Destination { get; }
@@ -319,16 +311,21 @@ public sealed class CompareViewModel : INotifyPropertyChanged
     private readonly FolderCompareService _compareService;
     private readonly PhotoFinderService _photoFinderService;
     private readonly LibraryDatabase? _database;
-    private readonly ShellThumbnailService _thumbnailService = new();
-    private readonly DispatcherQueue _dispatcher;
+    private readonly ResultThumbnailService _thumbnailService;
     private readonly Action<IReadOnlyList<string>> _syncLibraryFiles;
     private readonly Func<IReadOnlyList<CompareFolderPair>> _getHistory;
     private readonly Action<string, string> _addHistory;
     private readonly Action<CompareFolderPair> _removeHistory;
     private readonly Action _clearHistory;
 
+    private string[] _comparedSources = [];
+    private string[] _comparedDestinations = [];
+    private bool PoolsMatchResults =>
+        SourceFolders.SequenceEqual(_comparedSources, StringComparer.OrdinalIgnoreCase) &&
+        DestinationFolders.SequenceEqual(_comparedDestinations, StringComparer.OrdinalIgnoreCase);
+
+    private string _unreadableWarningText = string.Empty;
     private CancellationTokenSource? _compareCts;
-    private CancellationTokenSource? _thumbnailCts;
 
     private string _sourceFolderPath = string.Empty;
     private string _destinationFolderPath = string.Empty;
@@ -360,7 +357,7 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         _compareService = new FolderCompareService(metadataService, database);
         _photoFinderService = new PhotoFinderService(metadataService, database);
         _database = database;
-        _dispatcher = dispatcher;
+        _thumbnailService = new ResultThumbnailService(dispatcher, preferLocalPhoto: true);
         _syncLibraryFiles = syncLibraryFiles;
         _getHistory = getHistory;
         _addHistory = addHistory;
@@ -500,6 +497,7 @@ public sealed class CompareViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(HasNoDestinationFolders));
         }
         OnPropertyChanged(nameof(CanCompare));
+        OnPropertyChanged(nameof(CanBulkCopy));
     }
 
     public string NotFoundSearchRootPath
@@ -578,6 +576,7 @@ public sealed class CompareViewModel : INotifyPropertyChanged
     public bool CanCompare =>
         !IsComparing &&
         !IsBulkCopying &&
+        !IsCopyingRow &&
         SourceFolders.Count > 0 &&
         DestinationFolders.Count > 0 &&
         !(SourceFolders.Count == 1 &&
@@ -694,6 +693,20 @@ public sealed class CompareViewModel : INotifyPropertyChanged
 
     public bool HasCloudOnlyWarning => !string.IsNullOrEmpty(CloudOnlyWarningText);
 
+    public string UnreadableWarningText
+    {
+        get => _unreadableWarningText;
+        private set
+        {
+            if (string.Equals(_unreadableWarningText, value, StringComparison.Ordinal)) return;
+            _unreadableWarningText = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasUnreadableWarning));
+        }
+    }
+
+    public bool HasUnreadableWarning => !string.IsNullOrEmpty(UnreadableWarningText);
+
     public string AmbiguousWarningText
     {
         get => _ambiguousWarningText;
@@ -734,7 +747,8 @@ public sealed class CompareViewModel : INotifyPropertyChanged
     public bool HasSameFiles => SameFiles.Count > 0;
     public bool HasNotFoundFiles => NotFoundFiles.Count > 0;
     public bool HasFoundElsewhereFiles => FoundElsewhereDifferences.Count > 0 || FoundElsewhereSame.Count > 0;
-    public bool CanBulkCopy => Differences.Count > 0 && !IsBulkCopying && !IsComparing;
+    private bool IsCopyingRow { get; set; }
+    public bool CanBulkCopy => Differences.Count > 0 && !IsBulkCopying && !IsComparing && !IsCopyingRow && PoolsMatchResults;
 
     public void SwapFolders()
     {
@@ -755,13 +769,11 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         _compareCts = new CancellationTokenSource();
         var token = _compareCts.Token;
 
-        _thumbnailCts?.Cancel();
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = new CancellationTokenSource();
-        _thumbnailService.ClearCache();
+        _thumbnailService.Clear();
 
         ErrorMessage = null;
         CloudOnlyWarningText = string.Empty;
+        UnreadableWarningText = string.Empty;
         AmbiguousWarningText = string.Empty;
         IsComparing = true;
         ProgressValue = 0;
@@ -780,9 +792,13 @@ public sealed class CompareViewModel : INotifyPropertyChanged
                 }
             });
 
-            var result = await _compareService.CompareAsync(SourceFolders.ToList(), DestinationFolders.ToList(), progress, token);
+            var sourceFolders = SourceFolders.ToArray();
+            var destinationFolders = DestinationFolders.ToArray();
+            var result = await _compareService.CompareAsync(sourceFolders, destinationFolders, progress, token);
             token.ThrowIfCancellationRequested();
 
+            _comparedSources = sourceFolders;
+            _comparedDestinations = destinationFolders;
             Differences.Clear();
             AmbiguousRows.Clear();
             SameFiles.Clear();
@@ -841,14 +857,11 @@ public sealed class CompareViewModel : INotifyPropertyChanged
             if (result.CloudOnlyFileCount > 0)
                 CloudOnlyWarningText = Strings.Format(Strings.CompareCloudWarningFormat, result.CloudOnlyFileCount);
 
+            if (result.UnreadableFileCount > 0)
+                UnreadableWarningText = Strings.Format(Strings.CompareUnreadableWarningFormat, result.UnreadableFileCount);
+
             NotifySectionCountsChanged();
 
-            var allRows = new List<CompareRowBase>(Differences.Count + AmbiguousRows.Count + SameFiles.Count + NotFoundFiles.Count);
-            allRows.AddRange(Differences);
-            allRows.AddRange(AmbiguousRows);
-            allRows.AddRange(NotFoundFiles);
-            allRows.AddRange(SameFiles);
-            _ = LoadThumbnailsAsync(allRows, _thumbnailCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -869,21 +882,29 @@ public sealed class CompareViewModel : INotifyPropertyChanged
 
     public async Task CopyRowAsync(CompareDifferenceRowViewModel row, bool sourceToDestination)
     {
-        if (row.IsCopying || IsBulkCopying) return;
+        if (IsCopyingRow || IsBulkCopying || IsComparing || !Differences.Concat(AmbiguousRows).Contains(row)) return;
+        if (!PoolsMatchResults)
+        {
+            ErrorMessage = Strings.CompareFoldersChanged;
+            return;
+        }
         row.IsCopying = true;
+        IsCopyingRow = true;
+        OnPropertyChanged(nameof(CanCompare));
+        OnPropertyChanged(nameof(CanBulkCopy));
         ErrorMessage = null;
 
         try
         {
-            string fromPath = sourceToDestination ? row.Model.Source.FilePath : row.Model.Destination.FilePath;
-            string toPath = sourceToDestination ? row.Model.Destination.FilePath : row.Model.Source.FilePath;
+            var transfer = CreateOverwrite(row.Model, sourceToDestination);
+            await Task.Run(transfer.Copy);
 
-            await Task.Run(() => OverwriteFile(fromPath, toPath));
-
+            string toPath = transfer.DestinationPath;
             _database?.DeleteCompareMetadataCache(new[] { toPath });
-            _thumbnailService.ClearCache();
             _syncLibraryFiles(new[] { toPath });
             MoveDifferenceToSame(row, sourceToDestination);
+            InvalidateConflictingRows(toPath);
+            InvalidateResultThumbnails();
             NotifySectionCountsChanged();
             StatusText = $"Copied {row.FileName} ({(sourceToDestination ? "Source → Dest" : "Dest → Source")}).";
         }
@@ -894,32 +915,41 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         finally
         {
             row.IsCopying = false;
+            IsCopyingRow = false;
+            OnPropertyChanged(nameof(CanCompare));
+            OnPropertyChanged(nameof(CanBulkCopy));
         }
     }
 
     public async Task CopyFoundElsewhereRowAsync(CompareFoundElsewhereRowViewModel row, bool sourceToDestination)
     {
-        if (row.Diff.IsCopying || IsBulkCopying) return;
+        if (IsCopyingRow || IsBulkCopying || IsComparing || !FoundElsewhereDifferences.Contains(row)) return;
+        if (!PoolsMatchResults)
+        {
+            ErrorMessage = Strings.CompareFoldersChanged;
+            return;
+        }
         row.Diff.IsCopying = true;
+        IsCopyingRow = true;
+        OnPropertyChanged(nameof(CanCompare));
+        OnPropertyChanged(nameof(CanBulkCopy));
         ErrorMessage = null;
 
         try
         {
-            string fromPath = sourceToDestination ? row.Diff.Model.Source.FilePath : row.Diff.Model.Destination.FilePath;
-            string toPath = sourceToDestination ? row.Diff.Model.Destination.FilePath : row.Diff.Model.Source.FilePath;
-
-            await Task.Run(() => OverwriteFile(fromPath, toPath));
+            var transfer = CreateOverwrite(row.Diff.Model, sourceToDestination);
+            await Task.Run(transfer.Copy);
+            string toPath = transfer.DestinationPath;
             _database?.DeleteCompareMetadataCache(new[] { toPath });
-            _thumbnailService.ClearCache();
             _syncLibraryFiles(new[] { toPath });
 
             FoundElsewhereDifferences.Remove(row);
             FoundElsewhereSame.Remove(row);
+            InvalidateConflictingRows(toPath);
 
             var winningEntry = sourceToDestination ? row.Diff.Model.Source : row.Diff.Model.Destination;
             var updatedSource = row.Diff.Model.Source with { Rating = winningEntry.Rating, Tags = winningEntry.Tags };
             var updatedDest = row.Diff.Model.Destination with { Rating = winningEntry.Rating, Tags = winningEntry.Tags };
-            var winningThumb = sourceToDestination ? row.Diff.SourceThumbnail : row.Diff.DestinationThumbnail;
             var updatedMatch = row.MatchedSource with
             {
                 Rating = winningEntry.Rating,
@@ -928,10 +958,9 @@ public sealed class CompareViewModel : INotifyPropertyChanged
 
             FoundElsewhereSame.Insert(0, new CompareFoundElsewhereRowViewModel(
                 updatedDest,
-                updatedMatch,
-                winningThumb,
-                winningThumb));
+                updatedMatch));
 
+            InvalidateResultThumbnails();
             NotifySectionCountsChanged();
             StatusText = $"Copied {row.FileName} ({(sourceToDestination ? "Source → Dest" : "Dest → Source")}).";
         }
@@ -942,31 +971,34 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         finally
         {
             row.Diff.IsCopying = false;
+            IsCopyingRow = false;
+            OnPropertyChanged(nameof(CanCompare));
+            OnPropertyChanged(nameof(CanBulkCopy));
         }
     }
 
-    public async Task CopyAllAsync(bool sourceToDestination)
+    public async Task CopyAllAsync(IReadOnlyList<CompareDifferenceRowViewModel> snapshot, bool sourceToDestination)
     {
-        if (!CanBulkCopy) return;
+        if (!CanBulkCopy || !Differences.SequenceEqual(snapshot)) return;
         IsBulkCopying = true;
         ErrorMessage = null;
 
-        var snapshot = Differences.ToList();
         var overwrittenPaths = new List<string>(snapshot.Count);
         var succeededRows = new List<CompareDifferenceRowViewModel>(snapshot.Count);
 
         try
         {
-            foreach (var row in snapshot)
+            var transfers = snapshot.Select(row => CreateOverwrite(row.Model, sourceToDestination)).ToList();
+            await Task.Run(() => CompareFileTransfer.ValidateBatch(transfers));
+            for (int index = 0; index < snapshot.Count; index++)
             {
+                var row = snapshot[index];
+                var transfer = transfers[index];
                 row.IsCopying = true;
                 try
                 {
-                    string fromPath = sourceToDestination ? row.Model.Source.FilePath : row.Model.Destination.FilePath;
-                    string toPath = sourceToDestination ? row.Model.Destination.FilePath : row.Model.Source.FilePath;
-
-                    await Task.Run(() => OverwriteFile(fromPath, toPath));
-                    overwrittenPaths.Add(toPath);
+                    await Task.Run(transfer.Copy);
+                    overwrittenPaths.Add(transfer.DestinationPath);
                     succeededRows.Add(row);
                 }
                 catch (Exception ex)
@@ -987,17 +1019,29 @@ public sealed class CompareViewModel : INotifyPropertyChanged
             if (overwrittenPaths.Count > 0)
             {
                 _database?.DeleteCompareMetadataCache(overwrittenPaths);
-                _thumbnailService.ClearCache();
                 _syncLibraryFiles(overwrittenPaths);
+                InvalidateResultThumbnails();
             }
 
             NotifySectionCountsChanged();
             StatusText = $"Copied {succeededRows.Count:N0} of {snapshot.Count:N0} file(s).";
         }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
         finally
         {
             IsBulkCopying = false;
         }
+    }
+
+    internal event Action? ResultThumbnailsInvalidated;
+
+    private void InvalidateResultThumbnails()
+    {
+        _thumbnailService.Clear();
+        ResultThumbnailsInvalidated?.Invoke();
     }
 
     public void Cleanup()
@@ -1006,11 +1050,7 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         _compareCts?.Dispose();
         _compareCts = null;
 
-        _thumbnailCts?.Cancel();
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = null;
-
-        _thumbnailService.ClearCache();
+        _thumbnailService.Clear();
     }
 
     private void MoveDifferenceToSame(CompareDifferenceRowViewModel row, bool sourceToDestination)
@@ -1027,174 +1067,67 @@ public sealed class CompareViewModel : INotifyPropertyChanged
             row.Model.IsAmbiguousSourceMatch,
             row.Model.SourceMatchCount);
 
-        var winningThumb = sourceToDestination ? row.SourceThumbnail : row.DestinationThumbnail;
-        SameFiles.Insert(0, new CompareSameRowViewModel(sameModel, winningThumb));
+        SameFiles.Insert(0, new CompareSameRowViewModel(sameModel));
     }
 
-    private static void OverwriteFile(string fromPath, string toPath)
+    private static CompareFileTransfer CreateOverwrite(CompareDifferenceItem pair, bool sourceToDestination)
     {
-        if (File.Exists(toPath))
+        var source = sourceToDestination ? pair.Source : pair.Destination;
+        var target = sourceToDestination ? pair.Destination : pair.Source;
+        if (!target.Version.HasValue) throw new IOException("The target could not be verified. Run Compare again.");
+        return new CompareFileTransfer(source.FilePath, source.Version, target.FilePath, target.Version);
+    }
+
+    private void InvalidateConflictingRows(string changedPath)
+    {
+        foreach (var item in Differences.Concat(AmbiguousRows).ToList())
         {
-            var attrs = File.GetAttributes(toPath);
-            if ((attrs & FileAttributes.ReadOnly) != 0)
+            if (HasEndpoint(item.Model, changedPath))
             {
-                File.SetAttributes(toPath, attrs & ~FileAttributes.ReadOnly);
+                Differences.Remove(item);
+                AmbiguousRows.Remove(item);
             }
         }
-
-        File.Copy(fromPath, toPath, overwrite: true);
-    }
-
-    public void EnsureThumbnailsLoaded(CompareRowBase row)
-    {
-        var token = _thumbnailCts?.Token ?? CancellationToken.None;
-        if (token.IsCancellationRequested) return;
-
-        if (row is CompareDifferenceRowViewModel diffRow)
+        foreach (var item in FoundElsewhereDifferences.ToList())
         {
-            if (diffRow.SourceThumbnail is not null && diffRow.DestinationThumbnail is not null) return;
-        }
-        else if (row.Thumbnail is not null)
-        {
-            return;
-        }
-
-        _ = LoadRowThumbnailsAsync(row, token);
-    }
-
-    private async Task LoadThumbnailsAsync(IReadOnlyList<CompareRowBase> rows, CancellationToken cancellationToken)
-    {
-        if (rows.Count == 0) return;
-
-        await Parallel.ForEachAsync(
-            rows,
-            new ParallelOptions
-            {
-                MaxDegreeOfParallelism = 6,
-                CancellationToken = cancellationToken
-            },
-            async (row, token) => await LoadRowThumbnailsAsync(row, token));
-    }
-
-    private async Task LoadRowThumbnailsAsync(CompareRowBase row, CancellationToken cancellationToken)
-    {
-        if (cancellationToken.IsCancellationRequested) return;
-        try
-        {
-            if (row is CompareDifferenceRowViewModel diffRow)
-            {
-                if (diffRow.SourceThumbnail is null)
-                {
-                    var srcImage = await LoadSingleThumbnailAsync(
-                        diffRow.Model.Source.FilePath,
-                        diffRow.Model.Source.IsCloudOnly,
-                        diffRow.Model.Source.Kind == MediaKind.Video,
-                        cancellationToken);
-                    if (srcImage is not null && !cancellationToken.IsCancellationRequested)
-                    {
-                        _dispatcher.TryEnqueue(() => diffRow.SourceThumbnail = srcImage);
-                    }
-                }
-
-                if (diffRow.DestinationThumbnail is null)
-                {
-                    var dstImage = await LoadSingleThumbnailAsync(
-                        diffRow.Model.Destination.FilePath,
-                        diffRow.Model.Destination.IsCloudOnly,
-                        diffRow.Model.Destination.Kind == MediaKind.Video,
-                        cancellationToken);
-                    if (dstImage is not null && !cancellationToken.IsCancellationRequested)
-                    {
-                        _dispatcher.TryEnqueue(() => diffRow.DestinationThumbnail = dstImage);
-                    }
-                }
-
-                return;
-            }
-
-            if (row.Thumbnail is null)
-            {
-                var image = await LoadSingleThumbnailAsync(
-                    row.ThumbnailFilePath,
-                    row.ThumbnailIsCloudOnly,
-                    row.ThumbnailIsVideo,
-                    cancellationToken);
-
-                if (image is not null && !cancellationToken.IsCancellationRequested)
-                {
-                    _dispatcher.TryEnqueue(() => row.Thumbnail = image);
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Cancelled by a newer compare or window close.
-        }
-        catch
-        {
-            // Ignore thumbnail load failures for individual files.
+            if (HasEndpoint(item.Diff.Model, changedPath)) FoundElsewhereDifferences.Remove(item);
         }
     }
 
-    private async Task<ImageSource?> LoadSingleThumbnailAsync(
-        string filePath,
-        bool isCloudOnly,
-        bool isVideo,
-        CancellationToken cancellationToken)
+    private static bool HasEndpoint(CompareDifferenceItem pair, string path)
+        => string.Equals(pair.Source.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(pair.Destination.FilePath, path, StringComparison.OrdinalIgnoreCase);
+
+    internal async Task<(ImageSource? Left, ImageSource? Right)> LoadThumbnailsAsync(CompareRowBase row, CancellationToken token)
     {
-        // For local photos, decode directly from disk bytes so Windows' stale thumbcache.db
-        // can never serve an outdated thumbnail after a file overwrite.
-        if (!isCloudOnly && !isVideo)
+        var diff = (row as CompareFoundElsewhereRowViewModel)?.Diff ?? row as CompareDifferenceRowViewModel;
+        if (diff is null)
         {
-            var direct = await DecodeLocalPhotoFallbackAsync(filePath, cancellationToken);
-            if (direct is not null || cancellationToken.IsCancellationRequested)
-            {
-                return direct;
-            }
+            var thumbnail = await LoadThumbnailForPathAsync(row.ThumbnailFilePath, row.ThumbnailIsCloudOnly, row.ThumbnailIsVideo, token)
+                .ConfigureAwait(false);
+            return (thumbnail, null);
         }
 
-        return await _thumbnailService.GetThumbnailAsync(
-            filePath,
-            ThumbnailPixelSize,
-            isCloudOnly,
-            _dispatcher,
-            isVideo,
-            cancellationToken);
+        var source = diff.Model.Source;
+        var destination = diff.Model.Destination;
+        var left = LoadThumbnailForPathAsync(source.FilePath, source.IsCloudOnly, source.Kind == MediaKind.Video, token);
+        var right = LoadThumbnailForPathAsync(destination.FilePath, destination.IsCloudOnly, destination.Kind == MediaKind.Video, token);
+        var thumbnails = await Task.WhenAll(left, right).ConfigureAwait(false);
+        return (thumbnails[0], thumbnails[1]);
     }
 
-    private Task<ImageSource?> DecodeLocalPhotoFallbackAsync(string filePath, CancellationToken cancellationToken)
+    internal static void SetThumbnails(CompareRowBase row, (ImageSource? Left, ImageSource? Right) thumbnails)
     {
-        var completion = new TaskCompletionSource<ImageSource?>();
-        _dispatcher.TryEnqueue(async () =>
+        var diff = (row as CompareFoundElsewhereRowViewModel)?.Diff ?? row as CompareDifferenceRowViewModel;
+        if (diff is null)
         {
-            try
-            {
-                if (cancellationToken.IsCancellationRequested || !File.Exists(filePath))
-                {
-                    completion.TrySetResult(null);
-                    return;
-                }
-
-                byte[] bytes = await Task.Run(() => File.ReadAllBytes(filePath), cancellationToken);
-                using var stream = new InMemoryRandomAccessStream();
-                using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
-                {
-                    writer.WriteBytes(bytes);
-                    await writer.StoreAsync();
-                    writer.DetachStream();
-                }
-
-                stream.Seek(0);
-                var bitmap = new BitmapImage { DecodePixelWidth = ThumbnailPixelSize };
-                await bitmap.SetSourceAsync(stream);
-                completion.TrySetResult(bitmap);
-            }
-            catch
-            {
-                completion.TrySetResult(null);
-            }
-        });
-        return completion.Task;
+            row.Thumbnail = thumbnails.Left;
+        }
+        else
+        {
+            diff.SourceThumbnail = thumbnails.Left;
+            diff.DestinationThumbnail = thumbnails.Right;
+        }
     }
 
     public Task<PhotoBatchFindSummary> FindMatchesForNotFoundRowAsync(
@@ -1252,12 +1185,12 @@ public sealed class CompareViewModel : INotifyPropertyChanged
 
                 foreach (var row in rowsInGroup)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string fullTarget = Path.GetFullPath(row.Model.Destination.FilePath);
                     var matches = summary.MatchesByTargetPath.TryGetValue(fullTarget, out var found) ? found : [];
                     if (matches.Count == 1)
                     {
-                        var thumb = await LoadThumbnailForPathAsync(matches[0].FilePath, isCloudOnly: false, isVideo: false, cancellationToken);
-                        MoveNotFoundToFoundElsewhere(row, matches[0], thumb);
+                        MoveNotFoundToFoundElsewhere(row, matches[0]);
                         autoMoved++;
                     }
                     else if (matches.Count > 1)
@@ -1285,20 +1218,17 @@ public sealed class CompareViewModel : INotifyPropertyChanged
 
     public Task<ImageSource?> LoadThumbnailForPathAsync(string filePath, bool isCloudOnly, bool isVideo, CancellationToken cancellationToken = default)
     {
-        return LoadSingleThumbnailAsync(filePath, isCloudOnly, isVideo, cancellationToken);
+        return _thumbnailService.GetAsync(filePath, ThumbnailPixelSize, isCloudOnly, isVideo, cancellationToken);
     }
 
     public void MoveNotFoundToFoundElsewhere(
         CompareNotFoundRowViewModel row,
-        PhotoMatchResult match,
-        ImageSource? matchThumbnail)
+        PhotoMatchResult match)
     {
-        NotFoundFiles.Remove(row);
+        if (!NotFoundFiles.Remove(row)) return;
         var vm = new CompareFoundElsewhereRowViewModel(
             row.Model.Destination,
-            match,
-            matchThumbnail,
-            row.Thumbnail);
+            match);
 
         if (vm.HasDifference)
         {
@@ -1320,6 +1250,7 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new ArgumentException("Filename contains invalid characters.", nameof(newFileName));
 
+        if (!PoolsMatchResults) throw new IOException(Strings.CompareFoldersChanged);
         string currentPath = row.Model.Destination.FilePath;
         string directory = Path.GetDirectoryName(currentPath)
             ?? throw new InvalidOperationException("Cannot determine parent folder.");
@@ -1335,7 +1266,12 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         if (!string.Equals(currentPath, newPath, StringComparison.OrdinalIgnoreCase) && File.Exists(newPath))
             throw new IOException($"A file named '{trimmed}' already exists in this folder.");
 
-        await Task.Run(() => File.Move(currentPath, newPath));
+        await Task.Run(() =>
+        {
+            if (row.Model.Destination.Version != FileVersion.Capture(currentPath))
+                throw new IOException(Strings.CompareFoldersChanged);
+            File.Move(currentPath, newPath);
+        });
 
         string newRelative = DestinationFolders.Count == 1
             ? Path.GetRelativePath(DestinationFolders[0], newPath)
@@ -1345,7 +1281,8 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         {
             FilePath = newPath,
             FileName = Path.GetFileName(newPath),
-            RelativePath = newRelative
+            RelativePath = newRelative,
+            Version = FileVersion.Capture(newPath)
         });
 
         _database?.DeleteCompareMetadataCache(new[] { currentPath, newPath });
@@ -1372,64 +1309,43 @@ public sealed class CompareViewModel : INotifyPropertyChanged
         StatusText = $"Moved '{row.FileName}' to Recycle Bin.";
     }
 
-    public async Task CopyNotFoundRowToSourceAsync(CompareNotFoundRowViewModel row)
+    private CompareFileTransfer CreateMissingFileTransfer(CompareNotFoundRowViewModel row)
     {
+        if (!PoolsMatchResults) throw new IOException(Strings.CompareFoldersChanged);
         if (SourceFolders.Count == 0 || !Directory.Exists(SourceFolders[0]))
             throw new DirectoryNotFoundException("Source folder is not selected.");
 
-        string fromPath = row.Model.Destination.FilePath;
-        string targetPath = Path.Combine(SourceFolders[0], row.Model.Destination.RelativePath);
+        var entry = row.Model.Destination;
+        var target = Path.GetFullPath(Path.Combine(SourceFolders[0], entry.RelativePath));
+        if (!PathNormalizer.IsSameOrInside(SourceFolders[0], target))
+            throw new IOException("The target is outside the selected source folder.");
 
-        await Task.Run(() =>
-        {
-            string? targetDir = Path.GetDirectoryName(targetPath);
-            if (!string.IsNullOrEmpty(targetDir))
-            {
-                Directory.CreateDirectory(targetDir);
-            }
-            OverwriteFile(fromPath, targetPath);
-        });
+        return new CompareFileTransfer(entry.FilePath, entry.Version, target, DestinationVersion: null);
+    }
 
-        _database?.DeleteCompareMetadataCache(new[] { targetPath });
-        _syncLibraryFiles(new[] { targetPath });
+    public async Task CopyNotFoundRowToSourceAsync(CompareNotFoundRowViewModel row)
+    {
+        var transfer = CreateMissingFileTransfer(row);
+        await Task.Run(transfer.Copy);
+
+        _database?.DeleteCompareMetadataCache(new[] { transfer.DestinationPath });
+        _syncLibraryFiles(new[] { transfer.DestinationPath });
 
         NotFoundFiles.Remove(row);
-        var sourceEntry = row.Model.Destination with { FilePath = targetPath };
+        var sourceEntry = row.Model.Destination with { FilePath = transfer.DestinationPath };
         SameFiles.Insert(0, new CompareSameRowViewModel(
-            new CompareSameItem(sourceEntry, row.Model.Destination, IsAmbiguousSourceMatch: false, SourceMatchCount: 1),
-            row.Thumbnail));
+            new CompareSameItem(sourceEntry, row.Model.Destination, IsAmbiguousSourceMatch: false, SourceMatchCount: 1)));
         NotifySectionCountsChanged();
         StatusText = $"Copied '{row.FileName}' to source.";
     }
 
     public async Task MoveNotFoundRowToSourceAsync(CompareNotFoundRowViewModel row)
     {
-        if (SourceFolders.Count == 0 || !Directory.Exists(SourceFolders[0]))
-            throw new DirectoryNotFoundException("Source folder is not selected.");
+        var transfer = CreateMissingFileTransfer(row);
+        await Task.Run(transfer.MoveNew);
 
-        string fromPath = row.Model.Destination.FilePath;
-        string targetPath = Path.Combine(SourceFolders[0], row.Model.Destination.RelativePath);
-
-        await Task.Run(() =>
-        {
-            string? targetDir = Path.GetDirectoryName(targetPath);
-            if (!string.IsNullOrEmpty(targetDir))
-            {
-                Directory.CreateDirectory(targetDir);
-            }
-            if (File.Exists(targetPath))
-            {
-                var attrs = File.GetAttributes(targetPath);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                {
-                    File.SetAttributes(targetPath, attrs & ~FileAttributes.ReadOnly);
-                }
-            }
-            File.Move(fromPath, targetPath, overwrite: true);
-        });
-
-        _database?.DeleteCompareMetadataCache(new[] { fromPath, targetPath });
-        _syncLibraryFiles(new[] { fromPath, targetPath });
+        _database?.DeleteCompareMetadataCache(new[] { transfer.SourcePath, transfer.DestinationPath });
+        _syncLibraryFiles(new[] { transfer.SourcePath, transfer.DestinationPath });
 
         NotFoundFiles.Remove(row);
         NotifySectionCountsChanged();
@@ -1439,6 +1355,8 @@ public sealed class CompareViewModel : INotifyPropertyChanged
     public async Task CopyNotFoundRowsToSourceAsync(IReadOnlyList<CompareNotFoundRowViewModel> rows)
     {
         if (rows.Count == 0) return;
+        var transfers = rows.Select(CreateMissingFileTransfer).ToList();
+        await Task.Run(() => CompareFileTransfer.ValidateBatch(transfers));
         foreach (var row in rows.ToList())
         {
             await CopyNotFoundRowToSourceAsync(row);
@@ -1449,6 +1367,8 @@ public sealed class CompareViewModel : INotifyPropertyChanged
     public async Task MoveNotFoundRowsToSourceAsync(IReadOnlyList<CompareNotFoundRowViewModel> rows)
     {
         if (rows.Count == 0) return;
+        var transfers = rows.Select(CreateMissingFileTransfer).ToList();
+        await Task.Run(() => CompareFileTransfer.ValidateBatch(transfers));
         foreach (var row in rows.ToList())
         {
             await MoveNotFoundRowToSourceAsync(row);

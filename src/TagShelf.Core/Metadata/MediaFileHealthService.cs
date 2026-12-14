@@ -1,3 +1,4 @@
+using TagShelf.Core.Storage;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
@@ -29,6 +30,7 @@ public static class MediaFileHealthService
             return ext switch
             {
                 ".mp4" or ".m4v" or ".mov" => InspectIsoBmffVideo(filePath, ext),
+                ".webm" or ".mkv" => DescribeEbmlExtension(ReadEbmlExtension(filePath), ext),
                 ".jpg" or ".jpeg" => InspectJpegXmp(filePath),
                 _ => (MediaFileIssue.None, null)
             };
@@ -50,8 +52,8 @@ public static class MediaFileHealthService
 
         if (header[..4].SequenceEqual(EbmlMagic))
         {
-            return (MediaFileIssue.WrongExtension,
-                Strings.Format(Strings.FileIssueWrongExtensionDetailFormat, ext));
+            stream.Position = EbmlMagic.Length;
+            return DescribeEbmlExtension(ReadEbmlExtension(stream), ext);
         }
 
         // Walk top-level ISO-BMFF boxes (seeking past mdat so even multi-GB videos finish in <1ms).
@@ -97,6 +99,75 @@ public static class MediaFileHealthService
         }
 
         return (MediaFileIssue.None, null);
+    }
+
+    private static (MediaFileIssue Issue, string? Detail) DescribeEbmlExtension(string? detected, string original)
+        => detected is not null && !string.Equals(detected, original, StringComparison.OrdinalIgnoreCase)
+            ? (MediaFileIssue.WrongExtension, Strings.Format(Strings.FileIssueWrongExtensionDetailFormat, original, detected))
+            : (MediaFileIssue.None, null);
+
+    private static string? ReadEbmlExtension(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        Span<byte> magic = stackalloc byte[4];
+        if (stream.Length < magic.Length) return null;
+        stream.ReadExactly(magic);
+        return magic.SequenceEqual(EbmlMagic) ? ReadEbmlExtension(stream) : null;
+    }
+
+    // The stream starts just after the EBML header ID. Inspect only the bounded header, never the media payload.
+    private static string? ReadEbmlExtension(Stream stream)
+    {
+        const int maxHeaderSize = 64 * 1024;
+        const long docTypeId = 0x4282;
+        long size = ReadEbmlInteger(stream, stream.Length, keepMarker: false);
+        if (size <= 0 || size > maxHeaderSize || size > stream.Length - stream.Position) return null;
+        long end = stream.Position + size;
+        while (stream.Position < end)
+        {
+            long id = ReadEbmlInteger(stream, end, keepMarker: true);
+            long length = ReadEbmlInteger(stream, end, keepMarker: false);
+            if (id < 0 || length < 0 || length > end - stream.Position) return null;
+
+            if (id == docTypeId)
+            {
+                if (length is < 1 or > 32) return null;
+                Span<byte> data = stackalloc byte[(int)length];
+                stream.ReadExactly(data);
+                return Encoding.ASCII.GetString(data).TrimEnd('\0') switch
+                {
+                    "matroska" => ".mkv",
+                    "webm" => ".webm",
+                    _ => null
+                };
+            }
+            stream.Position += length;
+        }
+        return null;
+    }
+
+    private static long ReadEbmlInteger(Stream stream, long end, bool keepMarker)
+    {
+        if (stream.Position >= end) return -1;
+        int first = stream.ReadByte();
+        if (first <= 0) return -1;
+        int width = 1;
+        int marker = 0x80;
+        while ((first & marker) == 0)
+        {
+            width++;
+            marker >>= 1;
+        }
+        if ((keepMarker && width > 4) || width - 1 > end - stream.Position) return -1;
+
+        long value = keepMarker ? first : first & (marker - 1);
+        for (int index = 1; index < width; index++)
+        {
+            int next = stream.ReadByte();
+            if (next < 0) return -1;
+            value = (value << 8) | (byte)next;
+        }
+        return !keepMarker && value == (1L << (7 * width)) - 1 ? -1 : value;
     }
 
     private static bool ContainsChildBox(Stream stream, long start, long end, string targetFourCc)
@@ -222,66 +293,48 @@ public static class MediaFileHealthService
     public static async Task RemuxFragmentedMp4Async(
         string filePath,
         bool preserveDateModified,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? prepareReplacement = null)
     {
         string ffmpegPath = FindFfmpegPath()
             ?? throw new InvalidOperationException(Strings.FfmpegNotFoundError);
+        string ffprobePath = Path.Combine(Path.GetDirectoryName(ffmpegPath)!, "ffprobe.exe");
+        if (!File.Exists(ffprobePath))
+        {
+            throw new InvalidOperationException("Install ffprobe.exe alongside ffmpeg.exe to verify the repaired file before replacing the original.");
+        }
 
+        var originalVersion = FileVersion.Capture(filePath);
         DateTime originalCreationUtc = File.GetCreationTimeUtc(filePath);
         DateTime originalWriteUtc = File.GetLastWriteTimeUtc(filePath);
-
         string directory = Path.GetDirectoryName(filePath) ?? string.Empty;
-        string ext = Path.GetExtension(filePath);
-        string tempPath = Path.Combine(directory, $".tagshelf_remux_{Guid.NewGuid():N}{ext}");
+        string tempPath = Path.Combine(directory, $".tagshelf_remux_{Guid.NewGuid():N}{Path.GetExtension(filePath)}");
 
         try
         {
-            var startInfo = new ProcessStartInfo
+            string originalStreams = await ProbeStreamsAsync(ffprobePath, filePath, cancellationToken).ConfigureAwait(false);
+            await RunMediaToolAsync(ffmpegPath,
+                ["-nostdin", "-n", "-i", filePath, "-map", "0", "-map_metadata", "0", "-map_chapters", "0",
+                 "-c", "copy", "-movflags", "+faststart", tempPath],
+                cancellationToken).ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            prepareReplacement?.Invoke(tempPath);
+            string repairedStreams = await ProbeStreamsAsync(ffprobePath, tempPath, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(originalStreams, repairedStreams, StringComparison.Ordinal) ||
+                Inspect(tempPath, isCloudOnly: false).Issue != MediaFileIssue.None)
             {
-                FileName = ffmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true,
-                RedirectStandardOutput = true
-            };
-            startInfo.ArgumentList.Add("-y");
-            startInfo.ArgumentList.Add("-i");
-            startInfo.ArgumentList.Add(filePath);
-            startInfo.ArgumentList.Add("-c");
-            startInfo.ArgumentList.Add("copy");
-            startInfo.ArgumentList.Add("-movflags");
-            startInfo.ArgumentList.Add("+faststart");
-            startInfo.ArgumentList.Add(tempPath);
-
-            using var process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException(Strings.FfmpegStartFailedError);
-
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            string stderr = await stderrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0 || !File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
-            {
-                string detail = string.IsNullOrWhiteSpace(stderr)
-                    ? Strings.Format(Strings.FfmpegExitCodeFormat, process.ExitCode)
-                    : stderr.Trim().Split('\n')[^1].Trim();
-                throw new InvalidOperationException(Strings.Format(Strings.FfmpegRemuxFailedFormat, detail));
+                throw new IOException("The repaired video did not preserve all streams or is still fragmented.");
             }
 
-            File.Move(tempPath, filePath, overwrite: true);
-
-            try
+            File.SetCreationTimeUtc(tempPath, originalCreationUtc);
+            if (preserveDateModified) File.SetLastWriteTimeUtc(tempPath, originalWriteUtc);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (FileVersion.Capture(filePath) != originalVersion)
             {
-                File.SetCreationTimeUtc(filePath, originalCreationUtc);
-                if (preserveDateModified)
-                {
-                    File.SetLastWriteTimeUtc(filePath, originalWriteUtc);
-                }
+                throw new IOException("The original video changed during repair. Run the repair again.");
             }
-            catch
-            {
-                // Non-fatal if filesystem rejects timestamp restoration.
-            }
+            File.Replace(tempPath, filePath, null);
         }
         finally
         {
@@ -290,6 +343,56 @@ public static class MediaFileHealthService
                 try { File.Delete(tempPath); } catch { }
             }
         }
+    }
+
+    private static async Task<string> ProbeStreamsAsync(string executable, string path, CancellationToken cancellationToken)
+    {
+        string streams = await RunMediaToolAsync(executable,
+            ["-v", "error", "-show_entries", "stream=index,codec_name,codec_type", "-of", "compact=p=0", path],
+            cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(streams)) throw new IOException("No streams could be verified in the video.");
+        return streams.Trim();
+    }
+
+    private static async Task<string> RunMediaToolAsync(
+        string executable, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = executable,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
+        };
+        foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException(Strings.FfmpegStartFailedError);
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { /* Already exited. */ }
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        string stderr = await errors.ConfigureAwait(false);
+        if (process.ExitCode != 0)
+        {
+            string detail = string.IsNullOrWhiteSpace(stderr)
+                ? Strings.Format(Strings.FfmpegExitCodeFormat, process.ExitCode)
+                : stderr.Trim().Split('\n')[^1].Trim();
+            throw new IOException(Strings.Format(Strings.FfmpegRemuxFailedFormat, detail));
+        }
+        return await output.ConfigureAwait(false);
     }
 
     /// <summary>
@@ -303,20 +406,24 @@ public static class MediaFileHealthService
         nativeXmp.WriteTags(filePath, existingTags, preserveDateModified);
     }
 
-    /// <summary>
-    /// Renames a WebM/Matroska file saved with an incorrect extension (e.g. .mp4) to .webm.
-    /// </summary>
-    public static string RenameWrongExtension(string filePath)
+    /// <summary>Renames an EBML video using its declared document type.</summary>
+    public static string RenameWrongExtension(string filePath, Action<string>? beforeMove = null)
     {
+        string extension = ReadEbmlExtension(filePath)
+            ?? throw new IOException(Strings.FileIssueUnknownContainer);
+        if (string.Equals(extension, Path.GetExtension(filePath), StringComparison.OrdinalIgnoreCase))
+            return filePath;
+
         string directory = Path.GetDirectoryName(filePath) ?? string.Empty;
         string stem = Path.GetFileNameWithoutExtension(filePath);
-        string candidate = Path.Combine(directory, stem + ".webm");
+        string candidate = Path.Combine(directory, stem + extension);
         int suffix = 1;
-        while (File.Exists(candidate))
+        while (File.Exists(candidate) || Directory.Exists(candidate))
         {
-            candidate = Path.Combine(directory, $"{stem} ({suffix++}).webm");
+            candidate = Path.Combine(directory, $"{stem} ({suffix++}){extension}");
         }
 
+        beforeMove?.Invoke(candidate);
         File.Move(filePath, candidate);
         return candidate;
     }

@@ -326,6 +326,21 @@
                 </StackPanel>
             </Border>
         </DataTemplate>
+        <DataTemplate x:Key="ComparePhotoMatchTemplate" x:DataType="vm:PhotoFinderMatchRowViewModel">
+            <Grid Padding="6" ColumnDefinitions="56,*" ColumnSpacing="10">
+                <Border Width="56" Height="56" CornerRadius="6">
+                    <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{x:Bind FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind SimilarityText}" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind RelativePath}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind DimensionsAndSize}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
     </Page.Resources>
 
     <Grid x:Name="RootGrid" PreviewKeyDown="RootGrid_PreviewKeyDown">
@@ -489,6 +504,8 @@
 
             <InfoBar Severity="Warning" IsOpen="{x:Bind ViewModel.HasCloudOnlyWarning, Mode=OneWay}"
                      Message="{x:Bind ViewModel.CloudOnlyWarningText, Mode=OneWay}" IsClosable="False" />
+            <InfoBar Severity="Warning" IsOpen="{x:Bind ViewModel.HasUnreadableWarning, Mode=OneWay}"
+                     Message="{x:Bind ViewModel.UnreadableWarningText, Mode=OneWay}" IsClosable="False" />
         </StackPanel>
 
         <!-- Segmented Tab Bar + Contextual Toolbar + Full-Height Active View -->
@@ -629,7 +646,8 @@
                 <ScrollViewer Visibility="{x:Bind ViewModel.IsDifferencesTab, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater ItemsSource="{x:Bind ViewModel.Differences}"
                                    ItemTemplate="{StaticResource DifferenceRowTemplate}"
-                                   ElementPrepared="CompareItemsRepeater_ElementPrepared">
+                                   ElementPrepared="CompareItemsRepeater_ElementPrepared"
+                                   ElementClearing="CompareItemsRepeater_ElementClearing">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -640,7 +658,8 @@
                 <ScrollViewer Visibility="{x:Bind ViewModel.IsAmbiguousTab, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater ItemsSource="{x:Bind ViewModel.AmbiguousRows}"
                                    ItemTemplate="{StaticResource DifferenceRowTemplate}"
-                                   ElementPrepared="CompareItemsRepeater_ElementPrepared">
+                                   ElementPrepared="CompareItemsRepeater_ElementPrepared"
+                                   ElementClearing="CompareItemsRepeater_ElementClearing">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -768,7 +787,9 @@
                                 </StackPanel>
                             </Expander.Header>
                             <ItemsRepeater ItemsSource="{x:Bind ViewModel.FoundElsewhereDifferences}"
-                                           ItemTemplate="{StaticResource FoundElsewhereRowTemplate}">
+                                           ItemTemplate="{StaticResource FoundElsewhereRowTemplate}"
+                                           ElementPrepared="CompareItemsRepeater_ElementPrepared"
+                                           ElementClearing="CompareItemsRepeater_ElementClearing">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -784,7 +805,9 @@
                                 </StackPanel>
                             </Expander.Header>
                             <ItemsRepeater ItemsSource="{x:Bind ViewModel.FoundElsewhereSame}"
-                                           ItemTemplate="{StaticResource FoundElsewhereRowTemplate}">
+                                           ItemTemplate="{StaticResource FoundElsewhereRowTemplate}"
+                                           ElementPrepared="CompareItemsRepeater_ElementPrepared"
+                                           ElementClearing="CompareItemsRepeater_ElementClearing">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -796,7 +819,8 @@
                 <!-- Tab 5: Same (Responsive Multi-Column Grid) -->
                 <ScrollViewer Visibility="{x:Bind ViewModel.IsSameTab, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <ItemsRepeater ItemsSource="{x:Bind ViewModel.SameFiles}"
-                                   ElementPrepared="CompareItemsRepeater_ElementPrepared">
+                                   ElementPrepared="CompareItemsRepeater_ElementPrepared"
+                                   ElementClearing="CompareItemsRepeater_ElementClearing">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout MinItemWidth="320" ItemsStretch="Fill" MinColumnSpacing="8" MinRowSpacing="8" />
                         </ItemsRepeater.Layout>

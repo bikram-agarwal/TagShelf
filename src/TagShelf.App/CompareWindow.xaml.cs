@@ -58,7 +58,7 @@ public sealed partial class CompareWindow : Window
         Closed += (_, _) =>
         {
             _topFrameRowCover.Dispose();
-            _rootPage.ViewModel.Cleanup();
+            _rootPage.Cleanup();
         };
     }
 

@@ -59,7 +59,10 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="FileIssueWrongExtensionDetailFormat" xml:space="preserve">
-    <value>This file is a WebM/Matroska video saved with a '{0}' extension.</value>
+    <value>This video has a '{0}' extension. Its container uses '{1}'.</value>
+  </data>
+  <data name="FileIssueUnknownContainer" xml:space="preserve">
+    <value>TagShelf could not identify the video container, so it could not choose a file extension.</value>
   </data>
   <data name="FileIssueFragmentedMp4Detail" xml:space="preserve">
     <value>Fragmented MP4 (DASH/fMP4) - Windows Explorer cannot read or edit its tags.</value>

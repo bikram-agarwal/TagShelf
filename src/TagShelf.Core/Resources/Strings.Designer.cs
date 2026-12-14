@@ -24,6 +24,7 @@ public static class Strings
     public static string Format(string template, params object?[] args) =>
         string.Format(CultureInfo.CurrentCulture, template, args);
 
+    public static string FileIssueUnknownContainer => Get(nameof(FileIssueUnknownContainer));
     public static string FileIssueWrongExtensionDetailFormat => Get(nameof(FileIssueWrongExtensionDetailFormat));
     public static string FileIssueFragmentedMp4Detail => Get(nameof(FileIssueFragmentedMp4Detail));
     public static string FileIssueMalformedJpegXmpDetail => Get(nameof(FileIssueMalformedJpegXmpDetail));

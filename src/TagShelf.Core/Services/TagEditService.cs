@@ -18,7 +18,9 @@ public sealed record TagWriteResult(
     IReadOnlyList<(string FilePath, string Error)> Failures,
     IReadOnlyList<FileTagSnapshot>? AppliedTags = null,
     IReadOnlyList<FileRatingSnapshot>? AppliedRatings = null,
-    IReadOnlyDictionary<string, FileStamp>? UpdatedFiles = null);
+    IReadOnlyDictionary<string, FileStamp>? UpdatedFiles = null,
+    bool HasPendingHistory = false,
+    bool WasCancelled = false);
 
 /// <summary>
 /// Handles instant auto-save tag & rating writes to disk + SQLite index updates + Undo/Redo history.
@@ -33,6 +35,7 @@ public sealed class TagEditService
     // Edits finish on thread-pool threads while the UI reads these to enable/disable Undo and Redo,
     // and Stack<T> is not safe for that; every access goes through _historyLock.
     private readonly object _historyLock = new();
+    private readonly SemaphoreSlim _operationsGate = new(1, 1);
     private readonly Stack<MetadataEditAction> _undoStack = new();
     private readonly Stack<MetadataEditAction> _redoStack = new();
 
@@ -40,6 +43,11 @@ public sealed class TagEditService
     public bool CanRedo { get { lock (_historyLock) return _redoStack.Count > 0; } }
     public string? NextUndoDescription { get { lock (_historyLock) return _undoStack.Count > 0 ? _undoStack.Peek().Description : null; } }
     public string? NextRedoDescription { get { lock (_historyLock) return _redoStack.Count > 0 ? _redoStack.Peek().Description : null; } }
+
+    public void DiscardRedoHistory()
+    {
+        lock (_historyLock) _redoStack.Clear();
+    }
 
     public TagEditService(
         LibraryDatabase database,
@@ -73,7 +81,7 @@ public sealed class TagEditService
             ? $"Add tag '{cleanTag}'"
             : $"Add tag '{cleanTag}' to {changes.Count} files";
 
-        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return ApplyNewActionAsync(new MetadataEditAction(description, TagChanges: changes), cancellationToken);
     }
 
     public Task<TagWriteResult> RemoveTagAsync(IReadOnlyList<MediaItem> items, string tagToRemove, CancellationToken cancellationToken = default)
@@ -96,7 +104,7 @@ public sealed class TagEditService
             ? $"Remove tag '{cleanTag}'"
             : $"Remove tag '{cleanTag}' from {changes.Count} files";
 
-        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return ApplyNewActionAsync(new MetadataEditAction(description, TagChanges: changes), cancellationToken);
     }
 
     public Task<TagWriteResult> ApplyTagDiffAsync(
@@ -116,7 +124,7 @@ public sealed class TagEditService
             ? "Update tags"
             : $"Update tags on {changes.Count} files";
 
-        return ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return ApplyNewActionAsync(new MetadataEditAction(description, TagChanges: changes), cancellationToken);
     }
 
     public Task<TagWriteResult> SetRatingAsync(IReadOnlyList<MediaItem> items, int newRating, CancellationToken cancellationToken = default)
@@ -132,7 +140,7 @@ public sealed class TagEditService
         var label = clamped == 0 ? "Clear rating" : $"Set rating to {clamped}★";
         var description = items.Count == 1 ? label : $"{label} on {changes.Count} files";
 
-        return ApplyActionAsync(new MetadataEditAction(description, RatingChanges: changes), recordForUndo: true, cancellationToken);
+        return ApplyNewActionAsync(new MetadataEditAction(description, RatingChanges: changes), cancellationToken);
     }
 
     /// <summary>
@@ -154,9 +162,8 @@ public sealed class TagEditService
         var tagChanges = BuildTagDiffChanges(items, tagsToAdd, tagsToRemove);
         var ratingChanges = BuildRatingChanges(items, clamped);
 
-        return ApplyActionAsync(
+        return ApplyNewActionAsync(
             new MetadataEditAction(Strings.UndoDescriptionTagAndRating, TagChanges: tagChanges, RatingChanges: ratingChanges),
-            recordForUndo: true,
             cancellationToken);
     }
 
@@ -233,7 +240,7 @@ public sealed class TagEditService
         }
 
         var description = $"Rename '{cleanOld}' → '{cleanNew}' ({changes.Count} files)";
-        return await ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return await ApplyNewActionAsync(new MetadataEditAction(description, TagChanges: changes), cancellationToken);
     }
 
     public async Task<TagWriteResult> DeleteTagGloballyAsync(string tagToDelete, CancellationToken cancellationToken = default)
@@ -257,74 +264,88 @@ public sealed class TagEditService
         }
 
         var description = $"Delete tag '{cleanTag}' ({changes.Count} files)";
-        return await ApplyActionAsync(new MetadataEditAction(description, TagChanges: changes), recordForUndo: true, cancellationToken);
+        return await ApplyNewActionAsync(new MetadataEditAction(description, TagChanges: changes), cancellationToken);
     }
 
-    public async Task<TagWriteResult> UndoAsync(CancellationToken cancellationToken = default)
+    public Task<TagWriteResult> UndoAsync(CancellationToken cancellationToken = default)
+        => ReplayAsync(undo: true, cancellationToken);
+
+    public Task<TagWriteResult> RedoAsync(CancellationToken cancellationToken = default)
+        => ReplayAsync(undo: false, cancellationToken);
+
+    private async Task<TagWriteResult> ApplyNewActionAsync(MetadataEditAction action, CancellationToken cancellationToken)
     {
-        MetadataEditAction action;
-        lock (_historyLock)
-        {
-            if (_undoStack.Count == 0) return new TagWriteResult(0, []);
-            action = _undoStack.Pop();
-        }
-
-        var reversedTags = action.TagChanges?
-            .Select(change => new FileTagSnapshot(change.FilePath, change.NewTags, change.PreviousTags))
-            .ToList();
-        var reversedRatings = action.RatingChanges?
-            .Select(change => new FileRatingSnapshot(change.FilePath, change.NewRating, change.PreviousRating))
-            .ToList();
-
-        TagWriteResult result;
+        await _operationsGate.WaitAsync(cancellationToken);
         try
         {
-            result = await ApplyActionAsync(
-                new MetadataEditAction(action.Description, reversedTags, reversedRatings),
-                recordForUndo: false,
-                cancellationToken);
+            var result = await ApplyActionAsync(action, cancellationToken);
+            if (result.SucceededCount > 0)
+            {
+                lock (_historyLock)
+                {
+                    _undoStack.Push(new MetadataEditAction(action.Description, result.AppliedTags, result.AppliedRatings));
+                    _redoStack.Clear();
+                }
+            }
+            return result;
         }
-        catch
+        finally
         {
-            lock (_historyLock) _undoStack.Push(action);   // nothing was undone; keep it available
-            throw;
+            _operationsGate.Release();
         }
-
-        lock (_historyLock)
-        {
-            // If not a single file could be reverted, the action is still pending: keep it so the user can retry.
-            if (result.SucceededCount > 0) _redoStack.Push(action);
-            else _undoStack.Push(action);
-        }
-        return result;
     }
 
-    public async Task<TagWriteResult> RedoAsync(CancellationToken cancellationToken = default)
+    private async Task<TagWriteResult> ReplayAsync(bool undo, CancellationToken cancellationToken)
     {
-        MetadataEditAction action;
-        lock (_historyLock)
-        {
-            if (_redoStack.Count == 0) return new TagWriteResult(0, []);
-            action = _redoStack.Pop();
-        }
-
-        TagWriteResult result;
+        await _operationsGate.WaitAsync(cancellationToken);
+        var source = undo ? _undoStack : _redoStack;
+        var destination = undo ? _redoStack : _undoStack;
         try
         {
-            result = await ApplyActionAsync(action, recordForUndo: false, cancellationToken);
-        }
-        catch
-        {
-            lock (_historyLock) _redoStack.Push(action);
-            throw;
-        }
+            MetadataEditAction action;
+            lock (_historyLock)
+            {
+                if (source.Count == 0) return new TagWriteResult(0, []);
+                action = source.Pop();
+            }
 
-        lock (_historyLock)
-        {
-            if (result.SucceededCount > 0) _undoStack.Push(action);
-            else _redoStack.Push(action);
+            try
+            {
+                var replay = undo
+                    ? new MetadataEditAction(action.Description,
+                        action.TagChanges?.Select(change => new FileTagSnapshot(change.FilePath, change.NewTags, change.PreviousTags)).ToList(),
+                        action.RatingChanges?.Select(change => new FileRatingSnapshot(change.FilePath, change.NewRating, change.PreviousRating)).ToList())
+                    : action;
+                var result = await ApplyActionAsync(replay, cancellationToken);
+                var appliedTags = result.AppliedTags?.Select(change => change.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var appliedRatings = result.AppliedRatings?.Select(change => change.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var pending = new MetadataEditAction(action.Description,
+                    action.TagChanges?.Where(change => appliedTags?.Contains(change.FilePath) != true).ToList(),
+                    action.RatingChanges?.Where(change => appliedRatings?.Contains(change.FilePath) != true).ToList());
+                bool hasPending = pending.TagChanges is { Count: > 0 } || pending.RatingChanges is { Count: > 0 };
+
+                lock (_historyLock)
+                {
+                    if (hasPending) source.Push(pending);
+                    if (result.SucceededCount > 0)
+                    {
+                        destination.Push(new MetadataEditAction(action.Description,
+                            action.TagChanges?.Where(change => appliedTags?.Contains(change.FilePath) == true).ToList(),
+                            action.RatingChanges?.Where(change => appliedRatings?.Contains(change.FilePath) == true).ToList()));
+                    }
+                }
+                return result with { HasPendingHistory = hasPending };
+            }
+            catch
+            {
+                lock (_historyLock) source.Push(action);
+                throw;
+            }
         }
-        return result;
+        finally
+        {
+            _operationsGate.Release();
+        }
     }
 
     /// <summary>The tags in the new list that were already on the file under a different capitalisation ("summer" → "Summer").</summary>
@@ -343,7 +364,7 @@ public sealed class TagEditService
         return respelled;
     }
 
-    private Task<TagWriteResult> ApplyActionAsync(MetadataEditAction action, bool recordForUndo, CancellationToken cancellationToken)
+    private Task<TagWriteResult> ApplyActionAsync(MetadataEditAction action, CancellationToken cancellationToken)
     {
         int totalChanges = (action.TagChanges?.Count ?? 0) + (action.RatingChanges?.Count ?? 0);
         if (totalChanges == 0)
@@ -364,6 +385,7 @@ public sealed class TagEditService
             // so the index never lags behind files that were already written.
             var pendingIndexEdits = new List<IndexedFileEdit>();
 
+            bool cancelled = false;
             try
             {
                 if (action.TagChanges is { Count: > 0 })
@@ -375,6 +397,7 @@ public sealed class TagEditService
                         {
                             _watcher?.SuppressPathBriefly(change.FilePath);
                             _metadataService.WriteTags(change.FilePath, change.NewTags, preserveTimestamp);
+                            succeededTags.Add(change);
 
                             var fileInfo = new FileInfo(change.FilePath);
                             bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(fileInfo.Attributes);
@@ -382,7 +405,6 @@ public sealed class TagEditService
                                 change.FilePath, change.NewTags, null, fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly,
                                 RespelledTags(change)));
                             updatedFiles[change.FilePath] = new FileStamp(fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly);
-                            succeededTags.Add(change);
                         }
                         catch (Exception ex)
                         {
@@ -400,13 +422,13 @@ public sealed class TagEditService
                         {
                             _watcher?.SuppressPathBriefly(change.FilePath);
                             _metadataService.WriteRating(change.FilePath, change.NewRating, preserveTimestamp);
+                            succeededRatings.Add(change);
 
                             var fileInfo = new FileInfo(change.FilePath);
                             bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(fileInfo.Attributes);
                             pendingIndexEdits.Add(new IndexedFileEdit(
                                 change.FilePath, null, change.NewRating, fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly));
                             updatedFiles[change.FilePath] = new FileStamp(fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly);
-                            succeededRatings.Add(change);
                         }
                         catch (Exception ex)
                         {
@@ -414,6 +436,10 @@ public sealed class TagEditService
                         }
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                cancelled = true;
             }
             finally
             {
@@ -425,14 +451,9 @@ public sealed class TagEditService
                     }
                     catch (Exception ex)
                     {
-                        // The files were written but the index could not be told. Report them as failed rather than
-                        // pretending all is well; the next scan notices the changed files and re-reads them.
-                        var failedPaths = new HashSet<string>(pendingIndexEdits.Select(edit => edit.FilePath), StringComparer.OrdinalIgnoreCase);
-                        succeededTags.RemoveAll(change => failedPaths.Contains(change.FilePath));
-                        succeededRatings.RemoveAll(change => failedPaths.Contains(change.FilePath));
-                        foreach (var path in failedPaths)
+                        // The on-disk writes still belong in history even if SQLite could not record them.
+                        foreach (var path in updatedFiles.Keys)
                         {
-                            updatedFiles.Remove(path);
                             failures.Add((path, $"Saved to the file, but the library index could not be updated: {ex.Message}"));
                         }
                     }
@@ -440,19 +461,8 @@ public sealed class TagEditService
             }
 
             int succeeded = succeededTags.Count + succeededRatings.Count;
-            if (recordForUndo && succeeded > 0)
-            {
-                lock (_historyLock)
-                {
-                    _undoStack.Push(new MetadataEditAction(
-                        action.Description,
-                        succeededTags.Count > 0 ? succeededTags : null,
-                        succeededRatings.Count > 0 ? succeededRatings : null));
-                    _redoStack.Clear();
-                }
-            }
-
-            return new TagWriteResult(succeeded, failures, succeededTags, succeededRatings, updatedFiles);
+            if (cancelled && succeeded == 0) cancellationToken.ThrowIfCancellationRequested();
+            return new TagWriteResult(succeeded, failures, succeededTags, succeededRatings, updatedFiles, WasCancelled: cancelled);
         }, cancellationToken);
     }
 }

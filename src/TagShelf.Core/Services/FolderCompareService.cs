@@ -17,7 +17,11 @@ public sealed record CompareFileEntry(
     DateTime LastWriteTimeUtc,
     bool IsCloudOnly,
     int Rating,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags,
+    FileVersion? Version = null)
+{
+    internal bool MetadataUnreadable { get; init; }
+}
 
 public sealed record CompareDifferenceItem(
     CompareFileEntry Source,
@@ -55,7 +59,10 @@ public sealed record FolderCompareResult(
     IReadOnlyList<CompareNotFoundItem> NotFound,
     IReadOnlyList<CompareAmbiguousItem> AmbiguousMatches,
     int CloudOnlyFileCount,
-    int CacheHitCount = 0);
+    int CacheHitCount = 0)
+{
+    public int UnreadableFileCount { get; init; }
+}
 
 /// <summary>
 /// Recursively compares supported media files in a destination folder against a source folder
@@ -145,6 +152,10 @@ public sealed class FolderCompareService
             list.Add(entry);
         }
 
+        var destinationCounts = destinationEntries
+            .GroupBy(entry => entry.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+
         var differences = new List<CompareDifferenceItem>();
         var same = new List<CompareSameItem>();
         var notFound = new List<CompareNotFoundItem>();
@@ -153,9 +164,15 @@ public sealed class FolderCompareService
         int cloudOnlyCount = sourceEntries.Count(entry => entry.IsCloudOnly)
             + destinationEntries.Count(entry => entry.IsCloudOnly);
 
+        int unreadableCount = sourceEntries.Concat(destinationEntries)
+            .Where(entry => entry.MetadataUnreadable)
+            .DistinctBy(entry => entry.FilePath, StringComparer.OrdinalIgnoreCase)
+            .Count();
+
         foreach (var destEntry in destinationEntries)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (destEntry.MetadataUnreadable) continue;
 
             if (!sourceByFileName.TryGetValue(destEntry.FileName, out var matches) || matches.Count == 0)
             {
@@ -163,7 +180,9 @@ public sealed class FolderCompareService
                 continue;
             }
 
-            if (matches.Count > 1)
+            // A failed read must not hide an ambiguous match or turn it into a copy target.
+            if (matches.Any(match => match.MetadataUnreadable)) continue;
+            if (matches.Count > 1 || destinationCounts[destEntry.FileName] > 1)
             {
                 var orderedMatches = matches
                     .OrderByDescending(m => string.Equals(m.RelativePath, destEntry.RelativePath, StringComparison.OrdinalIgnoreCase))
@@ -218,7 +237,10 @@ public sealed class FolderCompareService
             notFound,
             ambiguous,
             cloudOnlyCount,
-            cacheHits);
+            cacheHits)
+        {
+            UnreadableFileCount = unreadableCount
+        };
     }
 
     public static IReadOnlyList<string> NormalizeTags(IEnumerable<string> tags)
@@ -320,11 +342,13 @@ public sealed class FolderCompareService
             {
                 var (info, rootFolder) = files[index];
                 bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(info.Attributes);
+                var version = FileVersion.TryCapture(info.FullName);
 
                 int width;
                 int height;
                 int rating;
                 IReadOnlyList<string> tags;
+                bool unreadable = false;
 
                 if (cache.TryGetValue(info.FullName, out var cached) &&
                     cached.FileSizeBytes == info.Length &&
@@ -344,25 +368,29 @@ public sealed class FolderCompareService
                     {
                         metadata = _metadataService.ReadMetadata(info.FullName, isCloudOnly);
                     }
-                    catch
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        metadata = new MediaMetadata([], null, 0, 0, 0);
+                        metadata = new MediaMetadata([], null, 0, 0, 0) { IsReadable = false };
                     }
 
+                    unreadable = !metadata.IsReadable;
                     width = metadata.Width;
                     height = metadata.Height;
                     rating = metadata.Rating;
                     tags = NormalizeTags(metadata.Tags);
 
-                    newCacheEntries.Add(new CachedCompareMetadata(
-                        info.FullName,
-                        info.Length,
-                        info.LastWriteTimeUtc.Ticks,
-                        isCloudOnly,
-                        width,
-                        height,
-                        rating,
-                        tags));
+                    if (!unreadable)
+                    {
+                        newCacheEntries.Add(new CachedCompareMetadata(
+                            info.FullName,
+                            info.Length,
+                            info.LastWriteTimeUtc.Ticks,
+                            isCloudOnly,
+                            width,
+                            height,
+                            rating,
+                            tags));
+                    }
                 }
 
                 string ext = info.Extension.ToLowerInvariant();
@@ -387,7 +415,11 @@ public sealed class FolderCompareService
                     info.LastWriteTimeUtc,
                     isCloudOnly,
                     rating,
-                    tags);
+                    tags,
+                    version)
+                {
+                    MetadataUnreadable = unreadable
+                };
 
                 int done = Interlocked.Increment(ref localProcessed);
                 if (done % 10 == 0 || done == totalFiles)

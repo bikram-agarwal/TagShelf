@@ -1017,7 +1017,7 @@ Open Microsoft's official download page now?</value>
     <value>- Repair malformed multi-root XMP metadata in {0} JPEG(s).</value>
   </data>
   <data name="FixFileIssuesRenameLineFormat" xml:space="preserve">
-    <value>- Rename {0} WebM video(s) with wrong extension to .webm.</value>
+    <value>- Give {0} WebM or Matroska video(s) the extension that matches their format.</value>
   </data>
   <data name="CommonFix" xml:space="preserve">
     <value>Fix</value>
@@ -1328,13 +1328,25 @@ Open Microsoft's official download page now?</value>
     <value>Overwrite files?</value>
   </data>
   <data name="CompareConfirmBulkSourceToDestFormat" xml:space="preserve">
-    <value>This will overwrite {0:N0} file(s) in the destination folder with the matching files from the source folder.</value>
+    <value>This will overwrite {0:N0} file(s) in the destination folder with files matched by name from the source folder. Review the results first because a shared name can belong to different media.</value>
   </data>
   <data name="CompareConfirmBulkDestToSourceFormat" xml:space="preserve">
-    <value>This will overwrite {0:N0} file(s) in the source folder with the matching files from the destination folder.</value>
+    <value>This will overwrite {0:N0} file(s) in the source folder with files matched by name from the destination folder. Review the results first because a shared name can belong to different media.</value>
+  </data>
+  <data name="CompareFoldersChanged" xml:space="preserve">
+    <value>The selected folders or files have changed. Run Compare again before making changes.</value>
+  </data>
+  <data name="CompareCopyPlanFormat" xml:space="preserve">
+    <value>Copy from {0}&#10;Replace {1}</value>
+  </data>
+  <data name="CompareConfirmRowOverwriteFormat" xml:space="preserve">
+    <value>This replaces the entire target file. Check both paths before continuing.&#10;&#10;Copy from {0}&#10;&#10;Replace {1}</value>
   </data>
   <data name="CompareOverwriteButton" xml:space="preserve">
     <value>Overwrite</value>
+  </data>
+  <data name="CompareUnreadableWarningFormat" xml:space="preserve">
+    <value>Could not read metadata from {0:N0} file(s). Affected matches were skipped. Run Compare again to retry.</value>
   </data>
   <data name="CompareCloudWarningFormat" xml:space="preserve">
     <value>{0:N0} cloud-only OneDrive file(s) were skipped for full metadata reads to avoid downloading them.</value>

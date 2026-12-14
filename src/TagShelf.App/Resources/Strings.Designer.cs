@@ -435,7 +435,11 @@ public static class Strings
     public static string CompareConfirmBulkTitle => Get(nameof(CompareConfirmBulkTitle));
     public static string CompareConfirmBulkSourceToDestFormat => Get(nameof(CompareConfirmBulkSourceToDestFormat));
     public static string CompareConfirmBulkDestToSourceFormat => Get(nameof(CompareConfirmBulkDestToSourceFormat));
+    public static string CompareFoldersChanged => Get(nameof(CompareFoldersChanged));
+    public static string CompareCopyPlanFormat => Get(nameof(CompareCopyPlanFormat));
+    public static string CompareConfirmRowOverwriteFormat => Get(nameof(CompareConfirmRowOverwriteFormat));
     public static string CompareOverwriteButton => Get(nameof(CompareOverwriteButton));
+    public static string CompareUnreadableWarningFormat => Get(nameof(CompareUnreadableWarningFormat));
     public static string CompareCloudWarningFormat => Get(nameof(CompareCloudWarningFormat));
     public static string CompareAmbiguousWarningFormat => Get(nameof(CompareAmbiguousWarningFormat));
     public static string CompareAmbiguousBadgeFormat => Get(nameof(CompareAmbiguousBadgeFormat));

@@ -9,7 +9,10 @@ public sealed record MediaMetadata(
     int Rating = 0,
     string? Title = null,
     string? Subject = null,
-    string? Comments = null);
+    string? Comments = null)
+{
+    public bool IsReadable { get; init; } = true;
+}
 
 /// <summary>
 /// The file can't be read right now because another process has it open (a sync client, antivirus, an export that is

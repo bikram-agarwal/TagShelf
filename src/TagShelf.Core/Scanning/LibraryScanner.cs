@@ -53,42 +53,21 @@ public sealed class LibraryScanner
 
     public void ScanSingleFile(long rootFolderId, string filePath)
     {
-        if (!File.Exists(filePath))
+        if (!SupportedMediaFormats.IsSupported(Path.GetExtension(filePath))) return;
+
+        while (true)
         {
-            _database.DeleteMediaByPaths([filePath]);
-            return;
+            long editVersion = _database.MetadataEditVersion;
+            var info = new FileInfo(filePath);
+            if (!info.Exists)
+            {
+                _database.DeleteMediaByPaths([filePath]);
+                return;
+            }
+
+            var item = ReadItem(rootFolderId, info, skipUnreadable: false);
+            if (item is null || _database.TryUpsertScannedMedia([item], editVersion).HasValue) return;
         }
-
-        var extension = Path.GetExtension(filePath);
-        if (!SupportedMediaFormats.IsSupported(extension)) return;
-
-        var info = new FileInfo(filePath);
-        bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(info.Attributes);
-        var metadata = _metadataService.ReadMetadata(filePath, isCloudOnly);
-        var (fileIssue, fileIssueDetail) = MediaFileHealthService.Inspect(filePath, isCloudOnly);
-
-        var item = new MediaItem
-        {
-            RootFolderId = rootFolderId,
-            FilePath = info.FullName,
-            FileName = info.Name,
-            Extension = extension.ToLowerInvariant(),
-            Kind = SupportedMediaFormats.GetKind(extension),
-            FileSizeBytes = info.Length,
-            CreationTimeUtc = info.CreationTimeUtc,
-            LastWriteTimeUtc = info.LastWriteTimeUtc,
-            DateTakenUtc = metadata.DateTakenUtc,
-            Width = metadata.Width,
-            Height = metadata.Height,
-            DurationSeconds = metadata.DurationSeconds,
-            IsCloudOnly = isCloudOnly,
-            Rating = metadata.Rating,
-            Tags = metadata.Tags.ToList(),
-            FileIssue = fileIssue,
-            FileIssueDetail = fileIssueDetail
-        };
-
-        _database.UpsertMediaBatch([item]);
     }
 
     /// <summary>
@@ -122,7 +101,7 @@ public sealed class LibraryScanner
     /// them as up to date and never read the real values. It is left out (or at its previous entry) and the next scan
     /// picks it up.
     /// </summary>
-    private MediaItem? ReadItem(long rootFolderId, FileInfo info)
+    private MediaItem? ReadItem(long rootFolderId, FileInfo info, bool skipUnreadable = true)
     {
         bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(info.Attributes);
 
@@ -131,11 +110,11 @@ public sealed class LibraryScanner
         {
             metadata = _metadataService.ReadMetadata(info.FullName, isCloudOnly);
         }
-        catch (FileInUseException)
+        catch (FileInUseException) when (skipUnreadable)
         {
             return null;
         }
-        catch
+        catch when (skipUnreadable)
         {
             metadata = new MediaMetadata([], null, 0, 0, 0);
         }
@@ -256,14 +235,26 @@ public sealed class LibraryScanner
             int count = Math.Min(BatchSize, toRead.Count - start);
             var read = new MediaItem?[count];
             int batchStart = start;
-            Parallel.For(0, count, readOptions, index => read[index] = ReadItem(root.Id, toRead[batchStart + index]));
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                long editVersion = _database.MetadataEditVersion;
+                Parallel.For(0, count, readOptions, index =>
+                {
+                    var info = toRead[batchStart + index];
+                    info.Refresh();
+                    read[index] = info.Exists ? ReadItem(root.Id, info) : null;
+                });
 
-            var batch = read.OfType<MediaItem>().ToList();
+                var batch = read.OfType<MediaItem>().ToList();
+                if (batch.Count == 0) break;
+                var committed = _database.TryUpsertScannedMedia(batch, editVersion);
+                if (committed is null) continue; // An edit committed while these properties were being read.
+                if (!committed.Value) return new ScanResult(addedOrUpdated, removedPaths.Count);
+                addedOrUpdated += batch.Count;
+                break;
+            }
             processed += count;
-            addedOrUpdated += batch.Count;
-
-            // False means the root was removed while this scan was running: there is nothing left to scan into.
-            if (batch.Count > 0 && !_database.UpsertMediaBatch(batch)) return new ScanResult(addedOrUpdated, removedPaths.Count);
             progress?.Report(new ScanProgress(processed, discoveredFiles.Count, addedOrUpdated, removedPaths.Count, root.DisplayName));
         }
 

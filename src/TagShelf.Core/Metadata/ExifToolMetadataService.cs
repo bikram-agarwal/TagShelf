@@ -184,7 +184,8 @@ public sealed class CompositeMetadataService : IMetadataService
                 return metadata with
                 {
                     Tags = metadata.Tags.Count > 0 ? metadata.Tags : xmpTags,
-                    Rating = metadata.Rating > 0 ? metadata.Rating : xmpRating
+                    Rating = metadata.Rating > 0 ? metadata.Rating : xmpRating,
+                    IsReadable = true
                 };
             }
         }

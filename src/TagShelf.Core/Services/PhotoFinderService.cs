@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Numerics;
+using System.Runtime.InteropServices.WindowsRuntime;
 using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
 using TagShelf.Core.Scanning;
@@ -20,7 +21,8 @@ public sealed record PhotoMatchResult(
     double SimilarityPercent,
     int Rating,
     IReadOnlyList<string> Tags,
-    bool IsTargetFile);
+    bool IsTargetFile,
+    FileVersion? Version = null);
 
 public readonly record struct PhotoFindProgress(
     int ProcessedFiles,
@@ -83,11 +85,22 @@ public sealed class PhotoFinderService
             batch.CacheHitCount);
     }
 
-    public async Task<PhotoBatchFindSummary> FindBatchMatchesAsync(
+    public Task<PhotoBatchFindSummary> FindBatchMatchesAsync(
         IReadOnlyList<string> targetPhotoPaths,
         IReadOnlyList<string> searchFolders,
         IProgress<PhotoFindProgress>? progress = null,
         CancellationToken cancellationToken = default)
+    {
+        // Discovery, cache reads, and sorting can all complete synchronously on a warm search.
+        // Start the entire search on a worker so none of them owns the caller's UI thread.
+        return Task.Run(() => FindBatchMatchesCoreAsync(targetPhotoPaths, searchFolders, progress, cancellationToken), cancellationToken);
+    }
+
+    private async Task<PhotoBatchFindSummary> FindBatchMatchesCoreAsync(
+        IReadOnlyList<string> targetPhotoPaths,
+        IReadOnlyList<string> searchFolders,
+        IProgress<PhotoFindProgress>? progress,
+        CancellationToken cancellationToken)
     {
         if (targetPhotoPaths.Count == 0)
             throw new ArgumentException("At least one target photo is required.", nameof(targetPhotoPaths));
@@ -107,10 +120,8 @@ public sealed class PhotoFinderService
                 throw new DirectoryNotFoundException($"Search folder not found: {folder}");
         }
 
-        var cache = _database?.LoadPhotoHashes() ?? new Dictionary<string, CachedPhotoHash>(StringComparer.OrdinalIgnoreCase);
-        var newCacheEntries = new ConcurrentBag<CachedPhotoHash>();
-
-        var targetEntries = new List<(string FullPath, PhotoFingerprint Fingerprint)>(targetPhotoPaths.Count);
+        var targetFiles = new List<FileInfo>(targetPhotoPaths.Count);
+        var targetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var rawPath in targetPhotoPaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -118,22 +129,34 @@ public sealed class PhotoFinderService
                 throw new FileNotFoundException($"Target photo not found: {rawPath}");
 
             string fullTarget = Path.GetFullPath(rawPath);
-            if (targetEntries.Any(t => string.Equals(t.FullPath, fullTarget, StringComparison.OrdinalIgnoreCase)))
-                continue;
+            if (!targetPaths.Add(fullTarget)) continue;
 
             string ext = Path.GetExtension(fullTarget);
             if (!SupportedMediaFormats.IsSupported(ext) || SupportedMediaFormats.GetKind(ext) != MediaKind.Photo)
                 throw new NotSupportedException($"'{Path.GetFileName(fullTarget)}' is not a supported photo format.");
 
-            var info = new FileInfo(fullTarget);
+            targetFiles.Add(new FileInfo(fullTarget));
+        }
+
+        var candidateFiles = EnumeratePhotoFilesAcrossFolders(normalizedFolders, cancellationToken);
+        var scope = targetPaths.Concat(candidateFiles
+            .Where(candidate => !targetPaths.Contains(candidate.Info.FullName) &&
+                !OneDriveHelper.IsCloudOnlyPlaceholder(candidate.Info.Attributes))
+            .Select(candidate => candidate.Info.FullName));
+        var cache = _database?.LoadPhotoHashes(scope, cancellationToken) ??
+            new Dictionary<string, CachedPhotoHash>(StringComparer.OrdinalIgnoreCase);
+        var newCacheEntries = new ConcurrentBag<CachedPhotoHash>();
+        var targetEntries = new List<(string FullPath, PhotoFingerprint Fingerprint)>(targetFiles.Count);
+        foreach (var info in targetFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             var fingerprint = await GetOrComputeFingerprintAsync(info, cache, newCacheEntries, cancellationToken);
             if (fingerprint.Fingerprint is null)
                 throw new InvalidOperationException($"Could not decode image '{info.Name}'.");
 
-            targetEntries.Add((fullTarget, fingerprint.Fingerprint.Value));
+            targetEntries.Add((info.FullName, fingerprint.Fingerprint.Value));
         }
 
-        var candidateFiles = EnumeratePhotoFilesAcrossFolders(normalizedFolders, cancellationToken);
         int totalFiles = candidateFiles.Count;
         int processed = 0;
         int cloudOnlySkipped = 0;
@@ -169,6 +192,7 @@ public sealed class PhotoFinderService
                         return;
                     }
 
+                    var version = FileVersion.TryCapture(info.FullName);
                     var (candidate, fromCache) = await GetOrComputeFingerprintAsync(info, cache, newCacheEntries, token);
                     if (fromCache) Interlocked.Increment(ref cacheHits);
                     if (candidate is null) return;
@@ -220,7 +244,8 @@ public sealed class PhotoFinderService
                             similarity,
                             metadata.Rating,
                             normalizedTags,
-                            isTarget));
+                            isTarget,
+                            version));
                     }
                 });
         }
@@ -301,29 +326,50 @@ public sealed class PhotoFinderService
             int height = (int)decoder.OrientedPixelHeight;
             if (width <= 0 || height <= 0) return null;
 
+            const int hashWidth = 9;
+            const int hashHeight = 8;
             var transform = new BitmapTransform
             {
-                ScaledWidth = 9,
-                ScaledHeight = 8,
+                ScaledWidth = hashWidth,
+                ScaledHeight = hashHeight,
                 InterpolationMode = BitmapInterpolationMode.Linear
             };
 
-            var pixelData = await decoder.GetPixelDataAsync(
+            using var decoded = await decoder.GetSoftwareBitmapAsync(
                 BitmapPixelFormat.Bgra8,
                 BitmapAlphaMode.Ignore,
                 transform,
                 ExifOrientationMode.RespectExifOrientation,
                 ColorManagementMode.DoNotColorManage).AsTask(cancellationToken);
 
-            byte[] pixels = pixelData.DetachPixelData();
-            if (pixels.Length < 9 * 8 * 4) return null;
+            byte[] pixels = new byte[hashWidth * hashHeight * 4];
+            var buffer = pixels.AsBuffer();
+            if (decoded.PixelWidth == hashWidth && decoded.PixelHeight == hashHeight)
+            {
+                decoded.CopyToBuffer(buffer);
+            }
+            else
+            {
+                // WinRT applies EXIF orientation after scaling. A quarter turn swaps even a square source's output dimensions.
+                if (decoded.PixelWidth != hashHeight || decoded.PixelHeight != hashWidth) return null;
+                transform.ScaledWidth = hashHeight;
+                transform.ScaledHeight = hashWidth;
+                using var rotated = await decoder.GetSoftwareBitmapAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Ignore,
+                    transform,
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.DoNotColorManage).AsTask(cancellationToken);
+                if (rotated.PixelWidth != hashWidth || rotated.PixelHeight != hashHeight) return null;
+                rotated.CopyToBuffer(buffer);
+            }
 
             ulong hash = 0;
             int bitIndex = 0;
-            for (int y = 0; y < 8; y++)
+            for (int y = 0; y < hashHeight; y++)
             {
-                int rowOffset = y * 9 * 4;
-                for (int x = 0; x < 8; x++)
+                int rowOffset = y * hashWidth * 4;
+                for (int x = 0; x < hashWidth - 1; x++)
                 {
                     int leftIdx = rowOffset + (x * 4);
                     int rightIdx = leftIdx + 4;
@@ -367,26 +413,13 @@ public sealed class PhotoFinderService
 
         foreach (var rootFolder in rootFolders)
         {
-            foreach (var filePath in Directory.EnumerateFiles(rootFolder, "*", options))
+            foreach (var info in new DirectoryInfo(rootFolder).EnumerateFiles("*", options))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string ext = Path.GetExtension(filePath);
-                if (!SupportedMediaFormats.IsSupported(ext) || SupportedMediaFormats.GetKind(ext) != MediaKind.Photo)
+                string ext = info.Extension;
+                if (SupportedMediaFormats.PhotoExtensions.Contains(ext) && seenPaths.Add(info.FullName))
                 {
-                    continue;
-                }
-
-                try
-                {
-                    var info = new FileInfo(filePath);
-                    if (seenPaths.Add(info.FullName))
-                    {
-                        results.Add((info, rootFolder));
-                    }
-                }
-                catch
-                {
-                    // Skip files that disappeared during enumeration.
+                    results.Add((info, rootFolder));
                 }
             }
         }

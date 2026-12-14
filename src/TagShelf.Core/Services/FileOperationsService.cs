@@ -1,16 +1,16 @@
-using System.Runtime.InteropServices;
-using System.Security.Principal;
+using Microsoft.Data.Sqlite;
 using System.Text;
+using TagShelf.Core.Metadata;
 using TagShelf.Core.Models;
 using TagShelf.Core.Scanning;
 using TagShelf.Core.Storage;
 
 namespace TagShelf.Core.Services;
 
-public sealed record RecycledFileRecord(
-    MediaItem Snapshot,
-    string? RecycleInfoPath,
-    string? RecycleDataPath);
+public sealed record RecycledFileRecord(MediaItem Snapshot, string RecycleDataPath, FileVersion Version);
+public sealed record RestoredFileRecord(MediaItem Snapshot, FileVersion Version);
+public sealed record RecycleDeleteResult(int RemovedCount, IReadOnlyList<RecycledFileRecord> Undoable, IReadOnlyList<string> Failures);
+public sealed record RecycleRestoreResult(IReadOnlyList<RestoredFileRecord> Restored, IReadOnlyList<RecycledFileRecord> Pending, IReadOnlyList<string> Failures);
 
 /// <summary>
 /// Safe file operations (Rename on disk + Move to Windows Recycle Bin) that keep SQLite in sync.
@@ -20,10 +20,21 @@ public sealed class FileOperationsService
     private readonly LibraryDatabase _database;
     private readonly LibraryWatcher? _watcher;
 
+    private readonly Func<IReadOnlyList<RecycleRequest>, IReadOnlyList<ShellRecycleOutcome>> _recycle;
+
     public FileOperationsService(LibraryDatabase database, LibraryWatcher? watcher = null)
+        : this(database, WindowsRecycleBin.Recycle, watcher)
+    {
+    }
+
+    internal FileOperationsService(
+        LibraryDatabase database,
+        Func<IReadOnlyList<RecycleRequest>, IReadOnlyList<ShellRecycleOutcome>> recycle,
+        LibraryWatcher? watcher = null)
     {
         _database = database;
         _watcher = watcher;
+        _recycle = recycle;
     }
 
     public string RenameFile(string currentFilePath, string newFileName)
@@ -71,211 +82,145 @@ public sealed class FileOperationsService
         return destinationPath;
     }
 
+    public string RepairWrongExtension(string oldPath)
+    {
+        _watcher?.SuppressPathBriefly(oldPath);
+        string newPath = MediaFileHealthService.RenameWrongExtension(oldPath,
+            candidate => _watcher?.SuppressPathBriefly(candidate));
+
+        try
+        {
+            _database.RenameMediaPath(oldPath, newPath, Path.GetFileName(newPath),
+                Path.GetExtension(newPath).ToLowerInvariant(), clearFileIssue: true);
+        }
+        catch (Exception ex)
+        {
+            if (string.Equals(newPath, oldPath, StringComparison.Ordinal)) throw;
+            try { File.Move(newPath, oldPath); }
+            catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException($"The file was renamed to '{newPath}', but the library could not be updated.",
+                    new AggregateException(ex, rollbackError));
+            }
+            throw;
+        }
+        return newPath;
+    }
+
     public int DeleteToRecycleBin(IReadOnlyList<string> filePaths)
     {
-        var gonePaths = ExecuteRecycleBinDelete(filePaths, out Exception? error);
-        if (error is not null) throw error;
-        return gonePaths.Count;
+        var result = DeleteToRecycleBinWithRecords(filePaths.Select(path => new MediaItem { FilePath = path, FileName = Path.GetFileName(path), Extension = Path.GetExtension(path) }).ToList());
+        if (result.Failures.Count > 0) throw new IOException(result.Failures[0]);
+        return result.RemovedCount;
     }
 
-    public List<RecycledFileRecord> DeleteToRecycleBinWithRecords(IReadOnlyList<MediaItem> items)
+    public RecycleDeleteResult DeleteToRecycleBinWithRecords(IReadOnlyList<MediaItem> items)
+        => Recycle(items.Select(item => (item, Expected: (FileVersion?)null)));
+
+    public RecycleDeleteResult RedoRecycle(IReadOnlyList<RestoredFileRecord> restored)
+        => Recycle(restored.Select(record => (record.Snapshot, Expected: (FileVersion?)record.Version)));
+
+    private RecycleDeleteResult Recycle(IEnumerable<(MediaItem Item, FileVersion? Expected)> items)
     {
-        var byPath = new Dictionary<string, MediaItem>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in items)
+        var snapshots = new Dictionary<string, MediaItem>(StringComparer.OrdinalIgnoreCase);
+        var requests = new List<RecycleRequest>();
+        var failures = new List<string>();
+        foreach (var (item, expected) in items)
         {
-            byPath.TryAdd(item.FilePath, item);
-        }
-
-        DateTime beforeUtc = DateTime.UtcNow.AddSeconds(-3);
-        var gonePaths = ExecuteRecycleBinDelete(byPath.Keys.ToList(), out Exception? partialError);
-
-        var records = new List<RecycledFileRecord>(gonePaths.Count);
-        if (gonePaths.Count > 0)
-        {
-            var located = LocateRecycledPairs(gonePaths, beforeUtc);
-            foreach (var path in gonePaths)
+            if (!snapshots.TryAdd(item.FilePath, item)) continue;
+            var version = FileVersion.TryCapture(item.FilePath);
+            if (version is null || (expected.HasValue && expected.Value != version.Value))
             {
-                if (!byPath.TryGetValue(path, out var snapshot)) continue;
-                located.TryGetValue(path, out var pair);
-                records.Add(new RecycledFileRecord(snapshot, pair.InfoPath, pair.DataPath));
+                failures.Add($"'{item.FileName}' changed, is missing, or could not be verified.");
+                continue;
             }
+            _watcher?.SuppressPathBriefly(item.FilePath);
+            requests.Add(new RecycleRequest(item.FilePath, version.Value));
         }
 
-        if (partialError is not null && records.Count == 0)
+        var confirmed = new List<RecycledFileRecord>();
+        var removed = new List<string>();
+        var requestedVersions = requests.ToDictionary(request => request.Path, request => request.Version, StringComparer.OrdinalIgnoreCase);
+        foreach (var result in requests.Count == 0 ? [] : _recycle(requests))
         {
-            throw partialError;
+            var item = snapshots[result.Path];
+            if (result.Removed)
+            {
+                removed.Add(result.Path);
+                if (result.RecyclePath is string path && FileVersion.TryCapture(path) is FileVersion version &&
+                    version.RefersToSameFile(requestedVersions[result.Path]))
+                {
+                    confirmed.Add(new RecycledFileRecord(item, path, version));
+                    continue;
+                }
+            }
+
+            failures.Add($"'{item.FileName}': {result.Error ?? "Windows did not confirm a recoverable Recycle Bin item."}");
         }
 
-        return records;
+        if (removed.Count > 0)
+        {
+            try { _database.DeleteMediaByPaths(removed); }
+            catch (SqliteException ex) { failures.Add($"Files were removed, but the library index could not be updated: {ex.Message}"); }
+        }
+        return new RecycleDeleteResult(removed.Count, confirmed, failures);
     }
 
-    public int RestoreFromRecycleBin(IReadOnlyList<RecycledFileRecord> records)
+    public RecycleRestoreResult RestoreFromRecycleBin(IReadOnlyList<RecycledFileRecord> records)
     {
-        if (records.Count == 0) return 0;
-
-        var restoredItems = new List<MediaItem>();
-        var errors = new List<string>();
+        var restored = new List<RestoredFileRecord>();
+        var indexed = new List<MediaItem>();
+        var pending = new List<RecycledFileRecord>();
+        var failures = new List<string>();
 
         foreach (var record in records)
         {
-            string originalPath = record.Snapshot.FilePath;
+            string original = record.Snapshot.FilePath;
             try
             {
-                if (string.IsNullOrEmpty(record.RecycleDataPath) || !File.Exists(record.RecycleDataPath))
+                if (FileVersion.TryCapture(record.RecycleDataPath) != record.Version)
+                    throw new IOException("The original item is no longer available in the Recycle Bin.");
+
+                if (File.Exists(original) || Directory.Exists(original))
+                    throw new IOException("Another item already exists at the original location.");
+
+                Directory.CreateDirectory(Path.GetDirectoryName(original)!);
+                _watcher?.SuppressPathBriefly(original);
+                File.Move(record.RecycleDataPath, original);
+                indexed.Add(record.Snapshot);
+                var restoredVersion = FileVersion.TryCapture(original);
+                if (restoredVersion is FileVersion version && version.RefersToSameFile(record.Version))
                 {
-                    errors.Add($"'{record.Snapshot.FileName}' is no longer in the Recycle Bin.");
-                    continue;
+                    restored.Add(new RestoredFileRecord(record.Snapshot, version));
+                    string recycleName = Path.GetFileName(record.RecycleDataPath);
+                    if (recycleName.StartsWith("$R", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string info = Path.Combine(Path.GetDirectoryName(record.RecycleDataPath)!, "$I" + recycleName[2..]);
+                        if (TryParseRecycleInfoFile(info, out var path, out _) &&
+                            string.Equals(path, original, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { File.Delete(info); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+                    }
                 }
-
-                if (File.Exists(originalPath))
+                else
                 {
-                    errors.Add($"'{record.Snapshot.FileName}' already exists at its original location.");
-                    continue;
-                }
-
-                var parentDir = Path.GetDirectoryName(originalPath);
-                if (!string.IsNullOrEmpty(parentDir))
-                {
-                    Directory.CreateDirectory(parentDir);
-                }
-
-                _watcher?.SuppressPathBriefly(originalPath);
-                File.Move(record.RecycleDataPath, originalPath);
-
-                if (!string.IsNullOrEmpty(record.RecycleInfoPath) && File.Exists(record.RecycleInfoPath))
-                {
-                    try { File.Delete(record.RecycleInfoPath); } catch { /* best-effort cleanup of $I metadata */ }
-                }
-
-                restoredItems.Add(record.Snapshot);
-            }
-            catch (Exception ex)
-            {
-                errors.Add($"'{record.Snapshot.FileName}': {ex.Message}");
-            }
-        }
-
-        if (restoredItems.Count > 0)
-        {
-            _database.UpsertMediaBatch(restoredItems);
-        }
-
-        if (restoredItems.Count == 0 && errors.Count > 0)
-        {
-            throw new IOException(errors[0]);
-        }
-
-        return restoredItems.Count;
-    }
-
-    private List<string> ExecuteRecycleBinDelete(IReadOnlyList<string> filePaths, out Exception? error)
-    {
-        error = null;
-        var existingPaths = filePaths.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (existingPaths.Count == 0) return [];
-
-        foreach (var path in existingPaths)
-        {
-            _watcher?.SuppressPathBriefly(path);
-        }
-
-        // SHFileOperationW expects a double-null-terminated list of paths
-        string doubleNullList = string.Join('\0', existingPaths) + "\0\0";
-        var operation = new ShFileOpStruct
-        {
-            wFunc = FoDelete,
-            pFrom = doubleNullList,
-            // FOF_NOCONFIRMATION answers every shell prompt with "Yes", including "this file can't be recycled,
-            // delete it permanently?" (network shares, removable drives, files bigger than the Recycle Bin's quota).
-            // FOF_WANTNUKEWARNING takes that one prompt back out of the auto-answer, so a file that can't go to the
-            // Recycle Bin is never destroyed silently.
-            fFlags = FofAllowUndo | FofNoConfirmation | FofSilent | FofWantNukeWarning
-        };
-
-        int result = SHFileOperation(ref operation);
-
-        // Trust the disk, not the return code: the shell may have recycled some files before failing or being
-        // cancelled. Drop the index rows of every file that is really gone so no ghost tiles are left behind.
-        var gonePaths = existingPaths.Where(path => !File.Exists(path)).ToList();
-        if (gonePaths.Count > 0)
-        {
-            _database.DeleteMediaByPaths(gonePaths);
-        }
-
-        int remaining = existingPaths.Count - gonePaths.Count;
-        if (remaining > 0)
-        {
-            string outcome = operation.fAnyOperationsAborted && result is 0 or ShellErrorCancelled
-                ? "was cancelled"
-                : $"failed (Shell error code {result})";
-            error = new IOException(
-                $"{remaining} of {existingPaths.Count} file(s) were not moved to the Recycle Bin: the operation {outcome}.");
-            if (gonePaths.Count == 0)
-            {
-                throw error;
-            }
-        }
-
-        return gonePaths;
-    }
-
-    private static Dictionary<string, (string InfoPath, string DataPath)> LocateRecycledPairs(
-        IReadOnlyList<string> deletedPaths,
-        DateTime minDeletedUtc)
-    {
-        var matches = new Dictionary<string, (string InfoPath, string DataPath, DateTime DeletedUtc)>(StringComparer.OrdinalIgnoreCase);
-        var wanted = new HashSet<string>(deletedPaths, StringComparer.OrdinalIgnoreCase);
-
-        string? userSid;
-        try
-        {
-            userSid = WindowsIdentity.GetCurrent().User?.Value;
-        }
-        catch
-        {
-            return new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
-        }
-
-        if (string.IsNullOrEmpty(userSid)) return new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
-
-        var roots = deletedPaths
-            .Select(Path.GetPathRoot)
-            .Where(root => !string.IsNullOrEmpty(root))
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var root in roots)
-        {
-            string binDir = Path.Combine(root!, "$Recycle.Bin", userSid);
-            if (!Directory.Exists(binDir)) continue;
-
-            IEnumerable<string> infoFiles;
-            try
-            {
-                infoFiles = Directory.EnumerateFiles(binDir, "$I*");
-            }
-            catch
-            {
-                continue;
-            }
-
-            foreach (var infoPath in infoFiles)
-            {
-                if (!TryParseRecycleInfoFile(infoPath, out string originalPath, out DateTime deletedUtc)) continue;
-                if (deletedUtc < minDeletedUtc || !wanted.Contains(originalPath)) continue;
-
-                string fileName = Path.GetFileName(infoPath);
-                if (fileName.Length < 3 || !fileName.StartsWith("$I", StringComparison.OrdinalIgnoreCase)) continue;
-                string dataPath = Path.Combine(binDir, "$R" + fileName[2..]);
-                if (!File.Exists(dataPath)) continue;
-
-                if (!matches.TryGetValue(originalPath, out var existing) || deletedUtc >= existing.DeletedUtc)
-                {
-                    matches[originalPath] = (infoPath, dataPath, deletedUtc);
+                    failures.Add($"'{record.Snapshot.FileName}': The restored file could not be verified for Redo.");
                 }
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                pending.Add(record);
+                failures.Add($"'{record.Snapshot.FileName}': {ex.Message}");
+            }
         }
 
-        return matches.ToDictionary(pair => pair.Key, pair => (pair.Value.InfoPath, pair.Value.DataPath), StringComparer.OrdinalIgnoreCase);
+        if (indexed.Count > 0)
+        {
+            try { _database.UpsertMediaBatch(indexed); }
+            catch (SqliteException ex) { failures.Add($"Files were restored, but the library index could not be updated: {ex.Message}"); }
+        }
+        return new RecycleRestoreResult(restored, pending, failures);
     }
 
     public static bool TryParseRecycleInfoFile(string infoFilePath, out string originalPath, out DateTime deletedUtc)
@@ -321,27 +266,4 @@ public sealed class FileOperationsService
             return false;
         }
     }
-
-    private const uint FoDelete = 0x0003;
-    private const ushort FofSilent = 0x0004;
-    private const ushort FofNoConfirmation = 0x0010;
-    private const ushort FofAllowUndo = 0x0040;
-    private const ushort FofWantNukeWarning = 0x4000;
-    private const int ShellErrorCancelled = 0x75; // DE_OPCANCELLED
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ShFileOpStruct
-    {
-        public IntPtr hwnd;
-        public uint wFunc;
-        [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? pTo;
-        public ushort fFlags;
-        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
-        public IntPtr hNameMappings;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpszProgressTitle;
-    }
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern int SHFileOperation(ref ShFileOpStruct fileOp);
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.App.ViewModels;
@@ -16,6 +17,7 @@ namespace TagShelf.App;
 public sealed partial class PhotoFinderPage : Page
 {
     private Window? _hostWindow;
+    private readonly ViewportThumbnailTracker<PhotoFinderMatchRowViewModel, ImageSource?> _resultThumbnails;
 
     public PhotoFinderViewModel ViewModel { get; }
     public UIElement TitleBarElement => TitleBarRow;
@@ -24,6 +26,9 @@ public sealed partial class PhotoFinderPage : Page
     {
         InitializeComponent();
         ViewModel = new PhotoFinderViewModel(metadataService, database, DispatcherQueue);
+        _resultThumbnails = new(ViewModel.LoadThumbnailAsync, (row, image) => row.Thumbnail = image,
+            row => row.Thumbnail = null, _ => !ViewModel.IsSearching);
+        ViewModel.PropertyChanged += OnViewModelChanged;
     }
 
     public void AttachWindow(Window window)
@@ -33,10 +38,27 @@ public sealed partial class PhotoFinderPage : Page
 
     private void MatchesRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
     {
-        if (args.Element is FrameworkElement { DataContext: PhotoFinderMatchRowViewModel row })
+        if (args.Element is FrameworkElement element && sender.ItemsSourceView?.GetAt(args.Index) is PhotoFinderMatchRowViewModel row)
         {
-            ViewModel.EnsureThumbnailLoaded(row);
+            _resultThumbnails.Track(element, row);
         }
+    }
+
+    private void MatchesRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is FrameworkElement element) _resultThumbnails.Untrack(element);
+    }
+
+    private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(PhotoFinderViewModel.IsSearching)) _resultThumbnails.Refresh();
+    }
+
+    internal void Cleanup()
+    {
+        ViewModel.PropertyChanged -= OnViewModelChanged;
+        _resultThumbnails.Dispose();
+        ViewModel.Cleanup();
     }
 
     private async void PickPhoto_Click(object sender, RoutedEventArgs e)

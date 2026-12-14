@@ -20,6 +20,7 @@ namespace TagShelf.App;
 public sealed partial class ComparePage : Page
 {
     private Window? _hostWindow;
+    private readonly ViewportThumbnailTracker<CompareRowBase, (ImageSource? Left, ImageSource? Right)> _resultThumbnails;
 
     public CompareViewModel ViewModel { get; }
     public UIElement TitleBarElement => TitleBarRow;
@@ -35,6 +36,10 @@ public sealed partial class ComparePage : Page
     {
         InitializeComponent();
         ViewModel = new CompareViewModel(metadataService, database, DispatcherQueue, syncLibraryFiles, getHistory, addHistory, removeHistory, clearHistory);
+        _resultThumbnails = new(ViewModel.LoadThumbnailsAsync, CompareViewModel.SetThumbnails,
+            row => CompareViewModel.SetThumbnails(row, default), IsRowInActiveTab);
+        ViewModel.PropertyChanged += OnViewModelChanged;
+        ViewModel.ResultThumbnailsInvalidated += ReloadVisibleThumbnails;
     }
 
     public void AttachWindow(Window window)
@@ -50,18 +55,52 @@ public sealed partial class ComparePage : Page
 
     private void CompareItemsRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
     {
-        if (args.Element is FrameworkElement { DataContext: CompareRowBase row })
-        {
-            ViewModel.EnsureThumbnailsLoaded(row);
-        }
+        if (args.Element is FrameworkElement element && sender.ItemsSourceView?.GetAt(args.Index) is CompareRowBase row)
+            _resultThumbnails.Track(element, row);
+    }
+
+    private void CompareItemsRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is FrameworkElement element) _resultThumbnails.Untrack(element);
     }
 
     private void NotFoundListView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (!args.InRecycleQueue && args.Item is CompareRowBase row)
+        if (args.ItemContainer is not FrameworkElement element) return;
+        if (args.InRecycleQueue) _resultThumbnails.Untrack(element);
+        else if (args.Item is CompareRowBase row) _resultThumbnails.Track(element, row);
+    }
+
+    private bool IsRowInActiveTab(CompareRowBase row)
+    {
+        if (ViewModel.IsComparing) return false;
+        return row switch
         {
-            ViewModel.EnsureThumbnailsLoaded(row);
-        }
+            CompareDifferenceRowViewModel diff => diff.IsAmbiguousSourceMatch ? ViewModel.IsAmbiguousTab : ViewModel.IsDifferencesTab,
+            CompareNotFoundRowViewModel => ViewModel.IsMissingTab,
+            CompareFoundElsewhereRowViewModel => ViewModel.IsFoundElsewhereTab,
+            CompareSameRowViewModel => ViewModel.IsSameTab,
+            _ => false
+        };
+    }
+
+    private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is nameof(CompareViewModel.ActiveTab) or nameof(CompareViewModel.IsComparing))
+            _resultThumbnails.Refresh();
+    }
+
+    private void ReloadVisibleThumbnails()
+    {
+        _resultThumbnails.Reload();
+    }
+
+    internal void Cleanup()
+    {
+        ViewModel.PropertyChanged -= OnViewModelChanged;
+        ViewModel.ResultThumbnailsInvalidated -= ReloadVisibleThumbnails;
+        _resultThumbnails.Dispose();
+        ViewModel.Cleanup();
     }
 
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -189,12 +228,6 @@ public sealed partial class ComparePage : Page
         }
     }
 
-    private sealed class MatchPickerItem
-    {
-        public required PhotoMatchResult Match { get; init; }
-        public ImageSource? Thumbnail { get; set; }
-    }
-
     private async void FindNotFoundPhoto_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: CompareNotFoundRowViewModel row }) return;
@@ -235,6 +268,7 @@ public sealed partial class ComparePage : Page
         var resultsList = new ListView
         {
             SelectionMode = ListViewSelectionMode.Single,
+            ItemTemplate = (DataTemplate)Resources["ComparePhotoMatchTemplate"],
             MaxHeight = 360,
             Visibility = Visibility.Collapsed
         };
@@ -256,16 +290,23 @@ public sealed partial class ComparePage : Page
 
         resultsList.SelectionChanged += (_, _) =>
         {
-            dialog.IsPrimaryButtonEnabled = resultsList.SelectedItem is Border;
+            dialog.IsPrimaryButtonEnabled = resultsList.SelectedItem is PhotoFinderMatchRowViewModel;
         };
 
-        var pickerItems = new List<MatchPickerItem>();
+        using var matchesThumbnails = new ViewportThumbnailTracker<PhotoFinderMatchRowViewModel, ImageSource?>(
+            (item, token) => ViewModel.LoadThumbnailForPathAsync(item.Model.FilePath, isCloudOnly: false, isVideo: false, token),
+            (item, image) => item.Thumbnail = image, item => item.Thumbnail = null);
+        resultsList.ContainerContentChanging += (_, args) =>
+        {
+            if (args.ItemContainer is not FrameworkElement element) return;
+            if (args.InRecycleQueue) matchesThumbnails.Untrack(element);
+            else if (args.Item is PhotoFinderMatchRowViewModel item) matchesThumbnails.Track(element, item);
+        };
 
-        async Task PopulateMatchesAsync(IReadOnlyList<PhotoMatchResult> matches)
+        void PopulateMatches(IReadOnlyList<PhotoMatchResult> matches)
         {
             progressRing.IsActive = false;
             progressRing.Visibility = Visibility.Collapsed;
-
             if (matches.Count == 0)
             {
                 statusText.Text = Strings.Format(Strings.CompareFindNoMatchesFormat, searchLabel);
@@ -273,117 +314,49 @@ public sealed partial class ComparePage : Page
             }
 
             statusText.Text = $"{matches.Count:N0} match(es) found in {searchLabel}:";
+            resultsList.ItemsSource = matches
+                .Select(match => new PhotoFinderMatchRowViewModel(row.Model.Destination.FilePath, match, showTargetLabel: false))
+                .ToList();
             resultsList.Visibility = Visibility.Visible;
+            resultsList.SelectedIndex = 0;
+        }
 
-            foreach (var match in matches)
+        async Task FindMatchesAsync()
+        {
+            try
             {
-                var pickerItem = new MatchPickerItem { Match = match };
-                pickerItems.Add(pickerItem);
-
-                var thumbImage = new Image { Stretch = Stretch.UniformToFill };
-                var thumbBorder = new Border
+                var progress = new Progress<PhotoFindProgress>(update =>
                 {
-                    Width = 56,
-                    Height = 56,
-                    CornerRadius = new CornerRadius(6),
-                    Child = thumbImage
-                };
-
-                var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                infoStack.Children.Add(new TextBlock
-                {
-                    Text = $"{match.FileName}  ({match.SimilarityPercent:0.#}%)",
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                    if (!cts.IsCancellationRequested && progressRing.IsActive)
+                        statusText.Text = $"{update.ProcessedFiles:N0} / {update.TotalFiles:N0}: {update.CurrentFileName}";
                 });
-                infoStack.Children.Add(new TextBlock
-                {
-                    Text = match.RelativePath,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-                infoStack.Children.Add(new TextBlock
-                {
-                    Text = CompareDifferenceRowViewModel.FormatDimensionsAndSize(match.Width, match.Height, match.FileSizeBytes)
-                });
+                var summary = await ViewModel.FindMatchesForNotFoundRowAsync(row, searchFolders, progress, cts.Token);
+                if (cts.IsCancellationRequested) return;
 
-                var rowGrid = new Grid { ColumnSpacing = 10 };
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                Grid.SetColumn(thumbBorder, 0);
-                Grid.SetColumn(infoStack, 1);
-                rowGrid.Children.Add(thumbBorder);
-                rowGrid.Children.Add(infoStack);
-
-                var itemContainer = new Border
-                {
-                    Padding = new Thickness(6),
-                    Tag = pickerItem,
-                    Child = rowGrid
-                };
-                resultsList.Items.Add(itemContainer);
-
-                var thumb = await ViewModel.LoadThumbnailForPathAsync(match.FilePath, isCloudOnly: false, isVideo: false, cts.Token);
-                if (thumb is not null && !cts.IsCancellationRequested)
-                {
-                    pickerItem.Thumbnail = thumb;
-                    thumbImage.Source = thumb;
-                }
+                string fullTarget = Path.GetFullPath(row.Model.Destination.FilePath);
+                PopulateMatches(summary.MatchesByTargetPath.TryGetValue(fullTarget, out var found) ? found : []);
             }
-
-            if (resultsList.Items.Count > 0)
+            catch (OperationCanceledException)
             {
-                resultsList.SelectedIndex = 0;
+                // Dialog closed.
+            }
+            catch (Exception ex)
+            {
+                if (cts.IsCancellationRequested) return;
+                progressRing.IsActive = false;
+                progressRing.Visibility = Visibility.Collapsed;
+                statusText.Text = ex.Message;
             }
         }
 
-        if (row.CachedMatches is { Count: > 0 } precomputed)
-        {
-            _ = PopulateMatchesAsync(precomputed);
-        }
-        else
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    var progress = new Progress<PhotoFindProgress>(p =>
-                    {
-                        DispatcherQueue.TryEnqueue(() =>
-                        {
-                            statusText.Text = $"{p.ProcessedFiles:N0} / {p.TotalFiles:N0} — {p.CurrentFileName}";
-                        });
-                    });
-
-                    var summary = await ViewModel.FindMatchesForNotFoundRowAsync(row, searchFolders, progress, cts.Token);
-                    if (cts.IsCancellationRequested) return;
-
-                    string fullTarget = Path.GetFullPath(row.Model.Destination.FilePath);
-                    var matches = summary.MatchesByTargetPath.TryGetValue(fullTarget, out var found) ? found : [];
-
-                    DispatcherQueue.TryEnqueue(() => _ = PopulateMatchesAsync(matches));
-                }
-                catch (OperationCanceledException)
-                {
-                    // Dialog closed.
-                }
-                catch (Exception ex)
-                {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        progressRing.IsActive = false;
-                        progressRing.Visibility = Visibility.Collapsed;
-                        statusText.Text = ex.Message;
-                    });
-                }
-            }, cts.Token);
-        }
+        if (row.CachedMatches is { Count: > 0 } precomputed) PopulateMatches(precomputed);
+        else _ = FindMatchesAsync();
 
         var dialogResult = await dialog.ShowAsync();
         cts.Cancel();
-
-        if (dialogResult == ContentDialogResult.Primary &&
-            resultsList.SelectedItem is Border { Tag: MatchPickerItem chosen })
+        if (dialogResult == ContentDialogResult.Primary && resultsList.SelectedItem is PhotoFinderMatchRowViewModel chosen)
         {
-            ViewModel.MoveNotFoundToFoundElsewhere(row, chosen.Match, chosen.Thumbnail);
+            ViewModel.MoveNotFoundToFoundElsewhere(row, chosen.Model);
         }
     }
 
@@ -414,6 +387,7 @@ public sealed partial class ComparePage : Page
         {
             ViewModel.ErrorMessage = null;
             await ViewModel.RenameNotFoundRowAsync(row, nameBox.Text);
+            _resultThumbnails.Reload(row);
         }
         catch (Exception ex)
         {
@@ -670,7 +644,8 @@ public sealed partial class ComparePage : Page
 
     private async void CopyRowSourceToDest_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: CompareDifferenceRowViewModel row })
+        if (sender is Button { Tag: CompareDifferenceRowViewModel row } &&
+            await ConfirmRowOverwriteAsync(row.Model, sourceToDestination: true))
         {
             await ViewModel.CopyRowAsync(row, sourceToDestination: true);
         }
@@ -678,7 +653,8 @@ public sealed partial class ComparePage : Page
 
     private async void CopyRowDestToSource_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: CompareDifferenceRowViewModel row })
+        if (sender is Button { Tag: CompareDifferenceRowViewModel row } &&
+            await ConfirmRowOverwriteAsync(row.Model, sourceToDestination: false))
         {
             await ViewModel.CopyRowAsync(row, sourceToDestination: false);
         }
@@ -686,7 +662,8 @@ public sealed partial class ComparePage : Page
 
     private async void CopyFoundElsewhereSourceToDest_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: CompareFoundElsewhereRowViewModel row })
+        if (sender is Button { Tag: CompareFoundElsewhereRowViewModel row } &&
+            await ConfirmRowOverwriteAsync(row.Diff.Model, sourceToDestination: true))
         {
             await ViewModel.CopyFoundElsewhereRowAsync(row, sourceToDestination: true);
         }
@@ -694,7 +671,8 @@ public sealed partial class ComparePage : Page
 
     private async void CopyFoundElsewhereDestToSource_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: CompareFoundElsewhereRowViewModel row })
+        if (sender is Button { Tag: CompareFoundElsewhereRowViewModel row } &&
+            await ConfirmRowOverwriteAsync(row.Diff.Model, sourceToDestination: false))
         {
             await ViewModel.CopyFoundElsewhereRowAsync(row, sourceToDestination: false);
         }
@@ -710,18 +688,45 @@ public sealed partial class ComparePage : Page
         await ConfirmAndCopyAllAsync(sourceToDestination: false);
     }
 
+    private async Task<bool> ConfirmRowOverwriteAsync(CompareDifferenceItem pair, bool sourceToDestination)
+    {
+        var source = sourceToDestination ? pair.Source : pair.Destination;
+        var target = sourceToDestination ? pair.Destination : pair.Source;
+        var dialog = new ContentDialog
+        {
+            Title = Strings.CompareConfirmBulkTitle,
+            Content = Strings.Format(Strings.CompareConfirmRowOverwriteFormat, source.FilePath, target.FilePath),
+            PrimaryButtonText = Strings.CompareOverwriteButton,
+            CloseButtonText = Strings.CommonCancel,
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
     private async Task ConfirmAndCopyAllAsync(bool sourceToDestination)
     {
         if (!ViewModel.CanBulkCopy) return;
 
+        var snapshot = ViewModel.Differences.ToList();
         string message = sourceToDestination
-            ? Strings.Format(Strings.CompareConfirmBulkSourceToDestFormat, ViewModel.Differences.Count)
-            : Strings.Format(Strings.CompareConfirmBulkDestToSourceFormat, ViewModel.Differences.Count);
+            ? Strings.Format(Strings.CompareConfirmBulkSourceToDestFormat, snapshot.Count)
+            : Strings.Format(Strings.CompareConfirmBulkDestToSourceFormat, snapshot.Count);
+        string plan = string.Join("\n\n", snapshot.Select(row =>
+        {
+            var source = sourceToDestination ? row.Model.Source : row.Model.Destination;
+            var target = sourceToDestination ? row.Model.Destination : row.Model.Source;
+            return Strings.Format(Strings.CompareCopyPlanFormat, source.FilePath, target.FilePath);
+        }));
 
         var dialog = new ContentDialog
         {
             Title = Strings.CompareConfirmBulkTitle,
-            Content = message,
+            Content = new ScrollViewer
+            {
+                MaxHeight = 360,
+                Content = new TextBlock { Text = message + "\n\n" + plan, TextWrapping = TextWrapping.Wrap }
+            },
             PrimaryButtonText = Strings.CompareOverwriteButton,
             CloseButtonText = Strings.CommonCancel,
             DefaultButton = ContentDialogButton.Close,
@@ -731,7 +736,7 @@ public sealed partial class ComparePage : Page
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Primary)
         {
-            await ViewModel.CopyAllAsync(sourceToDestination);
+            await ViewModel.CopyAllAsync(snapshot, sourceToDestination);
         }
     }
 

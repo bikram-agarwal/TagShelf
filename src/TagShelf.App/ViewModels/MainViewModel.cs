@@ -1407,17 +1407,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             try
             {
                 _watcher.SuppressPathBriefly(target.FilePath);
-                var nativeXmp = new NativeXmpMetadataService();
-                nativeXmp.TryReadXmpMetadata(target.FilePath, out var xmpTags, out int xmpRating);
-                await MediaFileHealthService.RemuxFragmentedMp4Async(target.FilePath, preserveTimestamp);
-                if (xmpTags.Length > 0)
-                {
-                    _metadataService.WriteTags(target.FilePath, xmpTags, preserveTimestamp);
-                }
-                if (xmpRating > 0)
-                {
-                    _metadataService.WriteRating(target.FilePath, xmpRating, preserveTimestamp);
-                }
+                await RemuxWithMetadataAsync(target.FilePath, preserveTimestamp);
                 target.SetFileIssue(MediaFileIssue.None, null);
                 _database.UpdateFileIssue(target.FilePath, MediaFileIssue.None, null);
                 converted++;
@@ -1432,15 +1422,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return (converted, failures);
     }
 
+    private Task RemuxWithMetadataAsync(string filePath, bool preserveTimestamp)
+    {
+        return Task.Run(async () =>
+        {
+            await MediaFileHealthService.RemuxFragmentedMp4Async(filePath, preserveTimestamp,
+                prepareReplacement: stagedPath =>
+                {
+                    var nativeXmp = new NativeXmpMetadataService();
+                    nativeXmp.TryReadXmpMetadata(filePath, out var tags, out int rating);
+                    if (tags.Length > 0) _metadataService.WriteTags(stagedPath, tags, preserveDateModified: false);
+                    if (rating > 0) _metadataService.WriteRating(stagedPath, rating, preserveDateModified: false);
+                    if (tags.Length == 0 && rating <= 0) return;
+                    var verified = _metadataService.ReadMetadata(stagedPath, isCloudOnly: false);
+                    if (!tags.All(tag => verified.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) ||
+                        (rating > 0 && rating != verified.Rating))
+                    {
+                        throw new IOException("The repaired video did not preserve the original tags or rating.");
+                    }
+                });
+        });
+    }
+
     public async Task<(int FixedCount, List<(string FilePath, string Error)> Failures)> FixFileIssuesAsync(
         IReadOnlyList<MediaItemViewModel> targets)
     {
         int fixedCount = 0;
         var failures = new List<(string FilePath, string Error)>();
         bool preserveTimestamp = Settings.PreserveDateModified;
-        var removedPaths = new List<string>();
-        var nativeXmp = new NativeXmpMetadataService();
-
         foreach (var target in targets)
         {
             try
@@ -1449,16 +1458,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     case MediaFileIssue.FragmentedMp4:
                         _watcher.SuppressPathBriefly(target.FilePath);
-                        nativeXmp.TryReadXmpMetadata(target.FilePath, out var xmpTags, out int xmpRating);
-                        await MediaFileHealthService.RemuxFragmentedMp4Async(target.FilePath, preserveTimestamp);
-                        if (xmpTags.Length > 0)
-                        {
-                            _metadataService.WriteTags(target.FilePath, xmpTags, preserveTimestamp);
-                        }
-                        if (xmpRating > 0)
-                        {
-                            _metadataService.WriteRating(target.FilePath, xmpRating, preserveTimestamp);
-                        }
+                        await RemuxWithMetadataAsync(target.FilePath, preserveTimestamp);
                         target.SetFileIssue(MediaFileIssue.None, null);
                         _database.UpdateFileIssue(target.FilePath, MediaFileIssue.None, null);
                         fixedCount++;
@@ -1473,9 +1473,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                         break;
 
                     case MediaFileIssue.WrongExtension:
-                        _watcher.SuppressPathBriefly(target.FilePath);
-                        await Task.Run(() => MediaFileHealthService.RenameWrongExtension(target.FilePath));
-                        removedPaths.Add(target.FilePath);
+                        await Task.Run(() => _fileOperations.RepairWrongExtension(target.FilePath));
                         fixedCount++;
                         break;
                 }
@@ -1484,11 +1482,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 failures.Add((target.FilePath, ex.Message));
             }
-        }
-
-        if (removedPaths.Count > 0)
-        {
-            _database.DeleteMediaByPaths(removedPaths);
         }
 
         if (fixedCount > 0)
@@ -1777,7 +1770,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void DeleteFilesToRecycleBin(IReadOnlyList<MediaItemViewModel> targets)
     {
-        if (targets.Count == 0) return;
+        if (targets.Count == 0 || IsWriting) return;
         FileHandlesReleaseRequested?.Invoke();
 
         try
@@ -1788,17 +1781,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (!string.IsNullOrEmpty(dir)) _watcher.SuppressFolderBriefly(dir);
             }
             var snapshots = targets.Select(t => t.Model).ToList();
-            var records = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
-            RefreshAllViews();
-            if (records.Count > 0)
+            var result = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
+            if (result.RemovedCount > 0)
             {
-                string unit = records.Count == 1 ? Strings.WordFileSingular : Strings.WordFilePlural;
-                string deleteDescription = $"delete {records.Count} {unit}";
-                _undoTimeline.Push(new DeleteUndoEntry(records, deleteDescription));
                 _redoTimeline.Clear();
-                UpdateUndoRedoState();
+                _editService.DiscardRedoHistory();
+            }
+            if (result.Undoable.Count > 0)
+            {
+                string undoUnit = result.Undoable.Count == 1 ? Strings.WordFileSingular : Strings.WordFilePlural;
+                _undoTimeline.Push(new DeleteUndoEntry(result.Undoable, $"delete {result.Undoable.Count} {undoUnit}"));
+            }
+            UpdateUndoRedoState();
+            RefreshAllViews();
 
-                string movedText = Strings.Format(Strings.StatusMovedToRecycleBinFormat, records.Count, unit);
+            if (result.Failures.Count > 0)
+            {
+                StatusMessage = Strings.Format(Strings.StatusDeleteFailedFormat, result.Failures[0]);
+            }
+            else if (result.RemovedCount > 0)
+            {
+                string unit = result.RemovedCount == 1 ? Strings.WordFileSingular : Strings.WordFilePlural;
+                string movedText = Strings.Format(Strings.StatusMovedToRecycleBinFormat, result.RemovedCount, unit);
                 StatusMessage = Strings.Format(Strings.StatusPostEditUndoHintFormat, movedText);
             }
         }
@@ -1823,6 +1827,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_undoTimeline.Count == 0 || IsWriting) return;
 
         var entry = _undoTimeline.Pop();
+        bool historyUpdated = false;
         IsWriting = true;
         FileHandlesReleaseRequested?.Invoke();
         try
@@ -1834,17 +1839,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     string? dir = Path.GetDirectoryName(record.Snapshot.FilePath);
                     if (!string.IsNullOrEmpty(dir)) _watcher.SuppressFolderBriefly(dir);
                 }
-                int restored = _fileOperations.RestoreFromRecycleBin(deleteEntry.Records);
-                if (restored > 0)
+                var restore = _fileOperations.RestoreFromRecycleBin(deleteEntry.Records);
+                if (restore.Pending.Count > 0) _undoTimeline.Push(deleteEntry with { Records = restore.Pending });
+                historyUpdated = true;
+                if (restore.Restored.Count > 0)
                 {
-                    _redoTimeline.Push(deleteEntry);
+                    _redoTimeline.Push(new DeleteRedoEntry(restore.Restored, deleteEntry.Description));
                     RefreshAllViews();
-                    StatusMessage = Strings.Format(Strings.StatusUndidFormat, deleteEntry.Description);
                 }
-                else
-                {
-                    _undoTimeline.Push(deleteEntry);
-                }
+                StatusMessage = restore.Failures.Count > 0
+                    ? restore.Failures[0]
+                    : Strings.Format(Strings.StatusUndidFormat, deleteEntry.Description);
                 UpdateUndoRedoState();
                 return;
             }
@@ -1857,27 +1862,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             var label = _editService.NextUndoDescription ?? Strings.StatusLastChangeFallback;
             var result = await _editService.UndoAsync();
-            if (result.SucceededCount > 0)
-            {
-                _redoTimeline.Push(entry);
-            }
-            else
-            {
-                _undoTimeline.Push(entry);
-            }
+            if (result.SucceededCount > 0) _redoTimeline.Push(entry);
+            if (result.HasPendingHistory) _undoTimeline.Push(entry);
+            historyUpdated = true;
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusUndidFormat, label), recordMetadataUndo: false);
         }
         catch (Exception ex)
         {
-            if (entry is DeleteUndoEntry)
-            {
-                StatusMessage = ex.Message;
-            }
-            else
-            {
-                _undoTimeline.Push(entry);
-                StatusMessage = ex.Message;
-            }
+            if (!historyUpdated) _undoTimeline.Push(entry);
+            StatusMessage = ex.Message;
             UpdateUndoRedoState();
         }
         finally
@@ -1891,30 +1884,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_redoTimeline.Count == 0 || IsWriting) return;
 
         var entry = _redoTimeline.Pop();
+        bool historyUpdated = false;
         IsWriting = true;
         FileHandlesReleaseRequested?.Invoke();
         try
         {
-            if (entry is DeleteUndoEntry deleteEntry)
+            if (entry is DeleteRedoEntry deleteEntry)
             {
-                foreach (var record in deleteEntry.Records)
+                var deleted = _fileOperations.RedoRecycle(deleteEntry.Records);
+                if (deleted.Undoable.Count > 0)
                 {
-                    string? dir = Path.GetDirectoryName(record.Snapshot.FilePath);
-                    if (!string.IsNullOrEmpty(dir)) _watcher.SuppressFolderBriefly(dir);
+                    _undoTimeline.Push(new DeleteUndoEntry(deleted.Undoable, deleteEntry.Description));
                 }
-                var snapshots = deleteEntry.Records.Select(record => record.Snapshot).ToList();
-                var freshRecords = _fileOperations.DeleteToRecycleBinWithRecords(snapshots);
-                if (freshRecords.Count > 0)
-                {
-                    var updatedEntry = deleteEntry with { Records = freshRecords };
-                    _undoTimeline.Push(updatedEntry);
-                    RefreshAllViews();
-                    StatusMessage = Strings.Format(Strings.StatusRedidFormat, deleteEntry.Description);
-                }
-                else
-                {
-                    _redoTimeline.Push(deleteEntry);
-                }
+                historyUpdated = true;
+                if (deleted.RemovedCount > 0) RefreshAllViews();
+                StatusMessage = deleted.Failures.Count > 0
+                    ? deleted.Failures[0]
+                    : Strings.Format(Strings.StatusRedidFormat, deleteEntry.Description);
                 UpdateUndoRedoState();
                 return;
             }
@@ -1927,19 +1913,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             var label = _editService.NextRedoDescription ?? Strings.StatusChangeFallback;
             var result = await _editService.RedoAsync();
-            if (result.SucceededCount > 0)
-            {
-                _undoTimeline.Push(entry);
-            }
-            else
-            {
-                _redoTimeline.Push(entry);
-            }
+            if (result.SucceededCount > 0) _undoTimeline.Push(entry);
+            if (result.HasPendingHistory) _redoTimeline.Push(entry);
+            historyUpdated = true;
             ApplyPostEditRefresh(result, Strings.Format(Strings.StatusRedidFormat, label), recordMetadataUndo: false);
         }
         catch (Exception ex)
         {
-            _redoTimeline.Push(entry);
+            if (!historyUpdated) _redoTimeline.Push(entry);
             StatusMessage = ex.Message;
             UpdateUndoRedoState();
         }
@@ -2084,7 +2065,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private abstract record UndoTimelineEntry;
     private sealed record MetadataUndoEntry : UndoTimelineEntry;
-    private sealed record DeleteUndoEntry(List<RecycledFileRecord> Records, string Description) : UndoTimelineEntry;
+    private sealed record DeleteUndoEntry(IReadOnlyList<RecycledFileRecord> Records, string Description) : UndoTimelineEntry;
+    private sealed record DeleteRedoEntry(IReadOnlyList<RestoredFileRecord> Records, string Description) : UndoTimelineEntry;
 
     /// <summary>Asks for the settings to be written once things have been quiet for a moment (see <c>SettingsSaveDebounceMilliseconds</c>).</summary>
     private void ScheduleSettingsSave()
@@ -2266,6 +2248,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ApplyPostEditRefresh(TagWriteResult result, string successText, bool recordMetadataUndo = true, bool gridAlreadyRefreshed = false)
     {
+        if (recordMetadataUndo && result.SucceededCount > 0)
+        {
+            _undoTimeline.Push(new MetadataUndoEntry());
+            _redoTimeline.Clear();
+        }
         // 1. Update sidebar counts & summaries without rebuilding MediaItems (prevents full-grid flash)
         var (total, untagged) = _database.GetLibraryCounts();
         TotalMediaCount = total;
@@ -2373,11 +2360,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             UpdateSelection(SelectedMediaItems.ToList());
         }
-        }
-        if (recordMetadataUndo && result.SucceededCount > 0)
-        {
-            _undoTimeline.Push(new MetadataUndoEntry());
-            _redoTimeline.Clear();
         }
         UpdateUndoRedoState();
         RefreshLightboxPosition();   // an edit can reorder or remove items, which moves the lightbox item within its list
@@ -2650,7 +2632,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ? (_undoTimeline.Peek() is DeleteUndoEntry deleteUndo ? deleteUndo.Description : _editService.NextUndoDescription)
             : null;
         string? redoDesc = _redoTimeline.Count > 0
-            ? (_redoTimeline.Peek() is DeleteUndoEntry deleteRedo ? deleteRedo.Description : _editService.NextRedoDescription)
+            ? (_redoTimeline.Peek() is DeleteRedoEntry deleteRedo ? deleteRedo.Description : _editService.NextRedoDescription)
             : null;
 
         UndoTooltip = undoDesc is not null ? Strings.Format(Strings.TooltipUndoWithDescriptionFormat, undoDesc) : Strings.TooltipUndo;
