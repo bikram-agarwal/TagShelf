@@ -121,6 +121,26 @@ public sealed class LibraryDatabase : IDisposable
                     Key TEXT PRIMARY KEY,
                     Value TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS PhotoHashes (
+                    FilePath TEXT PRIMARY KEY COLLATE NOCASE,
+                    FileSizeBytes INTEGER NOT NULL,
+                    LastWriteTimeUtcTicks INTEGER NOT NULL,
+                    Width INTEGER NOT NULL,
+                    Height INTEGER NOT NULL,
+                    ImageHash INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS CompareMetadataCache (
+                    FilePath TEXT PRIMARY KEY COLLATE NOCASE,
+                    FileSizeBytes INTEGER NOT NULL,
+                    LastWriteTimeUtcTicks INTEGER NOT NULL,
+                    IsCloudOnly INTEGER NOT NULL,
+                    Width INTEGER NOT NULL,
+                    Height INTEGER NOT NULL,
+                    Rating INTEGER NOT NULL,
+                    TagsDelimited TEXT NOT NULL
+                );
                 """;
             command.ExecuteNonQuery();
 
@@ -322,6 +342,9 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.VerboseLogging):
                     if (bool.TryParse(value, out var verboseLogging)) settings.VerboseLogging = verboseLogging;
                     break;
+                case nameof(AppSettings.CompareFolderHistory):
+                    settings.CompareFolderHistory = value;
+                    break;
             }
         }
         return settings;
@@ -375,6 +398,170 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.KindFilterIndex), settings.KindFilterIndex.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.CustomExifToolPath), settings.CustomExifToolPath ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.VerboseLogging), settings.VerboseLogging.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.CompareFolderHistory), settings.CompareFolderHistory ?? string.Empty);
+            transaction.Commit();
+        }
+    }
+
+    public Dictionary<string, CachedPhotoHash> LoadPhotoHashes()
+    {
+        var result = new Dictionary<string, CachedPhotoHash>(StringComparer.OrdinalIgnoreCase);
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT FilePath, FileSizeBytes, LastWriteTimeUtcTicks, Width, Height, ImageHash FROM PhotoHashes;";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            string filePath = reader.GetString(0);
+            result[filePath] = new CachedPhotoHash(
+                filePath,
+                reader.GetInt64(1),
+                reader.GetInt64(2),
+                reader.GetInt32(3),
+                reader.GetInt32(4),
+                unchecked((ulong)reader.GetInt64(5)));
+        }
+        return result;
+    }
+
+    public void UpsertPhotoHashes(IReadOnlyList<CachedPhotoHash> entries)
+    {
+        if (entries.Count == 0) return;
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO PhotoHashes(FilePath, FileSizeBytes, LastWriteTimeUtcTicks, Width, Height, ImageHash)
+                VALUES($p, $s, $t, $w, $h, $hash)
+                ON CONFLICT(FilePath) DO UPDATE SET
+                    FileSizeBytes = excluded.FileSizeBytes,
+                    LastWriteTimeUtcTicks = excluded.LastWriteTimeUtcTicks,
+                    Width = excluded.Width,
+                    Height = excluded.Height,
+                    ImageHash = excluded.ImageHash;
+                """;
+
+            var pPath = command.Parameters.Add("$p", SqliteType.Text);
+            var pSize = command.Parameters.Add("$s", SqliteType.Integer);
+            var pTicks = command.Parameters.Add("$t", SqliteType.Integer);
+            var pWidth = command.Parameters.Add("$w", SqliteType.Integer);
+            var pHeight = command.Parameters.Add("$h", SqliteType.Integer);
+            var pHash = command.Parameters.Add("$hash", SqliteType.Integer);
+
+            foreach (var entry in entries)
+            {
+                pPath.Value = entry.FilePath;
+                pSize.Value = entry.FileSizeBytes;
+                pTicks.Value = entry.LastWriteTimeUtcTicks;
+                pWidth.Value = entry.Width;
+                pHeight.Value = entry.Height;
+                pHash.Value = unchecked((long)entry.ImageHash);
+                command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+    }
+
+    public Dictionary<string, CachedCompareMetadata> LoadCompareMetadataCache()
+    {
+        var result = new Dictionary<string, CachedCompareMetadata>(StringComparer.OrdinalIgnoreCase);
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT FilePath, FileSizeBytes, LastWriteTimeUtcTicks, IsCloudOnly, Width, Height, Rating, TagsDelimited FROM CompareMetadataCache;";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            string filePath = reader.GetString(0);
+            string tagsRaw = reader.GetString(7);
+            IReadOnlyList<string> tags = string.IsNullOrEmpty(tagsRaw)
+                ? []
+                : tagsRaw.Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+
+            result[filePath] = new CachedCompareMetadata(
+                filePath,
+                reader.GetInt64(1),
+                reader.GetInt64(2),
+                reader.GetInt32(3) != 0,
+                reader.GetInt32(4),
+                reader.GetInt32(5),
+                reader.GetInt32(6),
+                tags);
+        }
+        return result;
+    }
+
+    public void UpsertCompareMetadataCache(IReadOnlyList<CachedCompareMetadata> entries)
+    {
+        if (entries.Count == 0) return;
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO CompareMetadataCache(FilePath, FileSizeBytes, LastWriteTimeUtcTicks, IsCloudOnly, Width, Height, Rating, TagsDelimited)
+                VALUES($p, $s, $t, $c, $w, $h, $r, $tags)
+                ON CONFLICT(FilePath) DO UPDATE SET
+                    FileSizeBytes = excluded.FileSizeBytes,
+                    LastWriteTimeUtcTicks = excluded.LastWriteTimeUtcTicks,
+                    IsCloudOnly = excluded.IsCloudOnly,
+                    Width = excluded.Width,
+                    Height = excluded.Height,
+                    Rating = excluded.Rating,
+                    TagsDelimited = excluded.TagsDelimited;
+                """;
+
+            var pPath = command.Parameters.Add("$p", SqliteType.Text);
+            var pSize = command.Parameters.Add("$s", SqliteType.Integer);
+            var pTicks = command.Parameters.Add("$t", SqliteType.Integer);
+            var pCloud = command.Parameters.Add("$c", SqliteType.Integer);
+            var pWidth = command.Parameters.Add("$w", SqliteType.Integer);
+            var pHeight = command.Parameters.Add("$h", SqliteType.Integer);
+            var pRating = command.Parameters.Add("$r", SqliteType.Integer);
+            var pTags = command.Parameters.Add("$tags", SqliteType.Text);
+
+            foreach (var entry in entries)
+            {
+                pPath.Value = entry.FilePath;
+                pSize.Value = entry.FileSizeBytes;
+                pTicks.Value = entry.LastWriteTimeUtcTicks;
+                pCloud.Value = entry.IsCloudOnly ? 1 : 0;
+                pWidth.Value = entry.Width;
+                pHeight.Value = entry.Height;
+                pRating.Value = entry.Rating;
+                pTags.Value = entry.Tags.Count == 0 ? string.Empty : string.Join('\u001F', entry.Tags);
+                command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+    }
+
+    public void DeleteCompareMetadataCache(IReadOnlyList<string> filePaths)
+    {
+        if (filePaths.Count == 0) return;
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM CompareMetadataCache WHERE FilePath = $p;";
+            var pPath = command.Parameters.Add("$p", SqliteType.Text);
+            foreach (var path in filePaths)
+            {
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                pPath.Value = Path.GetFullPath(path);
+                command.ExecuteNonQuery();
+            }
             transaction.Commit();
         }
     }
@@ -751,9 +938,17 @@ public sealed class LibraryDatabase : IDisposable
             var ratingValue = updateRating.Parameters.Add("$rating", SqliteType.Integer);
             var ratingId = updateRating.Parameters.Add("$id", SqliteType.Integer);
 
+            using var deleteCompareCache = connection.CreateCommand();
+            deleteCompareCache.Transaction = transaction;
+            deleteCompareCache.CommandText = "DELETE FROM CompareMetadataCache WHERE FilePath = $path;";
+            var compareCachePath = deleteCompareCache.Parameters.Add("$path", SqliteType.Text);
+
             bool tagsChanged = false;
             foreach (var edit in edits)
             {
+                compareCachePath.Value = edit.FilePath;
+                deleteCompareCache.ExecuteNonQuery();
+
                 findPath.Value = edit.FilePath;
                 var found = find.ExecuteScalar();
                 if (found is null) continue;

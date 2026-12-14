@@ -99,7 +99,28 @@ public sealed class AppSettings
     public int KindFilterIndex { get; set; } = 0; // 0=All types, 1=Photos, 2=Videos
     public string? CustomExifToolPath { get; set; }
     public bool VerboseLogging { get; set; } = false;
+    public string CompareFolderHistory { get; set; } = string.Empty;
 }
+
+public sealed record CompareFolderPair(string SourceFolder, string DestinationFolder);
+
+public readonly record struct CachedPhotoHash(
+    string FilePath,
+    long FileSizeBytes,
+    long LastWriteTimeUtcTicks,
+    int Width,
+    int Height,
+    ulong ImageHash);
+
+public sealed record CachedCompareMetadata(
+    string FilePath,
+    long FileSizeBytes,
+    long LastWriteTimeUtcTicks,
+    bool IsCloudOnly,
+    int Width,
+    int Height,
+    int Rating,
+    IReadOnlyList<string> Tags);
 
 public sealed record DiagnosticLibraryStats(
     int RootFolderCount,

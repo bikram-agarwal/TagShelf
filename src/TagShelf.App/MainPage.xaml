@@ -799,6 +799,32 @@
                                 </ListView>
                             </StackPanel>
                         </Border>
+
+                        <!-- COMPARE FOLDERS -->
+                        <Button Click="OpenCompareWindow_Click"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="10,8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8AB;" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=SidebarCompareFolders}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- FIND PHOTO -->
+                        <Button Click="OpenPhotoFinderWindow_Click"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="10,8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE721;" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=PhotoFinderSidebarButton}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </ScrollViewer>
                 </Grid>

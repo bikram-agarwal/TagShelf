@@ -47,6 +47,9 @@
             <converters:IntGreaterThanZeroToVisibilityConverter x:Key="CountToVisibility" />
             <converters:BoolToSelectedBackgroundConverter x:Key="SelectedRowBackground" />
             <converters:BoolToSelectedForegroundConverter x:Key="SelectedRowForeground" />
+            <converters:DiffHighlightBackgroundConverter x:Key="DiffTagBackground" UseSubtleWhenFalse="True" />
+            <converters:DiffHighlightBackgroundConverter x:Key="DiffRatingBackground" UseSubtleWhenFalse="False" />
+            <converters:DiffHighlightBorderBrushConverter x:Key="DiffHighlightBorder" />
             <SolidColorBrush x:Key="FocusVisualPrimaryBrush" Color="Transparent" />
             <SolidColorBrush x:Key="FocusVisualSecondaryBrush" Color="Transparent" />
             <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />

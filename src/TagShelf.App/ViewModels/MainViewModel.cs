@@ -3780,6 +3780,134 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         });
     }
 
+    public IMetadataService MetadataService => _metadataService;
+    public LibraryDatabase Database => _database;
+
+    public IReadOnlyList<CompareFolderPair> GetCompareHistory()
+    {
+        if (string.IsNullOrWhiteSpace(Settings.CompareFolderHistory)) return [];
+
+        var pairs = new List<CompareFolderPair>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Settings.CompareFolderHistory.Split('\u001E', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = entry.Split('\u001F');
+            if (parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]))
+            {
+                string srcKey = CanonicalizeComparePool(parts[0]);
+                string dstKey = CanonicalizeComparePool(parts[1]);
+                if (seen.Add($"{srcKey}\u001F{dstKey}"))
+                {
+                    pairs.Add(new CompareFolderPair(srcKey, dstKey));
+                }
+            }
+        }
+        return pairs;
+    }
+
+    public void AddCompareHistory(string sourceFolder, string destinationFolder)
+    {
+        if (string.IsNullOrWhiteSpace(sourceFolder) || string.IsNullOrWhiteSpace(destinationFolder)) return;
+
+        string canonicalSrc = CanonicalizeComparePool(sourceFolder);
+        string canonicalDst = CanonicalizeComparePool(destinationFolder);
+        if (string.IsNullOrEmpty(canonicalSrc) || string.IsNullOrEmpty(canonicalDst)) return;
+
+        var existing = GetCompareHistory()
+            .Where(p => !(string.Equals(p.SourceFolder, canonicalSrc, StringComparison.OrdinalIgnoreCase) &&
+                          string.Equals(p.DestinationFolder, canonicalDst, StringComparison.OrdinalIgnoreCase)))
+            .Take(14)
+            .ToList();
+
+        existing.Insert(0, new CompareFolderPair(canonicalSrc, canonicalDst));
+        Settings.CompareFolderHistory = string.Join('\u001E', existing.Select(p => $"{p.SourceFolder}\u001F{p.DestinationFolder}"));
+        _database.SaveSettings(Settings);
+    }
+
+    private static string CanonicalizeComparePool(string rawPool)
+    {
+        var normalized = rawPool
+            .Split('|', StringSplitOptions.RemoveEmptyEntries)
+            .Select(p =>
+            {
+                string trimmed = p.Trim();
+                try
+                {
+                    string full = Path.GetFullPath(trimmed);
+                    string root = Path.GetPathRoot(full) ?? string.Empty;
+                    return full.Length > root.Length
+                        ? full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        : full;
+                }
+                catch
+                {
+                    return trimmed;
+                }
+            })
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase);
+
+        return string.Join("|", normalized);
+    }
+
+    public void RemoveCompareHistory(CompareFolderPair pair)
+    {
+        string canonicalSrc = CanonicalizeComparePool(pair.SourceFolder);
+        string canonicalDst = CanonicalizeComparePool(pair.DestinationFolder);
+        var remaining = GetCompareHistory()
+            .Where(p => !(string.Equals(p.SourceFolder, canonicalSrc, StringComparison.OrdinalIgnoreCase) &&
+                          string.Equals(p.DestinationFolder, canonicalDst, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        Settings.CompareFolderHistory = remaining.Count == 0
+            ? string.Empty
+            : string.Join('\u001E', remaining.Select(p => $"{p.SourceFolder}\u001F{p.DestinationFolder}"));
+        _database.SaveSettings(Settings);
+    }
+
+    public void ClearCompareHistory()
+    {
+        if (string.IsNullOrEmpty(Settings.CompareFolderHistory)) return;
+        Settings.CompareFolderHistory = string.Empty;
+        _database.SaveSettings(Settings);
+    }
+
+    public void SyncComparedFilesInLibrary(IReadOnlyList<string> overwrittenFilePaths)
+    {
+        if (overwrittenFilePaths.Count == 0) return;
+
+        _ = Task.Run(() =>
+        {
+            var roots = _database.GetRootFolders();
+            if (roots.Count == 0) return;
+
+            bool anySynced = false;
+            foreach (var filePath in overwrittenFilePaths)
+            {
+                var root = roots.FirstOrDefault(r => PathNormalizer.IsSameOrInside(r.FolderPath, filePath));
+                if (root is null) continue;
+
+                _watcher.SuppressPathBriefly(filePath);
+                try
+                {
+                    _scanner.ScanSingleFile(root.Id, filePath);
+                    anySynced = true;
+                }
+                catch
+                {
+                    // Skip files that are temporarily locked.
+                }
+            }
+
+            if (anySynced)
+            {
+                _thumbnailService.ClearCache();
+                _dispatcher.TryEnqueue(RefreshAllViews);
+            }
+        });
+    }
+
     private static string FormatCombinedFileSize(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";

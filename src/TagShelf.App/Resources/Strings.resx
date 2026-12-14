@@ -1274,4 +1274,179 @@ Open Microsoft's official download page now?</value>
   <data name="DragBatchActionAddTagFormat" xml:space="preserve">
     <value>add tag '{0}'</value>
   </data>
+
+  <!-- Folder Compare -->
+  <data name="SidebarCompareFolders" xml:space="preserve">
+    <value>Compare Folders</value>
+  </data>
+  <data name="CompareWindowTitle" xml:space="preserve">
+    <value>Compare Folders — TagShelf</value>
+  </data>
+  <data name="CompareSourceLabel" xml:space="preserve">
+    <value>Source folder</value>
+  </data>
+  <data name="CompareDestinationLabel" xml:space="preserve">
+    <value>Destination folder</value>
+  </data>
+  <data name="CompareBrowseButton" xml:space="preserve">
+    <value>Browse…</value>
+  </data>
+  <data name="CompareSwapTooltip" xml:space="preserve">
+    <value>Swap source and destination</value>
+  </data>
+  <data name="CompareRunButton" xml:space="preserve">
+    <value>Compare</value>
+  </data>
+  <data name="CompareFolderPlaceholder" xml:space="preserve">
+    <value>Select a folder…</value>
+  </data>
+  <data name="CompareSectionDifferencesFormat" xml:space="preserve">
+    <value>Differences ({0:N0})</value>
+  </data>
+  <data name="CompareSectionAmbiguousFormat" xml:space="preserve">
+    <value>Multiple Matches ({0:N0})</value>
+  </data>
+  <data name="CompareSectionSameFormat" xml:space="preserve">
+    <value>Same ({0:N0})</value>
+  </data>
+  <data name="CompareSectionNotFoundFormat" xml:space="preserve">
+    <value>Missing in Source ({0:N0})</value>
+  </data>
+  <data name="CompareCopySourceToDest" xml:space="preserve">
+    <value>Source → Dest</value>
+  </data>
+  <data name="CompareCopyDestToSource" xml:space="preserve">
+    <value>Dest → Source</value>
+  </data>
+  <data name="CompareCopyAllSourceToDest" xml:space="preserve">
+    <value>Copy all Source → Dest</value>
+  </data>
+  <data name="CompareCopyAllDestToSource" xml:space="preserve">
+    <value>Copy all Dest → Source</value>
+  </data>
+  <data name="CompareConfirmBulkTitle" xml:space="preserve">
+    <value>Overwrite files?</value>
+  </data>
+  <data name="CompareConfirmBulkSourceToDestFormat" xml:space="preserve">
+    <value>This will overwrite {0:N0} file(s) in the destination folder with the matching files from the source folder.</value>
+  </data>
+  <data name="CompareConfirmBulkDestToSourceFormat" xml:space="preserve">
+    <value>This will overwrite {0:N0} file(s) in the source folder with the matching files from the destination folder.</value>
+  </data>
+  <data name="CompareOverwriteButton" xml:space="preserve">
+    <value>Overwrite</value>
+  </data>
+  <data name="CompareCloudWarningFormat" xml:space="preserve">
+    <value>{0:N0} cloud-only OneDrive file(s) were skipped for full metadata reads to avoid downloading them.</value>
+  </data>
+  <data name="CompareAmbiguousWarningFormat" xml:space="preserve">
+    <value>{0:N0} destination file(s) matched multiple files with the same name in source subfolders.</value>
+  </data>
+  <data name="CompareAmbiguousBadgeFormat" xml:space="preserve">
+    <value>{0} matches in source</value>
+  </data>
+  <data name="CompareNoTags" xml:space="preserve">
+    <value>No tags</value>
+  </data>
+  <data name="CompareUnrated" xml:space="preserve">
+    <value>Unrated</value>
+  </data>
+  <data name="CompareEmptyState" xml:space="preserve">
+    <value>Choose a source and destination folder above, then click Compare.</value>
+  </data>
+  <data name="CompareOpenFileTooltip" xml:space="preserve">
+    <value>Open file in default app</value>
+  </data>
+  <data name="ComparePropertiesTooltip" xml:space="preserve">
+    <value>Properties</value>
+  </data>
+  <data name="CompareHistoryTooltip" xml:space="preserve">
+    <value>Recent folder pairs</value>
+  </data>
+  <data name="CompareHistoryEmpty" xml:space="preserve">
+    <value>No recent folder pairs</value>
+  </data>
+  <data name="CompareHistoryClear" xml:space="preserve">
+    <value>Clear history</value>
+  </data>
+  <data name="CompareNotFoundSearchRootPlaceholder" xml:space="preserve">
+    <value>Search root folder…</value>
+  </data>
+  <data name="CompareFindButton" xml:space="preserve">
+    <value>Find</value>
+  </data>
+  <data name="CompareFindOverrideFolderTooltip" xml:space="preserve">
+    <value>Override search folder for this file</value>
+  </data>
+  <data name="CompareSectionFoundElsewhereFormat" xml:space="preserve">
+    <value>Found Elsewhere ({0:N0})</value>
+  </data>
+  <data name="CompareFindDialogTitleFormat" xml:space="preserve">
+    <value>Find matches for {0}</value>
+  </data>
+  <data name="CompareFindSelectMatch" xml:space="preserve">
+    <value>Move to Found in Different Location</value>
+  </data>
+  <data name="CompareFindNoMatchesFormat" xml:space="preserve">
+    <value>No matching photos found under {0}.</value>
+  </data>
+  <data name="CompareFindSearchingFormat" xml:space="preserve">
+    <value>Searching {0}…</value>
+  </data>
+
+  <!-- Photo Finder -->
+  <data name="PhotoFinderSidebarButton" xml:space="preserve">
+    <value>Find Photo</value>
+  </data>
+  <data name="PhotoFinderWindowTitle" xml:space="preserve">
+    <value>Find Photo — TagShelf</value>
+  </data>
+  <data name="PhotoFinderTargetLabel" xml:space="preserve">
+    <value>Photo to find</value>
+  </data>
+  <data name="PhotoFinderRootLabel" xml:space="preserve">
+    <value>Search root folder</value>
+  </data>
+  <data name="PhotoFinderPickPhotoButton" xml:space="preserve">
+    <value>Browse…</value>
+  </data>
+  <data name="PhotoFinderSearchButton" xml:space="preserve">
+    <value>Find</value>
+  </data>
+  <data name="PhotoFinderEmptyState" xml:space="preserve">
+    <value>Choose a photo and a root folder above, then click Find.</value>
+  </data>
+  <data name="PhotoFinderOpenInExplorerTooltip" xml:space="preserve">
+    <value>Show in Explorer</value>
+  </data>
+  <data name="CompareFindAllButton" xml:space="preserve">
+    <value>Find All</value>
+  </data>
+  <data name="CompareFindSelectedButton" xml:space="preserve">
+    <value>Find selected</value>
+  </data>
+  <data name="CompareAddFolderButton" xml:space="preserve">
+    <value>Add folder…</value>
+  </data>
+  <data name="PhotoFinderAddPhotosButton" xml:space="preserve">
+    <value>Add photos…</value>
+  </data>
+  <data name="PhotoFinderClearButton" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="CompareCopyToSourceButton" xml:space="preserve">
+    <value>Copy to source</value>
+  </data>
+  <data name="CompareMoveToSourceButton" xml:space="preserve">
+    <value>Move to source</value>
+  </data>
+  <data name="CompareDeleteConfirmTitle" xml:space="preserve">
+    <value>Move to Recycle Bin?</value>
+  </data>
+  <data name="CompareDeleteConfirmMessageFormat" xml:space="preserve">
+    <value>Are you sure you want to move '{0}' to the Recycle Bin?</value>
+  </data>
+  <data name="CompareRenameDialogTitle" xml:space="preserve">
+    <value>Rename file</value>
+  </data>
 </root>

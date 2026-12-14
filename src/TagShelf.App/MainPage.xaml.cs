@@ -67,6 +67,8 @@ public sealed partial class MainPage : Page
     private bool _suppressNextClipboardChangeClear;
 
     private Window? _hostWindow;
+    private CompareWindow? _compareWindow;
+    private PhotoFinderWindow? _photoFinderWindow;
     private IntPtr _cursorModuleHandle;
     private InputCursor? _grabCursor;
     private InputCursor? _grabbingCursor;
@@ -10556,6 +10558,45 @@ public sealed partial class MainPage : Page
             // No default browser configured, or the shell refused: report it instead of ending the app.
             ShowStatusToast(Strings.Format(Strings.StatusOpenLinkErrorFormat, ex.Message));
         }
+    }
+
+    private void OpenCompareWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_compareWindow is not null)
+        {
+            _compareWindow.Activate();
+            return;
+        }
+
+        _compareWindow = new CompareWindow(
+            ViewModel.MetadataService,
+            ViewModel.Database,
+            ViewModel.SyncComparedFilesInLibrary,
+            ViewModel.GetCompareHistory,
+            ViewModel.AddCompareHistory,
+            ViewModel.RemoveCompareHistory,
+            ViewModel.ClearCompareHistory,
+            ViewModel.Settings.AppTheme,
+            ViewModel.Settings.BackdropMode);
+        _compareWindow.Closed += (_, _) => _compareWindow = null;
+        _compareWindow.Activate();
+    }
+
+    private void OpenPhotoFinderWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_photoFinderWindow is not null)
+        {
+            _photoFinderWindow.Activate();
+            return;
+        }
+
+        _photoFinderWindow = new PhotoFinderWindow(
+            ViewModel.MetadataService,
+            ViewModel.Database,
+            ViewModel.Settings.AppTheme,
+            ViewModel.Settings.BackdropMode);
+        _photoFinderWindow.Closed += (_, _) => _photoFinderWindow = null;
+        _photoFinderWindow.Activate();
     }
 
     private async Task<string?> PickFolderAsync()

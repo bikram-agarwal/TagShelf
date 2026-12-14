@@ -151,3 +151,50 @@ public sealed class BoolToSelectedForegroundConverter : IValueConverter
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>
         throw new NotSupportedException();
 }
+
+public sealed class DiffHighlightBackgroundConverter : IValueConverter
+{
+    public bool UseSubtleWhenFalse { get; set; }
+
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        if (value is bool isHighlighted && isHighlighted)
+        {
+            if (ThemeBrushHelper.Resolve("AccentFillColorDefaultBrush") is SolidColorBrush accentBrush)
+            {
+                var c = accentBrush.Color;
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(38, c.R, c.G, c.B)); // ~15% accent tint
+            }
+            return new SolidColorBrush(Windows.UI.Color.FromArgb(38, 0, 120, 212));
+        }
+
+        if (UseSubtleWhenFalse && ThemeBrushHelper.Resolve("SubtleFillColorSecondaryBrush") is { } subtle)
+        {
+            return subtle;
+        }
+        return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
+public sealed class DiffHighlightBorderBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        if (value is bool isHighlighted && isHighlighted)
+        {
+            if (ThemeBrushHelper.Resolve("AccentFillColorDefaultBrush") is SolidColorBrush accentBrush)
+            {
+                var c = accentBrush.Color;
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(145, c.R, c.G, c.B));
+            }
+            return new SolidColorBrush(Windows.UI.Color.FromArgb(145, 0, 120, 212));
+        }
+        return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
