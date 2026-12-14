@@ -1183,8 +1183,8 @@ Open Microsoft's official download page now?</value>
   <data name="AboutMoreFromBikram" xml:space="preserve">
     <value>More from Bikram</value>
   </data>
-  <data name="AboutGitHubTooltip" xml:space="preserve">
-    <value>TagShelf on GitHub</value>
+  <data name="AboutWebsiteTooltip" xml:space="preserve">
+    <value>TagShelf website</value>
   </data>
   <data name="AboutAuthorTooltip" xml:space="preserve">
     <value>Bikram Agarwal</value>

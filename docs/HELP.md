@@ -3,9 +3,12 @@
 ## Getting started
 
 ### What's the difference between the Installer, Portable zip, and Lite zip?
-- **Windows Installer (`setup.exe`):** Recommended for most users. Self-contained (no extra runtimes needed), adds Start Menu shortcuts and an uninstaller, and stores its local cache and settings in `%LocalAppData%\TagShelf`.
-- **Portable Zip (`portable.zip`):** Self-contained zero-install zip (no extra runtimes needed). Stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
-- **Lite Zip (`lite.zip`):** Much smaller download (~12 MB) for PCs that already have the .NET Desktop Runtime and Windows App Runtime installed. Like the Portable zip, it stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`.
+- **Windows Installer (`setup.exe`):** Recommended for most users. Self-contained (no extra runtimes needed) with a standard Windows install experience — clean in-place upgrades, desktop & Start Menu shortcuts, and standard uninstallation via Windows *Installed Apps*. Stores its local cache and settings in `%LocalAppData%\TagShelf`.
+- **Portable Zip (`portable.zip`):** Self-contained, zero-install zip (no extra runtimes needed). Extract to any folder and run `TagShelf.exe`. Includes an optional `.bat` script if you want to add Start Menu and Desktop shortcuts. Stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
+- **Lite Zip (`lite.zip`):** Much smaller download (~12 MB) for PCs that already have the **.NET Desktop Runtime** and **Windows App Runtime** installed. Extract and run `TagShelf.exe` (also includes the shortcut `.bat` script and stores data in `Data\`). If either runtime is missing, you'll be prompted to download it when launching the app.
+
+### Why does Windows SmartScreen say "Windows protected your PC"?
+GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `TagShelf.exe` as an unrecognized app on first launch. This is normal for independent open-source Windows apps. Click **More info → Run anyway** to proceed.
 
 ### How do I add my photo and video folders?
 - On first launch, click **Add Media Folder…** in the center pane, or click the **+** button in the **Folders** panel on the left sidebar.
@@ -50,9 +53,9 @@
   - **Rename tag globally…:** Renames the tag inside every file that has it.
   - **Delete tag from all files:** Removes the tag from every file in your library.
 
-### Can I undo tag or rating changes?
-- Yes — press `Ctrl+Z` (or click **Undo** at the bottom of the **Details pane**) to revert the last tag or rating edit.
-- Press `Ctrl+Y` (or click **Redo**) to re-apply it.
+### Can I undo deletes or tag/rating changes?
+- Yes — press `Ctrl+Z` (or click **Undo** at the bottom of the **Details pane**) to revert the last tag/rating edit or restore files moved to the Recycle Bin.
+- Press `Ctrl+Y` (or `Ctrl+Shift+Z`, or click **Redo**) to re-apply it.
 
 ### Will editing tags change my file's Date Modified?
 - By default, **Preserve original Date Modified** is turned on in **Settings → Files & Metadata**, so TagShelf restores each file's original modified timestamp right after writing metadata.
@@ -108,8 +111,8 @@
 | `Ctrl+Scroll` *(Lightbox)* | Zoom in / out (photos and videos) |
 | `Click + Drag` *(Lightbox, zoomed)* | Pan zoomed photo or video |
 | `Esc` | Close Lightbox, overlay drawer, or Appearance panel |
-| `Ctrl+Z` | Undo tag and rating edits |
-| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo tag and rating edits |
+| `Ctrl+Z` | Undo tag/rating edits or deletions |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo tag/rating edits or deletions |
 | `F12` | Toggle draggable live diagnostic overlay (CPU, RAM, GPU VRAM, thumbnails) |
 
 ---
@@ -168,6 +171,27 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 
 ---
 
+## Utilities: Compare Folders & Find Photo
+
+### How do I compare folders?
+- Click **Compare Folders** in the sidebar. Add one or more **Source** and **Destination** folders, then click **Compare**. Use **Swap** to reverse the comparison or **History** to reload a recent folder pair.
+- **Comparison direction:** TagShelf starts with files in **Destination** and looks for matching filenames in **Source**. Files found only in Source aren't listed. Use **Swap** to check the other direction.
+- Results are organized into tabs:
+  - **Differences:** Files with different embedded tags or ratings. Compare them side by side and copy individual files or sync all in either direction.
+  - **Multiple Matches:** Review cases where a destination filename matches multiple source files.
+  - **Missing in Source:** Destination files not found in Source. Copy, move, rename, or recycle them. Use **Find** to search additional folders for visual matches.
+  - **Found Elsewhere:** Visually matched missing photos, grouped by whether their tags and ratings differ.
+  - **Same:** Matching files with identical tags and ratings.
+- **OneDrive online-only files** are skipped without downloading. Comparison metadata is cached locally to speed up repeat runs.
+
+### How do I find visually matching photos? (Find Photo)
+- Click **Find Photo** in the sidebar. Add one or more target photos with **Add photos…**, choose search folders with **Add folder…**, then click **Find**.
+- TagShelf uses perceptual image hashing to find matches — even if photos were renamed, moved, or resized. Results are cached locally for faster repeat searches.
+- Results show similarity, ratings, dimensions, file size, path, and embedded tags. Click a thumbnail to open the file, or use **Show in Explorer** and **Properties**.
+- OneDrive online-only files are skipped without downloading, with a warning showing how many were skipped.
+
+---
+
 ## Settings & session state
 
 ### How does session restore work on startup?
@@ -196,8 +220,8 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 
 ### A file has a warning badge (⚠️) or appears under "File issues"
 - TagShelf detects three common issues that prevent Windows Explorer or WIC from reading/writing tags cleanly:
-  - **Fragmented MP4 (DASH/fMP4):** Windows Explorer cannot read or edit tags on fragmented MP4s. If `ffmpeg.exe` is on your `PATH`, TagShelf can losslessly remux them to standard MP4s (`-c copy -movflags +faststart`) while preserving existing XMP tags and ratings.
-  - **Wrong extension (WebM saved as `.mp4`/`.m4v`/`.mov`):** TagShelf can rename the file to `.webm`.
+  - **Fragmented MP4 (DASH/fMP4):** Windows Explorer cannot read or edit tags on fragmented MP4s. If `ffmpeg.exe` and `ffprobe.exe` are on your `PATH`, TagShelf can losslessly remux them to standard MP4s (`-c copy -movflags +faststart`), verify the repaired output before replacing the original, and preserve existing XMP tags and ratings.
+  - **Wrong extension (WebM/Matroska saved as `.mp4`/`.m4v`/`.mov`, etc.):** TagShelf inspects the container and renames the file to the matching extension (`.webm` or `.mkv`).
   - **Malformed multi-root JPEG XMP:** TagShelf automatically merges and repairs the XMP packet when saving tags, or you can repair it directly.
 - Click the warning badge on a tile (or right-click selected flagged files → **Fix file issue…**) to repair them.
 - To check an existing library for issues without a full rescan, open **Settings → Library** and click **Scan for file issues**.

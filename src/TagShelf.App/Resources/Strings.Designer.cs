@@ -387,7 +387,7 @@ public static class Strings
     public static string AboutMadeBy => Get(nameof(AboutMadeBy));
     public static string AboutStarOnGitHub => Get(nameof(AboutStarOnGitHub));
     public static string AboutMoreFromBikram => Get(nameof(AboutMoreFromBikram));
-    public static string AboutGitHubTooltip => Get(nameof(AboutGitHubTooltip));
+    public static string AboutWebsiteTooltip => Get(nameof(AboutWebsiteTooltip));
     public static string AboutAuthorTooltip => Get(nameof(AboutAuthorTooltip));
     public static string AboutAppRememberTagline => Get(nameof(AboutAppRememberTagline));
     public static string AboutAppFilePipeTagline => Get(nameof(AboutAppFilePipeTagline));

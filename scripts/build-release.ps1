@@ -1,18 +1,20 @@
 <#
 .SYNOPSIS
     Builds TagShelf release packages:
+      - msix:     Unsigned self-contained MSIX package for Microsoft Store upload
       - setup:    Self-contained Inno Setup installer (stores data in %LocalAppData%\TagShelf)
       - portable: Self-contained portable .zip (includes .portable marker -> stores data in .\Data\)
       - lite:     Framework-dependent lite .zip (includes .portable marker -> stores data in .\Data\)
-      - all:      Builds all three release artifacts
+      - all:      Builds all four release artifacts
 .EXAMPLE
-    .\scripts\build-release.ps1                  # Build all three release packages
+    .\scripts\build-release.ps1                  # Build all four release packages
+    .\scripts\build-release.ps1 -Target msix     # Build only Microsoft Store .msix package
     .\scripts\build-release.ps1 -Target setup    # Build only self-contained Inno Setup .exe
     .\scripts\build-release.ps1 -Target portable # Build only self-contained portable .zip
     .\scripts\build-release.ps1 -Target lite     # Build only framework-dependent lite .zip (~12 MB)
 #>
 param(
-    [ValidateSet("all", "setup", "portable", "lite")]
+    [ValidateSet("all", "msix", "setup", "portable", "lite")]
     [string]$Target = "all",
     [switch]$SkipTests
 )
@@ -27,6 +29,39 @@ function Remove-UnusedSatelliteLocales {
     Get-ChildItem -Path $AppPublishDir -Directory |
         Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -notmatch '^en(-us)?$' } |
         Remove-Item -Recurse -Force
+}
+
+function New-MsixLogoAsset {
+    param(
+        [System.Drawing.Image]$SourceImage,
+        [string]$DestinationPath,
+        [int]$Width,
+        [int]$Height
+    )
+
+    $bitmap = New-Object System.Drawing.Bitmap($Width, $Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    try {
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.Clear([System.Drawing.Color]::Transparent)
+            $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+
+            $iconSize = [Math]::Min($Width, $Height)
+            $offsetX = [int][Math]::Floor(($Width - $iconSize) / 2.0)
+            $offsetY = [int][Math]::Floor(($Height - $iconSize) / 2.0)
+            $graphics.DrawImage($SourceImage, $offsetX, $offsetY, $iconSize, $iconSize)
+        }
+        finally {
+            $graphics.Dispose()
+        }
+
+        $bitmap.Save($DestinationPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    }
+    finally {
+        $bitmap.Dispose()
+    }
 }
 
 try {
@@ -72,7 +107,7 @@ try {
         Write-Host ("Created $liteZipPath ({0:N1} MB)" -f ((Get-Item $liteZipPath).Length / 1MB)) -ForegroundColor Green
     }
 
-    $needsSelfContained = $Target -in @("all", "portable", "setup")
+    $needsSelfContained = $Target -in @("all", "portable", "setup", "msix")
     if ($needsSelfContained) {
         Write-Host "`nPublishing self-contained win-x64 runtime..." -ForegroundColor Yellow
         Remove-Item -Recurse -Force "publish\self-contained" -ErrorAction SilentlyContinue
@@ -139,6 +174,57 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $setupPath = "publish\release\TagShelf-v$version-win-x64-setup.exe"
         Write-Host ("Created $setupPath ({0:N1} MB)" -f ((Get-Item $setupPath).Length / 1MB)) -ForegroundColor Green
+    }
+
+    if ($Target -in @("all", "msix")) {
+        Write-Host "`nPackaging unsigned MSIX for Microsoft Store..." -ForegroundColor Yellow
+
+        $makeAppx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+        if (-not $makeAppx) {
+            $makeAppxCmd = Get-Command makeappx.exe -ErrorAction SilentlyContinue
+            if ($makeAppxCmd) {
+                $makeAppx = $makeAppxCmd.Source
+            }
+        }
+        if (-not $makeAppx) {
+            throw "makeappx.exe (Windows 10/11 SDK) was not found. Install the Windows SDK to build -Target msix."
+        }
+
+        Remove-Item -Recurse -Force "publish\msix" -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path "publish\msix\Assets" | Out-Null
+        Copy-Item -Recurse -Force "publish\self-contained\app\*" "publish\msix\"
+
+        # Generate required Store visual assets from AppIcon.png
+        Add-Type -AssemblyName System.Drawing
+        $sourceIconPath = Join-Path $repoRoot "src\TagShelf.App\Assets\AppIcon.png"
+        $sourceIcon = [System.Drawing.Image]::FromFile($sourceIconPath)
+        try {
+            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\StoreLogo.png") -Width 50 -Height 50
+            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\Square44x44Logo.png") -Width 44 -Height 44
+            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\Square150x150Logo.png") -Width 150 -Height 150
+            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\Wide310x150Logo.png") -Width 310 -Height 150
+        }
+        finally {
+            $sourceIcon.Dispose()
+        }
+
+        # MSIX requires a 4-part version (Major.Minor.Build.0 for Microsoft Store)
+        $versionParts = ($version -split '-')[0] -split '\.'
+        while ($versionParts.Count -lt 3) { $versionParts += "0" }
+        $version4Part = "$($versionParts[0]).$($versionParts[1]).$($versionParts[2]).0"
+
+        $manifestTemplate = Get-Content -Path "packaging\msix\AppxManifest.xml" -Raw
+        $manifestContent = $manifestTemplate -replace '\{\{VERSION_4PART\}\}', $version4Part
+
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $repoRoot "publish\msix\AppxManifest.xml"), $manifestContent, $utf8NoBom)
+
+        $msixPath = "publish\release\TagShelf-v$version-win-x64.msix"
+        & $makeAppx pack /o /d "publish\msix" /p $msixPath
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Write-Host ("Created $msixPath ({0:N1} MB)" -f ((Get-Item $msixPath).Length / 1MB)) -ForegroundColor Green
     }
 
     Write-Host "`nOutput directory: $repoRoot\publish\release" -ForegroundColor Cyan

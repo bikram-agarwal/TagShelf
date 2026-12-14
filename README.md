@@ -1,15 +1,10 @@
 # TagShelf
 
-<p align="center">
-  <img alt="TagShelf Banner" src="docs/assets/feature_tagshelf.jpg" />
-</p>
+<p align="center"><img alt="TagShelf Banner" src="docs/assets/feature_tagshelf.jpg" /></p>
 
-<p align="center">
-  <strong>Tag-first local media browser with fast batch-editing for native file tags.</strong><br/>
-  <em>Your tags stay in your files, not the app.</em>
-</p>
+<p align="center"><em>Your tags & ratings stay in your files, not locked in the app.</em></p>
 
-**TagShelf** is a fast, lightweight, tag-first local media browser for Windows 11. Browse your photo and video libraries by tags, clean up mistyped or stray tags across thousands of files in seconds, and batch-edit embedded tags and star ratings — with every change written directly into the files themselves.
+**TagShelf** is a fast, lightweight, tag-first local media organizer for Windows 11. Browse your photo and video libraries by tags, clean up mistyped or stray tags across thousands of files in seconds, and batch-edit embedded tags and star ratings — with every change written directly into the files themselves.
 
 ## 🔓 Why TagShelf? No Lock-In.
 
@@ -27,13 +22,16 @@ Your files. Your metadata. No lock-in.
 
 ## 📦 Downloads
 
-Download the latest release from [GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest):
+Download the latest release for **Windows 11 (22H2+, 64-bit)** from [GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest):
 
-- **Windows Installer (`TagShelf-v*-win-x64-setup.exe`)** — Recommended self-contained installer with Start Menu shortcuts and uninstaller. Stores app data in `%LocalAppData%\TagShelf`.
-- **Portable Zip (`TagShelf-v*-win-x64-portable.zip`)** — Self-contained, zero-install version. Stores settings and cache in a local `Data\` folder alongside `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
-- **Lite Zip (`TagShelf-v*-win-x64-lite.zip`)** — Lightweight framework-dependent version (~12 MB) for PCs with the .NET Desktop Runtime and Windows App Runtime already installed. Also stores data locally in `Data\`.
+- **Windows Installer (`*-setup.exe`)** — Recommended. Standard self-contained Windows installer with Start Menu/Desktop shortcuts, clean in-place upgrades, and Windows *Installed Apps* uninstallation. Stores app data in `%LocalAppData%\TagShelf`.
+- **Portable Zip (`*-portable.zip`)** — Self-contained, zero-install build. Extract anywhere and run `TagShelf.exe` (includes an optional `.bat` script to create Start Menu and Desktop shortcuts). Stores settings and cache in a local `Data\` folder alongside the executable.
+- **Lite Zip (`*-lite.zip`)** — Lightweight (~12 MB) framework-dependent build. Extract and run `TagShelf.exe` (also includes the shortcut `.bat` script and stores data in `Data\`). Requires the **.NET Desktop Runtime** and **Windows App Runtime** — if either is missing, you'll be prompted to download it on first launch.
 
-> **Requirements:** Windows 11 (22H2 / build 22621+), 64-bit (`x64`).
+> [!IMPORTANT]
+> **Windows SmartScreen:** Because TagShelf is an unsigned open-source build, Windows may show *"Windows protected your PC"* when running the installer or `TagShelf.exe` for the first time. Click **More info → Run anyway** to continue.
+
+See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walkthroughs, keyboard shortcuts, settings, and troubleshooting.
 
 ---
 
@@ -44,7 +42,7 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 - **Writes directly to your files:** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever.
 - **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set ratings (`0`–`5`), or batch-rename files (`F2`). Drag files onto sidebar tags to apply them, or drag tags onto files.
 - **Global tag cleanup & renaming:** Spotted a typo or want to standardize inconsistent tags? Combine tags with an AND filter, rename a tag globally across every file in one operation, or remove a stray tag from your entire library.
-- **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Reverses tag and rating changes directly on disk.
+- **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Safely reverses tag/rating edits on disk and restores files moved to the Recycle Bin.
 - **Preserve Date Modified:** Keeps original file modification timestamps intact when editing metadata (enabled by default).
 
 ### 🔍 Tag-First Browsing & Organization
@@ -65,6 +63,10 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 - **Smooth Lightbox & zoom:** Inspect photos and videos full-screen with Fit / `100%` 1:1 toggle, `Ctrl+Scroll` zoom, drag-to-pan, and multi-select slideshow scoping.
 - **Inline video & metadata controls:** Play videos with speed control (`0.25×–2×`), tag (`T`), and rate (`0`–`5`) without leaving the viewer.
 - **Configurable HUD & toolbar styles:** Pick a minimal clean look or a toolbar with quick edit buttons. Choose where to dock the controls and let TagShelf keep them tidy.
+
+### 🔄 Folder Compare & Visual Photo Finder
+- **Compare Folders:** Recursively compare multiple source and destination folders by embedded tags and star ratings, track down missing files, and sync changes in either direction in one click.
+- **Visual Photo Finder:** Find visually matching photos across folders — even when renamed, resized, or moved. Powered by perceptual image hashing. Also helps locate missing photos in Folder Compare.
 
 ### 🛡️ Safety & Windows Integration
 
@@ -87,12 +89,6 @@ Download the latest release from [GitHub Releases](https://github.com/bikram-aga
 
 ---
 
-## 📖 Documentation
-
-See [docs/HELP.md](docs/HELP.md) for the complete user guide, including setup instructions, feature explanations, keyboard shortcuts, settings, and troubleshooting.
-
----
-
 ## 🛠️ Building from Source
 
 **Prerequisites:**
@@ -106,12 +102,47 @@ dotnet test .\tests\TagShelf.Core.Tests\TagShelf.Core.Tests.csproj -p:Platform=x
 # Build the app
 dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
 
-# Build release packages (setup .exe, portable .zip, lite .zip, or all)
+# Build release packages (msix, setup .exe, portable .zip, lite .zip, or all)
 .\scripts\build-release.ps1 -Target all
+.\scripts\build-release.ps1 -Target msix
 .\scripts\build-release.ps1 -Target setup
 .\scripts\build-release.ps1 -Target portable
 .\scripts\build-release.ps1 -Target lite
 ```
+
+---
+
+## 🖼️ Screenshots
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/assets/1-Gallery.jpg" alt="Main app window" width="450" /><br />
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/assets/2-Gallery-Dark-Details.jpg" alt="Main app window dark mode with details pane" width="450" /><br />
+</td>
+</tr>
+
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/assets/3-Photo-Viewer.jpg" alt="Photo viewer" width="450" /><br />
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/assets/4-Filtering-and-Tagging.jpg" alt="Advanced filtering and batch tagging" width="450" /><br />
+</td>
+</tr>
+
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/assets/5-Folder-Compare.jpg" alt="Folder compare utility" width="450" /><br />
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/assets/6-Photo-Finder.jpg" alt="Photo finder utility" width="450" /><br />
+</td>
+</tr>
+
+</table>
 
 ---
 

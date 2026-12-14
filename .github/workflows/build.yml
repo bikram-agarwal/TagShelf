@@ -4,6 +4,7 @@
 # - Main branch build: creates draft stable release v{version}.
 # - Non-main branch build: creates draft prerelease v{version}-Preview-{run_number}.
 # - Build toggles (built in parallel via matrix jobs):
+#     - build_msix:     TagShelf-v{version}-win-x64.msix         (unsigned MSIX artifact for Microsoft Store upload; NOT attached to GitHub Release)
 #     - build_setup:    TagShelf-v{version}-win-x64-setup.exe    (Inno Setup self-contained installer; data in %LocalAppData%\TagShelf)
 #     - build_portable: TagShelf-v{version}-win-x64-portable.zip (self-contained portable zip; .portable marker -> data in .\Data\)
 #     - build_lite:     TagShelf-v{version}-win-x64-lite.zip     (framework-dependent lite zip; .portable marker -> data in .\Data\)
@@ -14,6 +15,11 @@ name: Build and release
 on:
   workflow_dispatch:
     inputs:
+      build_msix:
+        description: "Build unsigned MSIX"
+        required: true
+        default: true
+        type: boolean
       build_setup:
         description: "Build self-contained installer (.exe)"
         required: true
@@ -47,6 +53,7 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       tag_name: ${{ steps.resolve.outputs.tag_name }}
       is_preview: ${{ steps.resolve.outputs.is_preview }}
+      has_github_release_assets: ${{ steps.resolve.outputs.has_github_release_assets }}
       matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
@@ -55,10 +62,11 @@ jobs:
         id: resolve
         shell: pwsh
         run: |
+          $buildMsix = "${{ inputs.build_msix }}" -eq "true"
           $buildSetup = "${{ inputs.build_setup }}" -eq "true"
           $buildPortable = "${{ inputs.build_portable }}" -eq "true"
           $buildLite = "${{ inputs.build_lite }}" -eq "true"
-          if (-not $buildSetup -and -not $buildPortable -and -not $buildLite) {
+          if (-not $buildSetup -and -not $buildPortable -and -not $buildLite -and -not $buildMsix) {
             Write-Error "Enable at least one build toggle."
             exit 1
           }
@@ -72,27 +80,39 @@ jobs:
 
           $isPreview = $env:GITHUB_REF.StartsWith("refs/heads/") -and $env:GITHUB_REF -ne "refs/heads/main"
           $tagName = if ($isPreview) { "v$ver-Preview-$($env:GITHUB_RUN_NUMBER)" } else { "v$ver" }
+          $hasGitHubReleaseAssets = $buildSetup -or $buildPortable -or $buildLite
 
           $entries = @()
           if ($buildSetup) {
             $entries += [ordered]@{
-              target     = "setup"
-              run_tests  = ($entries.Count -eq 0)
-              asset_name = "TagShelf-v$ver-win-x64-setup.exe"
+              target        = "setup"
+              run_tests     = ($entries.Count -eq 0)
+              asset_name    = "TagShelf-v$ver-win-x64-setup.exe"
+              artifact_name = "tagshelf-release-v$ver-setup"
             }
           }
           if ($buildPortable) {
             $entries += [ordered]@{
-              target     = "portable"
-              run_tests  = ($entries.Count -eq 0)
-              asset_name = "TagShelf-v$ver-win-x64-portable.zip"
+              target        = "portable"
+              run_tests     = ($entries.Count -eq 0)
+              asset_name    = "TagShelf-v$ver-win-x64-portable.zip"
+              artifact_name = "tagshelf-release-v$ver-portable"
             }
           }
           if ($buildLite) {
             $entries += [ordered]@{
-              target     = "lite"
-              run_tests  = ($entries.Count -eq 0)
-              asset_name = "TagShelf-v$ver-win-x64-lite.zip"
+              target        = "lite"
+              run_tests     = ($entries.Count -eq 0)
+              asset_name    = "TagShelf-v$ver-win-x64-lite.zip"
+              artifact_name = "tagshelf-release-v$ver-lite"
+            }
+          }
+          if ($buildMsix) {
+            $entries += [ordered]@{
+              target        = "msix"
+              run_tests     = ($entries.Count -eq 0)
+              asset_name    = "TagShelf-v$ver-win-x64.msix"
+              artifact_name = "tagshelf-msix-v$ver"
             }
           }
 
@@ -100,6 +120,7 @@ jobs:
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag_name=$tagName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "is_preview=$($isPreview.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "has_github_release_assets=$($hasGitHubReleaseAssets.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "matrix=$matrixJson" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "Building TagShelf version=$ver (tag: $tagName)"
           Write-Host "Matrix: $matrixJson"
@@ -110,6 +131,10 @@ jobs:
     name: Build ${{ matrix.target }}
     runs-on: windows-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -132,14 +157,20 @@ jobs:
           }
           .\scripts\build-release.ps1 @scriptArgs
 
+      - name: Generate GitHub Artifact Attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: 'publish/release/${{ matrix.asset_name }}'
+
       - name: Upload ${{ matrix.target }} release artifact
         uses: actions/upload-artifact@v7
         with:
-          name: tagshelf-release-v${{ needs.meta.outputs.version }}-${{ matrix.target }}
+          name: ${{ matrix.artifact_name }}
           path: publish/release/${{ matrix.asset_name }}
           if-no-files-found: error
 
-  # Gather all built assets and create the draft GitHub Release.
+  # Gather GitHub Release assets (setup/portable/lite) and create the draft GitHub Release.
+  # Note: unsigned MSIX is kept as a workflow artifact only (upload it to Microsoft Partner Center).
   publish:
     needs:
       - meta
@@ -147,7 +178,7 @@ jobs:
     name: Publish release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.meta.outputs.has_github_release_assets == 'true' }}
     permissions:
       contents: write
     steps:
@@ -193,3 +224,33 @@ jobs:
             > This is a preview build intended for testing. It may contain bugs, unfinished changes, or regressions.
             > <sub>Built from `${{ github.ref_name }}` at commit `${{ github.sha }}`</sub>
           files: release-assets/*
+
+  # ---------------------------------------------------------------------------
+  # WinGet submission (commented out until the first manual PR is merged)
+  #
+  # Because this workflow creates a DRAFT release, WinGet submission cannot run
+  # here until the release is actually published. Once you are ready to enable it:
+  #   1. Submit the first release manually:
+  #        wingetcreate new https://github.com/bikram-agarwal/TagShelf/releases/download/v<ver>/TagShelf-v<ver>-win-x64-setup.exe
+  #   2. Fork microsoft/winget-pkgs under your GitHub account.
+  #   3. Create a Classic PAT with `public_repo` scope and save it as repo secret `WINGET_TOKEN`.
+  #   4. Move the commented block below into `.github/workflows/winget.yml` and uncomment it.
+  #
+  # name: Publish release to WinGet
+  # on:
+  #   release:
+  #     types: [released]
+  # jobs:
+  #   winget:
+  #     name: Submit to winget-pkgs
+  #     if: ${{ !github.event.release.prerelease }}
+  #     runs-on: windows-latest
+  #     timeout-minutes: 10
+  #     steps:
+  #       - name: Submit updated manifest to microsoft/winget-pkgs
+  #         uses: vedantmgoyal9/winget-releaser@latest
+  #         with:
+  #           identifier: BikramAgarwal.TagShelf
+  #           installers-regex: '-setup\.exe$'
+  #           token: ${{ secrets.WINGET_TOKEN }}
+  # ---------------------------------------------------------------------------

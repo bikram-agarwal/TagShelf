@@ -9106,6 +9106,9 @@ public sealed partial class MainPage : Page
         var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
         var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
         var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
+        var codeBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
+        var codeBorderBrush = Converters.ThemeBrushHelper.ResolveBrush("ControlStrokeColorDefaultBrush");
+        var codeFontFamily = new FontFamily("Cascadia Mono, Consolas");
 
         var sections = HelpMarkdownParser.LoadFromBundledFile();
         var searchBox = new TextBox
@@ -9115,16 +9118,30 @@ public sealed partial class MainPage : Page
         };
         var resultsStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 10, 24) };
 
-        static TextBlock CreateFormattedTextBlock(string text, Style baseStyle)
+        void AppendFormattedInlines(
+            Microsoft.UI.Xaml.Documents.InlineCollection inlines,
+            string text,
+            bool isBold,
+            bool isItalic)
         {
-            var tb = new TextBlock { Style = baseStyle, TextWrapping = TextWrapping.Wrap };
+            Microsoft.UI.Xaml.Documents.Run MakeRun(string segment)
+            {
+                var run = new Microsoft.UI.Xaml.Documents.Run { Text = segment };
+                if (isBold) run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                if (isItalic) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
+                return run;
+            }
+
             int idx = 0;
             while (idx < text.Length)
             {
                 int nextBold = text.IndexOf("**", idx, StringComparison.Ordinal);
                 int nextCode = text.IndexOf('`', idx);
                 int nextItalic = text.IndexOf('*', idx);
-                if (nextItalic == nextBold) nextItalic = -1;
+                while (nextItalic >= 0 && nextItalic + 1 < text.Length && text[nextItalic + 1] == '*')
+                {
+                    nextItalic = text.IndexOf('*', nextItalic + 2);
+                }
 
                 int earliest = int.MaxValue;
                 int kind = 0; // 1=bold, 2=code, 3=italic
@@ -9134,13 +9151,13 @@ public sealed partial class MainPage : Page
 
                 if (kind == 0)
                 {
-                    tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[idx..] });
+                    inlines.Add(MakeRun(text[idx..]));
                     break;
                 }
 
                 if (earliest > idx)
                 {
-                    tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[idx..earliest] });
+                    inlines.Add(MakeRun(text[idx..earliest]));
                 }
 
                 if (kind == 1)
@@ -9148,11 +9165,7 @@ public sealed partial class MainPage : Page
                     int close = text.IndexOf("**", earliest + 2, StringComparison.Ordinal);
                     if (close > earliest + 2)
                     {
-                        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
-                        {
-                            Text = text[(earliest + 2)..close],
-                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-                        });
+                        AppendFormattedInlines(inlines, text[(earliest + 2)..close], isBold: true, isItalic);
                         idx = close + 2;
                         continue;
                     }
@@ -9162,12 +9175,29 @@ public sealed partial class MainPage : Page
                     int close = text.IndexOf('`', earliest + 1);
                     if (close > earliest + 1)
                     {
-                        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                        var codeText = new TextBlock
                         {
                             Text = text[(earliest + 1)..close],
-                            FontFamily = new FontFamily("Consolas"),
-                            FontSize = 12
-                        });
+                            FontFamily = codeFontFamily,
+                            FontSize = 12.5,
+                            LineHeight = 0,
+                            TextLineBounds = TextLineBounds.TrimToCapHeight,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            FontWeight = isBold ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                            FontStyle = isItalic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal
+                        };
+                        var codeBadge = new Border
+                        {
+                            Background = codeBackgroundBrush,
+                            BorderBrush = codeBorderBrush,
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(4),
+                            Padding = new Thickness(5, 3, 5, 1),
+                            Margin = new Thickness(2, 0, 2, 0),
+                            RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform { Y = 4 },
+                            Child = codeText
+                        };
+                        inlines.Add(new Microsoft.UI.Xaml.Documents.InlineUIContainer { Child = codeBadge });
                         idx = close + 1;
                         continue;
                     }
@@ -9177,25 +9207,36 @@ public sealed partial class MainPage : Page
                     int close = text.IndexOf('*', earliest + 1);
                     if (close > earliest + 1)
                     {
-                        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
-                        {
-                            Text = text[(earliest + 1)..close],
-                            FontStyle = Windows.UI.Text.FontStyle.Italic
-                        });
+                        AppendFormattedInlines(inlines, text[(earliest + 1)..close], isBold, isItalic: true);
                         idx = close + 1;
                         continue;
                     }
                 }
 
-                tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[earliest..(earliest + 1)] });
+                inlines.Add(MakeRun(text[earliest..(earliest + 1)]));
                 idx = earliest + 1;
             }
-            return tb;
+        }
+
+        RichTextBlock CreateFormattedTextBlock(string text, bool isStrong = false)
+        {
+            var rtb = new RichTextBlock
+            {
+                FontSize = 14,
+                LineHeight = 25,
+                FontWeight = isStrong ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = false
+            };
+            var paragraph = new Microsoft.UI.Xaml.Documents.Paragraph();
+            AppendFormattedInlines(paragraph.Inlines, text, isBold: isStrong, isItalic: false);
+            rtb.Blocks.Add(paragraph);
+            return rtb;
         }
 
         UIElement BuildBodyLinesPanel(IReadOnlyList<HelpBodyLine> lines)
         {
-            var stack = new StackPanel { Spacing = 6 };
+            var stack = new StackPanel { Spacing = 10 };
             foreach (var line in lines)
             {
                 if (line.TableRows is { Count: > 0 } tableRows)
@@ -9239,7 +9280,7 @@ public sealed partial class MainPage : Page
 
                         for (int colIndex = 0; colIndex < Math.Min(row.Count, columnCount); colIndex++)
                         {
-                            var cellText = CreateFormattedTextBlock(row[colIndex], isHeader ? bodyStrongStyle : bodyStyle);
+                            var cellText = CreateFormattedTextBlock(row[colIndex], isStrong: isHeader);
                             cellText.Margin = new Thickness(10, 7, 10, 7);
                             Grid.SetRow(cellText, rowIndex);
                             Grid.SetColumn(cellText, colIndex);
@@ -9270,9 +9311,10 @@ public sealed partial class MainPage : Page
                     {
                         Text = line.IndentLevel > 0 ? "◦" : "•",
                         Foreground = secondaryTextBrush,
-                        Style = bodyStyle
+                        Style = bodyStyle,
+                        LineHeight = 25
                     };
-                    var contentTb = CreateFormattedTextBlock(line.Text, bodyStyle);
+                    var contentTb = CreateFormattedTextBlock(line.Text);
                     Grid.SetColumn(bullet, 0);
                     Grid.SetColumn(contentTb, 1);
                     row.Children.Add(bullet);
@@ -9281,7 +9323,7 @@ public sealed partial class MainPage : Page
                 }
                 else
                 {
-                    stack.Children.Add(CreateFormattedTextBlock(line.Text, bodyStyle));
+                    stack.Children.Add(CreateFormattedTextBlock(line.Text));
                 }
             }
             return stack;
@@ -9589,8 +9631,8 @@ public sealed partial class MainPage : Page
                 }
             }
         };
-        ToolTipService.SetToolTip(appIconBtn, Strings.AboutGitHubTooltip);
-        appIconBtn.Click += (_, _) => OpenUrl("https://github.com/bikram-agarwal/TagShelf");
+        ToolTipService.SetToolTip(appIconBtn, Strings.AboutWebsiteTooltip);
+        appIconBtn.Click += (_, _) => OpenUrl("https://bikram-agarwal.github.io/tagshelf/");
 
         var authorPhotoBtn = new Button
         {
