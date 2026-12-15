@@ -27,6 +27,12 @@ public sealed record IndexedFileEdit(
     bool IsCloudOnly,
     IReadOnlyList<string>? RespelledTags = null);
 
+public readonly record struct RootUsnCheckpoint(
+    long RootFolderId,
+    string VolumePath,
+    ulong JournalId,
+    long LastUsn);
+
 public sealed class LibraryDatabase : IDisposable
 {
     private const int PhotoHashVersion = 2;
@@ -147,6 +153,22 @@ public sealed class LibraryDatabase : IDisposable
                     Rating INTEGER NOT NULL,
                     TagsDelimited TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS RootUsnState (
+                    RootFolderId INTEGER PRIMARY KEY REFERENCES RootFolders(Id) ON DELETE CASCADE,
+                    VolumePath TEXT NOT NULL,
+                    JournalId INTEGER NOT NULL,
+                    LastUsn INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS IndexedFolders (
+                    RootFolderId INTEGER NOT NULL REFERENCES RootFolders(Id) ON DELETE CASCADE,
+                    FolderFrn INTEGER NOT NULL,
+                    FolderPath TEXT NOT NULL,
+                    PRIMARY KEY (RootFolderId, FolderFrn)
+                );
+
+                CREATE INDEX IF NOT EXISTS IX_IndexedFolders_Path ON IndexedFolders(RootFolderId, FolderPath COLLATE WINDOWS_PATH);
                 """;
             command.ExecuteNonQuery();
 
@@ -155,6 +177,7 @@ public sealed class LibraryDatabase : IDisposable
             EnsureColumnExists(connection, "MediaFiles", "CreationTimeUtc", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "MediaFiles", "FileIssue", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "MediaFiles", "FileIssueDetail", "TEXT NULL");
+            EnsureColumnExists(connection, "MediaFiles", "FileFrn", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "PhotoHashes", "AlgorithmVersion", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "CompareMetadataCache", "ReadPolicyVersion", "INTEGER NOT NULL DEFAULT 0");
             EnsureMediaPathIdentity(connection);
@@ -856,6 +879,207 @@ public sealed class LibraryDatabase : IDisposable
         }
     }
 
+    public RootUsnCheckpoint? GetRootUsnCheckpoint(long rootFolderId)
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT VolumePath, JournalId, LastUsn FROM RootUsnState WHERE RootFolderId = $rootId;";
+        command.Parameters.AddWithValue("$rootId", rootFolderId);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        return new RootUsnCheckpoint(
+            rootFolderId,
+            reader.GetString(0),
+            unchecked((ulong)reader.GetInt64(1)),
+            reader.GetInt64(2));
+    }
+
+    public void SaveRootUsnCheckpoint(long rootFolderId, string volumePath, ulong journalId, long lastUsn)
+    {
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            if (!RootFolderExists(connection, transaction, rootFolderId)) return;
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO RootUsnState(RootFolderId, VolumePath, JournalId, LastUsn)
+                VALUES($rootId, $volumePath, $journalId, $lastUsn)
+                ON CONFLICT(RootFolderId) DO UPDATE SET
+                    VolumePath = excluded.VolumePath,
+                    JournalId = excluded.JournalId,
+                    LastUsn = excluded.LastUsn;
+                """;
+            command.Parameters.AddWithValue("$rootId", rootFolderId);
+            command.Parameters.AddWithValue("$volumePath", volumePath);
+            command.Parameters.AddWithValue("$journalId", unchecked((long)journalId));
+            command.Parameters.AddWithValue("$lastUsn", lastUsn);
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+    }
+
+    public void ClearRootUsnCheckpoint(long rootFolderId)
+    {
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            using (var clearState = connection.CreateCommand())
+            {
+                clearState.Transaction = transaction;
+                clearState.CommandText = "DELETE FROM RootUsnState WHERE RootFolderId = $rootId;";
+                clearState.Parameters.AddWithValue("$rootId", rootFolderId);
+                clearState.ExecuteNonQuery();
+            }
+            using (var clearFolders = connection.CreateCommand())
+            {
+                clearFolders.Transaction = transaction;
+                clearFolders.CommandText = "DELETE FROM IndexedFolders WHERE RootFolderId = $rootId;";
+                clearFolders.Parameters.AddWithValue("$rootId", rootFolderId);
+                clearFolders.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+    }
+
+    public void ReplaceIndexedFoldersForRoot(long rootFolderId, IReadOnlyDictionary<ulong, string> folders)
+    {
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            if (!RootFolderExists(connection, transaction, rootFolderId)) return;
+
+            using (var clear = connection.CreateCommand())
+            {
+                clear.Transaction = transaction;
+                clear.CommandText = "DELETE FROM IndexedFolders WHERE RootFolderId = $rootId;";
+                clear.Parameters.AddWithValue("$rootId", rootFolderId);
+                clear.ExecuteNonQuery();
+            }
+
+            InsertIndexedFoldersInternal(connection, transaction, rootFolderId, folders);
+            transaction.Commit();
+        }
+    }
+
+    public void ReplaceIndexedFoldersUnder(long rootFolderId, string folderPath, IReadOnlyDictionary<ulong, string> folders)
+    {
+        string trimmed = PathNormalizer.TrimFolder(folderPath);
+        string prefix = PathNormalizer.AsPrefix(folderPath);
+        string upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            if (!RootFolderExists(connection, transaction, rootFolderId)) return;
+
+            using (var delete = connection.CreateCommand())
+            {
+                delete.Transaction = transaction;
+                delete.CommandText = """
+                    DELETE FROM IndexedFolders
+                    WHERE RootFolderId = $rootId
+                      AND (FolderPath COLLATE WINDOWS_PATH = $exact
+                           OR (FolderPath COLLATE WINDOWS_PATH >= $lower AND FolderPath COLLATE WINDOWS_PATH < $upper));
+                    """;
+                delete.Parameters.AddWithValue("$rootId", rootFolderId);
+                delete.Parameters.AddWithValue("$exact", trimmed);
+                delete.Parameters.AddWithValue("$lower", prefix);
+                delete.Parameters.AddWithValue("$upper", upperBound);
+                delete.ExecuteNonQuery();
+            }
+
+            InsertIndexedFoldersInternal(connection, transaction, rootFolderId, folders);
+            transaction.Commit();
+        }
+    }
+
+    public void DeleteIndexedFoldersUnder(long rootFolderId, string folderPath)
+    {
+        string trimmed = PathNormalizer.TrimFolder(folderPath);
+        string prefix = PathNormalizer.AsPrefix(folderPath);
+        string upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM IndexedFolders
+                WHERE RootFolderId = $rootId
+                  AND (FolderPath COLLATE WINDOWS_PATH = $exact
+                       OR (FolderPath COLLATE WINDOWS_PATH >= $lower AND FolderPath COLLATE WINDOWS_PATH < $upper));
+                """;
+            command.Parameters.AddWithValue("$rootId", rootFolderId);
+            command.Parameters.AddWithValue("$exact", trimmed);
+            command.Parameters.AddWithValue("$lower", prefix);
+            command.Parameters.AddWithValue("$upper", upperBound);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public Dictionary<ulong, string> GetIndexedFolders(long rootFolderId)
+    {
+        var folders = new Dictionary<ulong, string>();
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT FolderFrn, FolderPath FROM IndexedFolders WHERE RootFolderId = $rootId;";
+        command.Parameters.AddWithValue("$rootId", rootFolderId);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            folders[unchecked((ulong)reader.GetInt64(0))] = reader.GetString(1);
+        }
+        return folders;
+    }
+
+    public Dictionary<ulong, string> GetIndexedFileFrnMap(long rootFolderId)
+    {
+        var fileMap = new Dictionary<ulong, string>();
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT FileFrn, FilePath FROM MediaFiles WHERE RootFolderId = $rootId AND FileFrn != 0;";
+        command.Parameters.AddWithValue("$rootId", rootFolderId);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            fileMap[unchecked((ulong)reader.GetInt64(0))] = reader.GetString(1);
+        }
+        return fileMap;
+    }
+
+    private static void InsertIndexedFoldersInternal(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long rootFolderId,
+        IReadOnlyDictionary<ulong, string> folders)
+    {
+        if (folders.Count == 0) return;
+
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = """
+            INSERT OR REPLACE INTO IndexedFolders(RootFolderId, FolderFrn, FolderPath)
+            VALUES($rootId, $frn, $path);
+            """;
+        insert.Parameters.AddWithValue("$rootId", rootFolderId);
+        var frnParam = insert.Parameters.Add("$frn", SqliteType.Integer);
+        var pathParam = insert.Parameters.Add("$path", SqliteType.Text);
+
+        foreach (var (folderFrn, folderPath) in folders)
+        {
+            frnParam.Value = unchecked((long)folderFrn);
+            pathParam.Value = PathNormalizer.TrimFolder(folderPath);
+            insert.ExecuteNonQuery();
+        }
+    }
+
     public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly)> GetIndexedFileStamps(long rootFolderId)
     {
         var map = new Dictionary<string, (long, string, long, long, bool)>(StringComparer.OrdinalIgnoreCase);
@@ -863,6 +1087,42 @@ public sealed class LibraryDatabase : IDisposable
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly FROM MediaFiles WHERE RootFolderId = $rootId;";
         command.Parameters.AddWithValue("$rootId", rootFolderId);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            string storedPath = reader.GetString(1);
+            map[storedPath] = (
+                reader.GetInt64(0),
+                storedPath,
+                reader.GetInt64(2),
+                reader.GetInt64(3),
+                reader.GetInt32(4) != 0);
+        }
+        return map;
+    }
+
+    /// <summary>
+    /// Indexed range lookup for stamps under <paramref name="folderPath"/>, avoiding a full-root scan when syncing
+    /// individual dirty folders.
+    /// </summary>
+    public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly)> GetIndexedFileStampsUnderFolder(long rootFolderId, string folderPath)
+    {
+        string prefix = PathNormalizer.AsPrefix(folderPath);
+        string upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+        var map = new Dictionary<string, (long, string, long, long, bool)>(StringComparer.OrdinalIgnoreCase);
+
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly
+            FROM MediaFiles
+            WHERE RootFolderId = $rootId
+              AND FilePath COLLATE WINDOWS_PATH >= $lower
+              AND FilePath COLLATE WINDOWS_PATH < $upper;
+            """;
+        command.Parameters.AddWithValue("$rootId", rootFolderId);
+        command.Parameters.AddWithValue("$lower", prefix);
+        command.Parameters.AddWithValue("$upper", upperBound);
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
@@ -1525,10 +1785,10 @@ public sealed class LibraryDatabase : IDisposable
         command.CommandText = """
             INSERT INTO MediaFiles(
                 RootFolderId, FilePath, FileName, Extension, Kind, FileSizeBytes,
-                CreationTimeUtc, LastWriteTimeUtc, DateTakenUtc, Width, Height, DurationSeconds, IsCloudOnly, Rating, FileIssue, FileIssueDetail)
+                CreationTimeUtc, LastWriteTimeUtc, DateTakenUtc, Width, Height, DurationSeconds, IsCloudOnly, Rating, FileIssue, FileIssueDetail, FileFrn)
             VALUES(
                 $rootId, $path, $name, $ext, $kind, $size,
-                $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating, $issue, $issueDetail)
+                $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating, $issue, $issueDetail, $fileFrn)
             ON CONFLICT(FilePath COLLATE WINDOWS_PATH) DO UPDATE SET
                 RootFolderId = excluded.RootFolderId,
                 FilePath = excluded.FilePath,
@@ -1545,7 +1805,8 @@ public sealed class LibraryDatabase : IDisposable
                 IsCloudOnly = excluded.IsCloudOnly,
                 Rating = excluded.Rating,
                 FileIssue = excluded.FileIssue,
-                FileIssueDetail = excluded.FileIssueDetail
+                FileIssueDetail = excluded.FileIssueDetail,
+                FileFrn = CASE WHEN excluded.FileFrn != 0 THEN excluded.FileFrn ELSE MediaFiles.FileFrn END
             RETURNING Id;
             """;
         command.Parameters.AddWithValue("$rootId", item.RootFolderId);
@@ -1564,6 +1825,7 @@ public sealed class LibraryDatabase : IDisposable
         command.Parameters.AddWithValue("$rating", Math.Clamp(item.Rating, 0, 5));
         command.Parameters.AddWithValue("$issue", (int)item.FileIssue);
         command.Parameters.AddWithValue("$issueDetail", item.FileIssueDetail is null ? DBNull.Value : item.FileIssueDetail);
+        command.Parameters.AddWithValue("$fileFrn", unchecked((long)item.FileFrn));
 
         long mediaFileId = Convert.ToInt64(command.ExecuteScalar());
         item.Id = mediaFileId;

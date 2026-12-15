@@ -1063,7 +1063,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     : Strings.Format(Strings.StatusScanningFolderFormat, report.CurrentFolder);
             });
 
-            var result = await _scanner.ScanAllRootsAsync(progress, session.Token);
+            var result = await _scanner.ScanAllRootsAsync(progress, session.Token, forceFullScan: forceRefresh);
             if (!IsCurrentScan(session)) return;
 
             ReloadRootsFromDatabase();

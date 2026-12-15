@@ -36,6 +36,7 @@ public sealed class MediaItem
     public List<string> Tags { get; set; } = [];
     public MediaFileIssue FileIssue { get; set; }
     public string? FileIssueDetail { get; set; }
+    public ulong FileFrn { get; set; }
 
     public string FolderPath => Path.GetDirectoryName(FilePath) ?? string.Empty;
 }
