@@ -12,7 +12,7 @@ Most media organizers lock your tags and ratings inside a proprietary app databa
 
 **TagShelf flips that around:**
 
-- **Your metadata stays in your files:** Every tag and star rating is embedded directly into the media file itself.
+- **Your metadata stays in your files (or XMP sidecars):** Every tag and rating is embedded directly into the media file itself — or optionally saved alongside it in companion `.xmp` sidecar files.
 - **Take your organization anywhere:** Move files to another folder, copy them to a new drive, sync them through OneDrive, or uninstall TagShelf completely — your tags and ratings stay with your files, readable by Windows File Explorer and other XMP-aware apps.
 - **No proprietary database dependency:** TagShelf's local database is just a disposable search cache. Delete it and rescan anytime — your entire tagged library can be rebuilt from the metadata already embedded in your files.
 
@@ -39,7 +39,7 @@ See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walk
 
 ### 🏷️ Native File Tagging & Ratings
 
-- **Writes directly to your files:** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever.
+- **Writes directly to your files (or XMP sidecars):** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever. Prefer to leave original media files untouched? Switch **Metadata storage** in Settings to write to `.xmp` sidecar files. Or do both, with automatic sidecar-first reading and paired rename/recycle support.
 - **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set ratings (`0`–`5`), or batch-rename files (`F2`). Drag files onto sidebar tags to apply them, or drag tags onto files.
 - **Advanced filters & tag cleanup:** Spotted a typo or want to standardize inconsistent tags? Combine tags, folder and ratings with include/exclude filters, rename a tag globally across every file in one operation, or remove a stray tag from your entire library.
 - **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Safely reverses tag/rating edits on disk and restores files moved to the Recycle Bin.
@@ -52,7 +52,7 @@ See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walk
 - **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag**, with collapsible groups and quick navigation.
 - **Sorting:** Sort by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**, in either direction.
 - **Windows Explorer–style file management:** Copy (`Ctrl+C`), cut (`Ctrl+X`), and paste (`Ctrl+V`) files bidirectionally with Windows File Explorer. Drag files between folders, out to Explorer or external apps, or directly into TagShelf.
-- **Live folder watching:** Automatically syncs external file additions, renames, and edits on disk.
+- **Fast sync & live folder watching:** Quickly picks up files added, moved, or edited while TagShelf was closed without rescanning your entire library, and watches your folders in real time while the app is open.
 - **Session persistence:** Optionally restores your last active folder, filters, grouping, and sort order on startup.
 
 ### 🎨 Modern Windows 11 UI & Custom Layouts

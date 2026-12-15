@@ -372,6 +372,13 @@ public static class Strings
     public static string SettingsSectionFilesMetadata => Get(nameof(SettingsSectionFilesMetadata));
     public static string SettingsPreserveDateModifiedTitle => Get(nameof(SettingsPreserveDateModifiedTitle));
     public static string SettingsPreserveDateModifiedSubtitle => Get(nameof(SettingsPreserveDateModifiedSubtitle));
+    public static string SettingsMetadataStorageTitle => Get(nameof(SettingsMetadataStorageTitle));
+    public static string MetadataStorageEmbedded => Get(nameof(MetadataStorageEmbedded));
+    public static string MetadataStorageSidecar => Get(nameof(MetadataStorageSidecar));
+    public static string MetadataStorageBoth => Get(nameof(MetadataStorageBoth));
+    public static string MetadataStorageEmbeddedSubtitle => Get(nameof(MetadataStorageEmbeddedSubtitle));
+    public static string MetadataStorageSidecarSubtitle => Get(nameof(MetadataStorageSidecarSubtitle));
+    public static string MetadataStorageBothSubtitle => Get(nameof(MetadataStorageBothSubtitle));
     public static string SettingsWatchFoldersTitle => Get(nameof(SettingsWatchFoldersTitle));
     public static string SettingsWatchFoldersSubtitle => Get(nameof(SettingsWatchFoldersSubtitle));
     public static string SettingsSectionTroubleshooting => Get(nameof(SettingsSectionTroubleshooting));

@@ -6,6 +6,13 @@ public enum MediaKind
     Video = 1
 }
 
+public enum MetadataWriteMode
+{
+    Embedded = 0,
+    Sidecar = 1,
+    Both = 2
+}
+
 public enum MediaFileIssue
 {
     None = 0,
@@ -37,6 +44,8 @@ public sealed class MediaItem
     public MediaFileIssue FileIssue { get; set; }
     public string? FileIssueDetail { get; set; }
     public ulong FileFrn { get; set; }
+    public long SidecarSizeBytes { get; set; }
+    public long SidecarLastWriteTicks { get; set; }
 
     public string FolderPath => Path.GetDirectoryName(FilePath) ?? string.Empty;
 }
@@ -59,6 +68,7 @@ public sealed class RootFolder
 public sealed class AppSettings
 {
     public bool PreserveDateModified { get; set; } = true;
+    public MetadataWriteMode MetadataWriteMode { get; set; } = MetadataWriteMode.Embedded;
     public bool WatchFoldersForChanges { get; set; } = true;
     public bool IncludeSubfoldersInFolderView { get; set; } = false;
     public bool OpenInAppViewerOnDoubleClick { get; set; } = true;

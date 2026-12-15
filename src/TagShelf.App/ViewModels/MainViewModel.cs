@@ -620,7 +620,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var windowsMetadata = new WindowsPropertyMetadataService();
         var exifToolMetadata = new ExifToolMetadataService(() => Settings.CustomExifToolPath);
-        _metadataService = new CompositeMetadataService(windowsMetadata, exifToolMetadata);
+        _metadataService = new CompositeMetadataService(windowsMetadata, exifToolMetadata, writeModeProvider: () => Settings.MetadataWriteMode);
         _scanner = new LibraryScanner(_database, _metadataService);
         _watcher = new LibraryWatcher();
         _editService = new TagEditService(_database, _metadataService, () => Settings.PreserveDateModified, _watcher);
@@ -2182,6 +2182,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ["Layout / GroupBy / Sort"] = $"Layout={Settings.LayoutStyle}, GroupBy={Settings.GroupByMode}, Sort={Settings.SortOrderIndex} (Desc={Settings.SortDescending})",
             ["Watch Folders"] = Settings.WatchFoldersForChanges.ToString(),
             ["Preserve Date Modified"] = Settings.PreserveDateModified.ToString(),
+            ["Metadata Storage"] = Settings.MetadataWriteMode.ToString(),
             ["Remember Last Session"] = Settings.RememberLastSession.ToString(),
             ["Include Subfolders"] = Settings.IncludeSubfoldersInFolderView.ToString(),
             ["In-App Viewer"] = Settings.OpenInAppViewerOnDoubleClick.ToString(),

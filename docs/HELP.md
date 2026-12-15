@@ -16,11 +16,17 @@ GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `
 - TagShelf indexes your folders recursively into a fast local cache while keeping your actual files untouched.
 - If you add a parent folder that already contains a previously added subfolder, TagShelf automatically absorbs the child root so files are never duplicated.
 
-### Where are my tags and ratings stored? (No lock-in)
-- **Directly inside your files — never held hostage to the app.**
+### Where are my tags and ratings stored?
+- Directly inside your files, or in standard `.xmp` sidecars — whichever you choose. Never held hostage to the app.
 - Unlike most photo managers that trap your organization inside a proprietary database (where leaving the app means losing all the work you put in), TagShelf writes every tag and star rating straight into the file itself using the Windows Property System (`System.Keywords` / `System.Rating`) and standard embedded XMP metadata (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`).
-- **If you ever stop using TagShelf, uninstall it, switch computers, or move your files elsewhere, you keep 100% of your tags and ratings.** They stay embedded in your files and remain readable in Windows File Explorer and other XMP-aware tools.
-- TagShelf's local SQLite database is purely a fast, disposable search index and settings store — deleting it and rescanning restores your entire tagged library directly from your files.
+- **XMP sidecar support:** TagShelf also reads existing `.xmp` sidecar files (`filename.ext.xmp` and `filename.xmp`, with `filename.ext.xmp` taking precedence if both exist) using **sidecar-first, field-level precedence** — fields defined in the sidecar override embedded values, while other fields (like camera info or dimensions) are inherited from the media file.
+- You can choose how TagShelf writes changes in **Settings → Files & Metadata → Metadata storage**:
+  - **Embedded in file (Default):** Writes directly to media files without creating new `.xmp` files. If a file already has an `.xmp` sidecar, TagShelf also updates that sidecar with your changes so the old sidecar doesn't override them on the next scan.
+  - **XMP sidecar (.xmp):** Leaves original media files untouched — writes only to companion `.xmp` files (ideal for preserving checksums, large videos on a NAS, or read-only archives).
+  - **Both embedded and XMP sidecar:** Writes to both the media file and a companion `.xmp` sidecar.
+- Unmanaged XMP fields and namespaces from other apps (Lightroom, digiKam, Immich, Darktable) are preserved intact, and paired sidecars automatically stay with their media files when renaming or moving to the Recycle Bin.
+- **If you ever stop using TagShelf, uninstall it, switch computers, or move your files elsewhere, you keep 100% of your tags and ratings.**
+- TagShelf's local SQLite database is purely a fast, disposable search index and settings store — deleting it and rescanning restores your entire tagged library directly from your files and sidecars.
 
 ---
 
@@ -202,8 +208,8 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 ### How do I control subfolder browsing?
 - Toggle **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to choose whether clicking a folder in the sidebar shows only direct files or includes nested subfolders.
 
-### Where do I configure file watching, Date Modified, viewer options, and diagnostics?
-- **Files & Metadata:** Toggle **Preserve original Date Modified** (keeps original file timestamps intact when writing tags/ratings) and **Watch folders for external file changes** (auto-syncs changes made outside TagShelf).
+### How do I configure tagging, viewer, and file behavior?
+- **Files & Metadata:** Choose **Metadata storage** (`Embedded in file`, `XMP sidecar (.xmp)`, or `Both embedded and XMP sidecar`), toggle **Preserve original Date Modified** (keeps original file timestamps intact when writing tags/ratings), and toggle **Watch folders for external file changes** (auto-syncs changes made outside TagShelf, including external `.xmp` sidecar edits).
 - **Media Viewer:** Configure double-click action, **Viewer toolbar style** (`Unified pill` vs. `Split pills`), **Viewer toolbar position** (5 positions), and Fit mode scaling for small images.
 - **Troubleshooting & Diagnostics:** Enable **Verbose diagnostic logging**, open the logs folder, export privacy-scrubbed diagnostic logs, or report a bug on GitHub. You can also press `F12` anytime to toggle a draggable live performance overlay showing CPU %, RAM, Managed Heap/GC, GPU VRAM, and thumbnail cache stats (with a manual **GC** button).
 
@@ -215,7 +221,8 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 ## Fix common issues
 
 ### Newly added or externally edited files aren't showing up
-- Click the **Rescan** (`↻`) button at the right end of the toolbar.
+- On startup, TagShelf automatically checks only the folders that changed since your last session on local Windows drives (and scans normally on network or removable drives).
+- Click the **Rescan** (`↻`) button at the right end of the toolbar anytime to force a full scan and refresh thumbnails.
 - Make sure **Watch folders for external file changes** is enabled in **Settings → Files & Metadata** for automatic live syncing.
 
 ### A file has a warning badge (⚠️) or appears under "File issues"

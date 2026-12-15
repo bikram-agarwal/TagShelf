@@ -395,15 +395,16 @@ public sealed class TagEditService
                         cancellationToken.ThrowIfCancellationRequested();
                         try
                         {
-                            _watcher?.SuppressPathBriefly(change.FilePath);
+                            SuppressMediaAndSidecars(change.FilePath);
                             _metadataService.WriteTags(change.FilePath, change.NewTags, preserveTimestamp);
                             succeededTags.Add(change);
 
                             var fileInfo = new FileInfo(change.FilePath);
                             bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(fileInfo.Attributes);
+                            var sidecarStamp = XmpSidecarService.GetSidecarStamp(change.FilePath);
                             pendingIndexEdits.Add(new IndexedFileEdit(
                                 change.FilePath, change.NewTags, null, fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly,
-                                RespelledTags(change)));
+                                RespelledTags(change), sidecarStamp.SizeBytes, sidecarStamp.LastWriteTicks));
                             updatedFiles[change.FilePath] = new FileStamp(fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly);
                         }
                         catch (Exception ex)
@@ -420,14 +421,16 @@ public sealed class TagEditService
                         cancellationToken.ThrowIfCancellationRequested();
                         try
                         {
-                            _watcher?.SuppressPathBriefly(change.FilePath);
+                            SuppressMediaAndSidecars(change.FilePath);
                             _metadataService.WriteRating(change.FilePath, change.NewRating, preserveTimestamp);
                             succeededRatings.Add(change);
 
                             var fileInfo = new FileInfo(change.FilePath);
                             bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(fileInfo.Attributes);
+                            var sidecarStamp = XmpSidecarService.GetSidecarStamp(change.FilePath);
                             pendingIndexEdits.Add(new IndexedFileEdit(
-                                change.FilePath, null, change.NewRating, fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly));
+                                change.FilePath, null, change.NewRating, fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly,
+                                SidecarSizeBytes: sidecarStamp.SizeBytes, SidecarLastWriteTicks: sidecarStamp.LastWriteTicks));
                             updatedFiles[change.FilePath] = new FileStamp(fileInfo.Length, fileInfo.LastWriteTimeUtc, isCloudOnly);
                         }
                         catch (Exception ex)
@@ -464,5 +467,15 @@ public sealed class TagEditService
             if (cancelled && succeeded == 0) cancellationToken.ThrowIfCancellationRequested();
             return new TagWriteResult(succeeded, failures, succeededTags, succeededRatings, updatedFiles, WasCancelled: cancelled);
         }, cancellationToken);
+    }
+
+    private void SuppressMediaAndSidecars(string mediaFilePath)
+    {
+        if (_watcher is null) return;
+        _watcher.SuppressPathBriefly(mediaFilePath);
+        foreach (string sidecarPath in XmpSidecarService.GetCandidateSidecarPaths(mediaFilePath))
+        {
+            _watcher.SuppressPathBriefly(sidecarPath);
+        }
     }
 }

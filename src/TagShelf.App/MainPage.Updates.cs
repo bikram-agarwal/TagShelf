@@ -161,9 +161,7 @@ public sealed partial class MainPage
             if (!isManual && !isSkipped)
             {
                 UpdateAvailableInfoBar.Title = Strings.Format(Strings.UpdateAvailableTitleFormat, release.VersionText);
-                UpdateAvailableInfoBar.Message = Strings.Format(
-                    Strings.UpdateAvailableMessageFormat,
-                    AppVariantDetector.CurrentVersionText);
+                UpdateAvailableInfoBar.Message = string.Empty;
                 UpdateAvailableInfoBar.IsOpen = true;
             }
         }
@@ -640,125 +638,6 @@ public sealed partial class MainPage
     {
         var secondaryBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
         var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
-        var codeBgBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
-        var codeBorderBrush = Converters.ThemeBrushHelper.ResolveBrush("ControlStrokeColorDefaultBrush");
-        var codeFontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New");
-
-        void AppendFormattedRuns(
-            Microsoft.UI.Xaml.Documents.InlineCollection inlines,
-            string text,
-            bool isBold = false,
-            bool isItalic = false)
-        {
-            Microsoft.UI.Xaml.Documents.Run MakeRun(string segment)
-            {
-                var run = new Microsoft.UI.Xaml.Documents.Run { Text = segment };
-                if (isBold) run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-                if (isItalic) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
-                return run;
-            }
-
-            int idx = 0;
-            while (idx < text.Length)
-            {
-                int nextBold = text.IndexOf("**", idx, StringComparison.Ordinal);
-                int nextCode = text.IndexOf('`', idx);
-                int nextLink = text.IndexOf('[', idx);
-                int nextItalic = text.IndexOf('*', idx);
-                while (nextItalic >= 0 && nextItalic + 1 < text.Length && text[nextItalic + 1] == '*')
-                {
-                    nextItalic = text.IndexOf('*', nextItalic + 2);
-                }
-
-                int earliest = int.MaxValue;
-                int kind = 0;
-                if (nextBold >= 0 && nextBold < earliest) { earliest = nextBold; kind = 1; }
-                if (nextCode >= 0 && nextCode < earliest) { earliest = nextCode; kind = 2; }
-                if (nextItalic >= 0 && nextItalic < earliest) { earliest = nextItalic; kind = 3; }
-                if (nextLink >= 0 && nextLink < earliest) { earliest = nextLink; kind = 4; }
-
-                if (kind == 0)
-                {
-                    inlines.Add(MakeRun(text[idx..]));
-                    break;
-                }
-
-                if (earliest > idx)
-                {
-                    inlines.Add(MakeRun(text[idx..earliest]));
-                }
-
-                if (kind == 1)
-                {
-                    int close = text.IndexOf("**", earliest + 2, StringComparison.Ordinal);
-                    if (close > earliest + 2)
-                    {
-                        AppendFormattedRuns(inlines, text[(earliest + 2)..close], isBold: true, isItalic);
-                        idx = close + 2;
-                        continue;
-                    }
-                }
-                else if (kind == 2)
-                {
-                    int close = text.IndexOf('`', earliest + 1);
-                    if (close > earliest + 1)
-                    {
-                        var badge = new Border
-                        {
-                            Background = codeBgBrush,
-                            BorderBrush = codeBorderBrush,
-                            BorderThickness = new Thickness(1),
-                            CornerRadius = new CornerRadius(4),
-                            Padding = new Thickness(4, 1, 4, 1),
-                            Margin = new Thickness(2, 0, 2, 0),
-                            Child = new TextBlock
-                            {
-                                Text = text[(earliest + 1)..close],
-                                FontFamily = codeFontFamily,
-                                FontSize = 12
-                            }
-                        };
-                        inlines.Add(new Microsoft.UI.Xaml.Documents.InlineUIContainer { Child = badge });
-                        idx = close + 1;
-                        continue;
-                    }
-                }
-                else if (kind == 3)
-                {
-                    int close = text.IndexOf('*', earliest + 1);
-                    if (close > earliest + 1)
-                    {
-                        AppendFormattedRuns(inlines, text[(earliest + 1)..close], isBold, isItalic: true);
-                        idx = close + 1;
-                        continue;
-                    }
-                }
-                else if (kind == 4)
-                {
-                    int labelEnd = text.IndexOf("](", earliest + 1, StringComparison.Ordinal);
-                    if (labelEnd > earliest + 1)
-                    {
-                        int urlEnd = text.IndexOf(')', labelEnd + 2);
-                        if (urlEnd > labelEnd + 2)
-                        {
-                            string linkLabel = text[(earliest + 1)..labelEnd];
-                            string rawUrl = text[(labelEnd + 2)..urlEnd].Trim();
-                            string resolvedUrl = ResolveChangelogLinkUrl(rawUrl);
-
-                            var hyperlink = new Microsoft.UI.Xaml.Documents.Hyperlink();
-                            AppendFormattedRuns(hyperlink.Inlines, linkLabel, isBold, isItalic);
-                            hyperlink.Click += (_, _) => OpenUrl(resolvedUrl);
-                            inlines.Add(hyperlink);
-                            idx = urlEnd + 1;
-                            continue;
-                        }
-                    }
-                }
-
-                inlines.Add(MakeRun(text[earliest..(earliest + 1)]));
-                idx = earliest + 1;
-            }
-        }
 
         RichTextBlock BuildRichLine(string text, double fontSize, bool bold = false)
         {
@@ -770,13 +649,20 @@ public sealed partial class MainPage
                 IsTextSelectionEnabled = true
             };
             var paragraph = new Microsoft.UI.Xaml.Documents.Paragraph();
-            AppendFormattedRuns(paragraph.Inlines, text, isBold: bold);
+            MarkdownTextHelper.AppendFormattedInlines(
+                paragraph.Inlines,
+                text,
+                isBold: bold,
+                codeFontSize: 12,
+                resolveLinkUrl: ResolveChangelogLinkUrl,
+                onOpenLink: OpenUrl);
             rtb.Blocks.Add(paragraph);
             return rtb;
         }
 
         var rootStack = new StackPanel { Spacing = 8, Padding = new Thickness(0, 2, 10, 4) };
         bool seenFirstHeading = false;
+        bool lastAddedDivider = false;
 
         using var reader = new StringReader(markdown);
         string? rawLine;
@@ -790,18 +676,23 @@ public sealed partial class MainPage
 
             if (trimmed == "---" || trimmed == "***")
             {
-                rootStack.Children.Add(new Border
+                if (rootStack.Children.Count > 0 && !lastAddedDivider)
                 {
-                    Height = 1,
-                    Background = dividerBrush,
-                    Margin = new Thickness(0, 4, 0, 4)
-                });
+                    rootStack.Children.Add(new Border
+                    {
+                        Height = 1,
+                        Background = dividerBrush,
+                        Margin = new Thickness(0, 6, 0, 2)
+                    });
+                    lastAddedDivider = true;
+                }
                 continue;
             }
 
             if (trimmed.StartsWith("## ", StringComparison.Ordinal))
             {
-                if (seenFirstHeading)
+                // Non-top H2 without an explicit `---` divider right before it gets a divider automatically.
+                if (seenFirstHeading && !lastAddedDivider)
                 {
                     rootStack.Children.Add(new Border
                     {
@@ -811,6 +702,7 @@ public sealed partial class MainPage
                     });
                 }
                 seenFirstHeading = true;
+                lastAddedDivider = false;
                 rootStack.Children.Add(BuildRichLine(trimmed[3..].Trim(), fontSize: 16, bold: true));
                 continue;
             }
@@ -818,17 +710,21 @@ public sealed partial class MainPage
             if (trimmed.StartsWith("# ", StringComparison.Ordinal))
             {
                 seenFirstHeading = true;
+                lastAddedDivider = false;
                 rootStack.Children.Add(BuildRichLine(trimmed[2..].Trim(), fontSize: 18, bold: true));
                 continue;
             }
 
             if (trimmed.StartsWith("### ", StringComparison.Ordinal))
             {
+                lastAddedDivider = false;
                 var subHeading = BuildRichLine(trimmed[4..].Trim(), fontSize: 14, bold: true);
                 subHeading.Margin = new Thickness(0, 4, 0, 0);
                 rootStack.Children.Add(subHeading);
                 continue;
             }
+
+            lastAddedDivider = false;
 
             if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal))
             {

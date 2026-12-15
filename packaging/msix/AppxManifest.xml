@@ -14,14 +14,14 @@
   IgnorableNamespaces="uap rescap">
 
   <Identity
-    Name="BikramAgarwal.TagShelf"
-    Publisher="CN=Bikram Agarwal"
+    Name="WizardWork.TagShelf"
+    Publisher="CN=1BAECF48-04D0-4648-B918-58C2A82DBBFF"
     Version="{{VERSION_4PART}}"
     ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>TagShelf</DisplayName>
-    <PublisherDisplayName>Bikram Agarwal</PublisherDisplayName>
+    <PublisherDisplayName>WizardWork</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 

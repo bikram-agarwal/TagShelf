@@ -69,10 +69,12 @@ public sealed class FileOperationsService
             throw new IOException($"A file named '{trimmed}' already exists in this folder.");
         }
 
+        bool hasSiblingWithSameStem = XmpSidecarService.HasSiblingMediaWithSameStem(currentFilePath);
         _watcher?.SuppressPathBriefly(currentFilePath);
         _watcher?.SuppressPathBriefly(destinationPath);
 
         File.Move(currentFilePath, destinationPath);
+        RenamePairedSidecars(currentFilePath, destinationPath, hasSiblingWithSameStem);
         _database.RenameMediaPath(
             currentFilePath,
             destinationPath,
@@ -84,6 +86,7 @@ public sealed class FileOperationsService
 
     public string RepairWrongExtension(string oldPath)
     {
+        bool hasSiblingWithSameStem = XmpSidecarService.HasSiblingMediaWithSameStem(oldPath);
         _watcher?.SuppressPathBriefly(oldPath);
         string newPath = MediaFileHealthService.RenameWrongExtension(oldPath,
             candidate => _watcher?.SuppressPathBriefly(candidate));
@@ -92,6 +95,7 @@ public sealed class FileOperationsService
         {
             _database.RenameMediaPath(oldPath, newPath, Path.GetFileName(newPath),
                 Path.GetExtension(newPath).ToLowerInvariant(), clearFileIssue: true);
+            RenamePairedSidecars(oldPath, newPath, hasSiblingWithSameStem);
         }
         catch (Exception ex)
         {
@@ -160,10 +164,87 @@ public sealed class FileOperationsService
 
         if (removed.Count > 0)
         {
+            RecyclePairedSidecars(removed);
             try { _database.DeleteMediaByPaths(removed); }
             catch (SqliteException ex) { failures.Add($"Files were removed, but the library index could not be updated: {ex.Message}"); }
         }
         return new RecycleDeleteResult(removed.Count, confirmed, failures);
+    }
+
+    private void RenamePairedSidecars(string oldMediaPath, string newMediaPath, bool hadSiblingWithSameStem)
+    {
+        // 1) Extension-inclusive sidecar (photo.jpg.xmp -> renamed.jpg.xmp)
+        TryMoveSidecar(oldMediaPath + XmpSidecarService.SidecarExtension, newMediaPath + XmpSidecarService.SidecarExtension);
+
+        // 2) Extension-replaced sidecar (photo.xmp -> renamed.xmp) — only if no other sibling media shares the old stem.
+        if (!hadSiblingWithSameStem)
+        {
+            string oldStemSidecar = Path.ChangeExtension(oldMediaPath, XmpSidecarService.SidecarExtension);
+            string newStemSidecar = Path.ChangeExtension(newMediaPath, XmpSidecarService.SidecarExtension);
+            if (!string.Equals(oldStemSidecar, newStemSidecar, StringComparison.OrdinalIgnoreCase))
+            {
+                TryMoveSidecar(oldStemSidecar, newStemSidecar);
+            }
+        }
+    }
+
+    private void TryMoveSidecar(string sourceSidecar, string destinationSidecar)
+    {
+        if (!File.Exists(sourceSidecar)) return;
+        if (!string.Equals(sourceSidecar, destinationSidecar, StringComparison.OrdinalIgnoreCase) && File.Exists(destinationSidecar))
+        {
+            return;
+        }
+
+        try
+        {
+            _watcher?.SuppressPathBriefly(sourceSidecar);
+            _watcher?.SuppressPathBriefly(destinationSidecar);
+            File.Move(sourceSidecar, destinationSidecar);
+        }
+        catch
+        {
+            // Keep the primary media rename intact even if the companion sidecar is locked.
+        }
+    }
+
+    private void RecyclePairedSidecars(IReadOnlyList<string> removedMediaPaths)
+    {
+        var sidecarRequests = new List<RecycleRequest>();
+        var queuedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string mediaPath in removedMediaPaths)
+        {
+            string exactSidecar = mediaPath + XmpSidecarService.SidecarExtension;
+            TryQueueSidecarRecycle(exactSidecar, queuedPaths, sidecarRequests);
+
+            if (!XmpSidecarService.HasSiblingMediaWithSameStem(mediaPath))
+            {
+                string stemSidecar = Path.ChangeExtension(mediaPath, XmpSidecarService.SidecarExtension);
+                TryQueueSidecarRecycle(stemSidecar, queuedPaths, sidecarRequests);
+            }
+        }
+
+        if (sidecarRequests.Count == 0) return;
+
+        try
+        {
+            _recycle(sidecarRequests);
+        }
+        catch
+        {
+            // Media deletion already succeeded; ignore best-effort sidecar recycle errors.
+        }
+    }
+
+    private void TryQueueSidecarRecycle(string sidecarPath, HashSet<string> queuedPaths, List<RecycleRequest> requests)
+    {
+        if (!queuedPaths.Add(sidecarPath) || !File.Exists(sidecarPath)) return;
+        var version = FileVersion.TryCapture(sidecarPath);
+        if (version is null) return;
+
+        _watcher?.SuppressPathBriefly(sidecarPath);
+        requests.Add(new RecycleRequest(sidecarPath, version.Value));
     }
 
     public RecycleRestoreResult RestoreFromRecycleBin(IReadOnlyList<RecycledFileRecord> records)

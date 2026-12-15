@@ -157,6 +157,17 @@ public sealed class LibraryWatcher : IDisposable
             _pendingFiles[fullPath] = rootId;
             ArmTimer();
         }
+        else if (XmpSidecarService.IsSidecarPath(fullPath))
+        {
+            if (IsSuppressed(fullPath)) return;
+
+            foreach (string pairedMediaPath in XmpSidecarService.FindPairedMediaPathsForSidecar(fullPath))
+            {
+                if (IsSuppressed(pairedMediaPath)) continue;
+                _pendingFiles[pairedMediaPath] = rootId;
+                ArmTimer();
+            }
+        }
 
         // A vanished path can be a directory even when its name has an extension, including a media extension.
         // Reconciling that prefix also covers move-outs, which arrive as a delete with no matching creation.

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using TagShelf.Core.Diagnostics;
+using TagShelf.Core.Models;
 
 namespace TagShelf.Core.Metadata;
 
@@ -160,15 +161,18 @@ public sealed class CompositeMetadataService : IMetadataService
     private readonly WindowsPropertyMetadataService _windowsService;
     private readonly ExifToolMetadataService _exifToolService;
     private readonly NativeXmpMetadataService _nativeXmpService;
+    private readonly Func<MetadataWriteMode> _writeModeProvider;
 
     public CompositeMetadataService(
         WindowsPropertyMetadataService windowsService,
         ExifToolMetadataService exifToolService,
-        NativeXmpMetadataService? nativeXmpService = null)
+        NativeXmpMetadataService? nativeXmpService = null,
+        Func<MetadataWriteMode>? writeModeProvider = null)
     {
         _windowsService = windowsService;
         _exifToolService = exifToolService;
         _nativeXmpService = nativeXmpService ?? new NativeXmpMetadataService();
+        _writeModeProvider = writeModeProvider ?? (() => MetadataWriteMode.Embedded);
     }
 
     public string? FindExifToolExecutablePath() => _exifToolService.FindExecutablePath();
@@ -181,7 +185,7 @@ public sealed class CompositeMetadataService : IMetadataService
         {
             if (_nativeXmpService.TryReadXmpMetadata(filePath, out var xmpTags, out var xmpRating))
             {
-                return metadata with
+                metadata = metadata with
                 {
                     Tags = metadata.Tags.Count > 0 ? metadata.Tags : xmpTags,
                     Rating = metadata.Rating > 0 ? metadata.Rating : xmpRating,
@@ -189,10 +193,57 @@ public sealed class CompositeMetadataService : IMetadataService
                 };
             }
         }
+
+        // Sidecar-first field-level precedence: embedded metadata is the base layer, and any field explicitly
+        // defined in an XMP sidecar overrides its embedded counterpart (including explicitly cleared values).
+        if (!isCloudOnly && XmpSidecarService.TryReadSidecar(filePath, out var sidecar))
+        {
+            metadata = metadata with
+            {
+                Tags = sidecar.HasTags ? sidecar.Tags : metadata.Tags,
+                Rating = sidecar.HasRating ? sidecar.Rating : metadata.Rating,
+                IsReadable = true
+            };
+        }
+
         return metadata;
     }
 
     public void WriteTags(string filePath, IReadOnlyList<string> tags, bool preserveDateModified)
+    {
+        var writeMode = _writeModeProvider();
+        if (writeMode == MetadataWriteMode.Sidecar)
+        {
+            XmpSidecarService.WriteTags(filePath, tags);
+            return;
+        }
+
+        WriteEmbeddedTags(filePath, tags, preserveDateModified);
+
+        if (writeMode == MetadataWriteMode.Both || XmpSidecarService.FindExistingSidecarPath(filePath) is not null)
+        {
+            XmpSidecarService.WriteTags(filePath, tags);
+        }
+    }
+
+    public void WriteRating(string filePath, int rating, bool preserveDateModified)
+    {
+        var writeMode = _writeModeProvider();
+        if (writeMode == MetadataWriteMode.Sidecar)
+        {
+            XmpSidecarService.WriteRating(filePath, rating);
+            return;
+        }
+
+        WriteEmbeddedRating(filePath, rating, preserveDateModified);
+
+        if (writeMode == MetadataWriteMode.Both || XmpSidecarService.FindExistingSidecarPath(filePath) is not null)
+        {
+            XmpSidecarService.WriteRating(filePath, rating);
+        }
+    }
+
+    private void WriteEmbeddedTags(string filePath, IReadOnlyList<string> tags, bool preserveDateModified)
     {
         try
         {
@@ -215,7 +266,7 @@ public sealed class CompositeMetadataService : IMetadataService
         }
     }
 
-    public void WriteRating(string filePath, int rating, bool preserveDateModified)
+    private void WriteEmbeddedRating(string filePath, int rating, bool preserveDateModified)
     {
         try
         {

@@ -8153,6 +8153,7 @@ public sealed partial class MainPage : Page
                 HoverLabel = newHoverLabel,
                 IncludeSubfoldersInFolderView = current.IncludeSubfoldersInFolderView,
                 PreserveDateModified = current.PreserveDateModified,
+                MetadataWriteMode = current.MetadataWriteMode,
                 WatchFoldersForChanges = current.WatchFoldersForChanges,
                 GroupByPath = ViewModel.GroupByMode == 4,
                 GroupByMode = ViewModel.GroupByMode,
@@ -9009,6 +9010,51 @@ public sealed partial class MainPage : Page
         fitBehaviorRow.Children.Add(fitBehaviorCombo);
 
         // 3. Files & Metadata
+        static string MetadataStorageSubtitle(int modeIndex) => modeIndex switch
+        {
+            1 => Strings.MetadataStorageSidecarSubtitle,
+            2 => Strings.MetadataStorageBothSubtitle,
+            _ => Strings.MetadataStorageEmbeddedSubtitle
+        };
+
+        var metadataStorageCombo = new ComboBox
+        {
+            MinWidth = 210,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            SelectedIndex = Math.Clamp((int)ViewModel.Settings.MetadataWriteMode, 0, 2)
+        };
+        metadataStorageCombo.Items.Add(Strings.MetadataStorageEmbedded);
+        metadataStorageCombo.Items.Add(Strings.MetadataStorageSidecar);
+        metadataStorageCombo.Items.Add(Strings.MetadataStorageBoth);
+
+        var metadataStorageRow = new Grid
+        {
+            ColumnSpacing = 16,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        metadataStorageRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metadataStorageRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var metadataStorageLabels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        metadataStorageLabels.Children.Add(new TextBlock
+        {
+            Text = Strings.SettingsMetadataStorageTitle,
+            Style = bodyStrongStyle,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var metadataStorageSubtitle = new TextBlock
+        {
+            Text = MetadataStorageSubtitle(metadataStorageCombo.SelectedIndex),
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
+            TextWrapping = TextWrapping.Wrap
+        };
+        metadataStorageLabels.Children.Add(metadataStorageSubtitle);
+        Grid.SetColumn(metadataStorageLabels, 0);
+        Grid.SetColumn(metadataStorageCombo, 1);
+        metadataStorageRow.Children.Add(metadataStorageLabels);
+        metadataStorageRow.Children.Add(metadataStorageCombo);
+
         var (preserveRow, preserveToggle, _) = CreateToggleRow(
             Strings.SettingsPreserveDateModifiedTitle,
             Strings.SettingsPreserveDateModifiedSubtitle,
@@ -9087,6 +9133,7 @@ public sealed partial class MainPage : Page
                 HoverLabel = current.HoverLabel,
                 IncludeSubfoldersInFolderView = subfoldersToggle.IsOn,
                 PreserveDateModified = preserveToggle.IsOn,
+                MetadataWriteMode = (MetadataWriteMode)Math.Clamp(metadataStorageCombo.SelectedIndex, 0, 2),
                 WatchFoldersForChanges = watchToggle.IsOn,
                 GroupByPath = ViewModel.GroupByMode == 4,
                 GroupByMode = ViewModel.GroupByMode,
@@ -9146,6 +9193,11 @@ public sealed partial class MainPage : Page
         };
         hudPositionCombo.SelectionChanged += (_, _) => SaveInstant();
         fitBehaviorCombo.SelectionChanged += (_, _) => SaveInstant();
+        metadataStorageCombo.SelectionChanged += (_, _) =>
+        {
+            metadataStorageSubtitle.Text = MetadataStorageSubtitle(metadataStorageCombo.SelectedIndex);
+            SaveInstant();
+        };
         preserveToggle.Toggled += (_, _) => SaveInstant();
         watchToggle.Toggled += (_, _) => SaveInstant();
         verboseToggle.Toggled += (_, _) => SaveInstant();
@@ -9157,7 +9209,7 @@ public sealed partial class MainPage : Page
         };
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionStartupBrowsing, rememberRow, subfoldersRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionMediaViewer, doubleClickRow, viewerLayoutRow, hudPositionRow, fitBehaviorRow));
-        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, preserveRow, watchRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, metadataStorageRow, preserveRow, watchRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionTroubleshooting, verboseRow, reportBugRow));
 
         return new ScrollViewer
@@ -9176,9 +9228,6 @@ public sealed partial class MainPage : Page
         var cardBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
         var cardStrokeBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
         var dividerBrush = Converters.ThemeBrushHelper.ResolveBrush("DividerStrokeColorDefaultBrush");
-        var codeBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
-        var codeBorderBrush = Converters.ThemeBrushHelper.ResolveBrush("ControlStrokeColorDefaultBrush");
-        var codeFontFamily = new FontFamily("Cascadia Mono, Consolas");
 
         var sections = HelpMarkdownParser.LoadFromBundledFile();
         var searchBox = new TextBox
@@ -9187,106 +9236,6 @@ public sealed partial class MainPage : Page
             Margin = new Thickness(0, 0, 0, 10)
         };
         var resultsStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 10, 24) };
-
-        void AppendFormattedInlines(
-            Microsoft.UI.Xaml.Documents.InlineCollection inlines,
-            string text,
-            bool isBold,
-            bool isItalic)
-        {
-            Microsoft.UI.Xaml.Documents.Run MakeRun(string segment)
-            {
-                var run = new Microsoft.UI.Xaml.Documents.Run { Text = segment };
-                if (isBold) run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-                if (isItalic) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
-                return run;
-            }
-
-            int idx = 0;
-            while (idx < text.Length)
-            {
-                int nextBold = text.IndexOf("**", idx, StringComparison.Ordinal);
-                int nextCode = text.IndexOf('`', idx);
-                int nextItalic = text.IndexOf('*', idx);
-                while (nextItalic >= 0 && nextItalic + 1 < text.Length && text[nextItalic + 1] == '*')
-                {
-                    nextItalic = text.IndexOf('*', nextItalic + 2);
-                }
-
-                int earliest = int.MaxValue;
-                int kind = 0; // 1=bold, 2=code, 3=italic
-                if (nextBold >= 0 && nextBold < earliest) { earliest = nextBold; kind = 1; }
-                if (nextCode >= 0 && nextCode < earliest) { earliest = nextCode; kind = 2; }
-                if (nextItalic >= 0 && nextItalic < earliest) { earliest = nextItalic; kind = 3; }
-
-                if (kind == 0)
-                {
-                    inlines.Add(MakeRun(text[idx..]));
-                    break;
-                }
-
-                if (earliest > idx)
-                {
-                    inlines.Add(MakeRun(text[idx..earliest]));
-                }
-
-                if (kind == 1)
-                {
-                    int close = text.IndexOf("**", earliest + 2, StringComparison.Ordinal);
-                    if (close > earliest + 2)
-                    {
-                        AppendFormattedInlines(inlines, text[(earliest + 2)..close], isBold: true, isItalic);
-                        idx = close + 2;
-                        continue;
-                    }
-                }
-                else if (kind == 2)
-                {
-                    int close = text.IndexOf('`', earliest + 1);
-                    if (close > earliest + 1)
-                    {
-                        var codeText = new TextBlock
-                        {
-                            Text = text[(earliest + 1)..close],
-                            FontFamily = codeFontFamily,
-                            FontSize = 12.5,
-                            LineHeight = 0,
-                            TextLineBounds = TextLineBounds.TrimToCapHeight,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            FontWeight = isBold ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                            FontStyle = isItalic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal
-                        };
-                        var codeBadge = new Border
-                        {
-                            Background = codeBackgroundBrush,
-                            BorderBrush = codeBorderBrush,
-                            BorderThickness = new Thickness(1),
-                            CornerRadius = new CornerRadius(4),
-                            Padding = new Thickness(5, 3, 5, 1),
-                            Margin = new Thickness(2, 0, 2, 0),
-                            RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform { Y = 4 },
-                            Child = codeText
-                        };
-                        inlines.Add(new Microsoft.UI.Xaml.Documents.InlineUIContainer { Child = codeBadge });
-                        idx = close + 1;
-                        continue;
-                    }
-                }
-                else if (kind == 3)
-                {
-                    int close = text.IndexOf('*', earliest + 1);
-                    if (close > earliest + 1)
-                    {
-                        AppendFormattedInlines(inlines, text[(earliest + 1)..close], isBold, isItalic: true);
-                        idx = close + 1;
-                        continue;
-                    }
-                }
-
-                inlines.Add(MakeRun(text[earliest..(earliest + 1)]));
-                idx = earliest + 1;
-            }
-        }
 
         RichTextBlock CreateFormattedTextBlock(string text, bool isStrong = false)
         {
@@ -9299,7 +9248,7 @@ public sealed partial class MainPage : Page
                 IsTextSelectionEnabled = false
             };
             var paragraph = new Microsoft.UI.Xaml.Documents.Paragraph();
-            AppendFormattedInlines(paragraph.Inlines, text, isBold: isStrong, isItalic: false);
+            MarkdownTextHelper.AppendFormattedInlines(paragraph.Inlines, text, isBold: isStrong, isItalic: false);
             rtb.Blocks.Add(paragraph);
             return rtb;
         }

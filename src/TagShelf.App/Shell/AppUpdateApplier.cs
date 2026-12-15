@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Services;
 
@@ -111,7 +110,8 @@ internal static class AppUpdateApplier
     }
 
     /// <summary>
-    /// Launches the installer or detached zip-swap helper. Caller should immediately close/exit TagShelf after this returns.
+    /// Launches the installer or a detached copy of <c>TagShelf.exe</c> from <c>%TEMP%</c> to swap the staged update
+    /// without invoking PowerShell or cmd.exe. Caller should immediately close/exit TagShelf after this returns.
     /// </summary>
     public static void LaunchPreparedUpdate(PreparedUpdate prepared)
     {
@@ -133,47 +133,32 @@ internal static class AppUpdateApplier
             throw new InvalidOperationException("Prepared portable update is missing staging paths.");
         }
 
-        string scriptDir = GetTempUpdateDirectory();
-        Directory.CreateDirectory(scriptDir);
-        string scriptPath = Path.Combine(scriptDir, $"apply-update-{Guid.NewGuid():N}.ps1");
+        string updaterDir = GetTempUpdateDirectory();
+        Directory.CreateDirectory(updaterDir);
+        string updaterExePath = Path.Combine(updaterDir, $"TagShelf-Updater-{Guid.NewGuid():N}.exe");
 
-        // Write UTF-8 with BOM so Windows PowerShell 5.1 handles non-ASCII paths reliably.
-        File.WriteAllText(scriptPath, BuildZipSwapScript(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        // Copy the current install's launcher to %TEMP% so the updater holds zero handles inside InstallRoot or app\
+        // and is guaranteed to support --apply-update even when updating to an older release archive.
+        string currentLauncherPath = Path.Combine(prepared.InstallRoot, "TagShelf.exe");
+        string sourceLauncherPath = File.Exists(currentLauncherPath)
+            ? currentLauncherPath
+            : Path.Combine(prepared.StagingDirectory, "TagShelf.exe");
+        File.Copy(sourceLauncherPath, updaterExePath, overwrite: true);
 
         int currentPid = Environment.ProcessId;
-        string powershellExe = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.System),
-            "WindowsPowerShell",
-            "v1.0",
-            "powershell.exe");
-        if (!File.Exists(powershellExe))
-        {
-            powershellExe = "powershell.exe";
-        }
-
-        string arguments =
-            $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" " +
-            $"-ProcessId {currentPid} " +
-            $"-InstallRoot \"{EscapePowerShellArg(prepared.InstallRoot)}\" " +
-            $"-StagingDir \"{EscapePowerShellArg(prepared.StagingDirectory)}\" " +
-            $"-ZipPath \"{EscapePowerShellArg(prepared.DownloadedFilePath)}\" " +
-            $"-ScriptPath \"{EscapePowerShellArg(scriptPath)}\"";
-
-        DiagnosticLog.Info("Update", $"Launching portable zip swap helper for PID {currentPid}.");
+        DiagnosticLog.Info("Update", $"Launching zero-shell portable updater for PID {currentPid}.");
         var helperStartInfo = new ProcessStartInfo
         {
-            FileName = powershellExe,
-            Arguments = arguments,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden
+            FileName = updaterExePath,
+            WorkingDirectory = updaterDir,
+            UseShellExecute = false
         };
+        helperStartInfo.ArgumentList.Add("--apply-update");
+        helperStartInfo.ArgumentList.Add(currentPid.ToString());
+        helperStartInfo.ArgumentList.Add(prepared.InstallRoot);
+        helperStartInfo.ArgumentList.Add(prepared.StagingDirectory);
+        helperStartInfo.ArgumentList.Add(prepared.DownloadedFilePath);
         Process.Start(helperStartInfo);
-    }
-
-    private static string EscapePowerShellArg(string path)
-    {
-        return path.TrimEnd('\\').Replace("\"", "\\\"");
     }
 
     private static void TryDeleteDirectory(string path)
@@ -189,93 +174,6 @@ internal static class AppUpdateApplier
         {
             // Best-effort cleanup.
         }
-    }
-
-    private static string BuildZipSwapScript()
-    {
-        return """
-            param(
-                [Parameter(Mandatory = $true)][int]$ProcessId,
-                [Parameter(Mandatory = $true)][string]$InstallRoot,
-                [Parameter(Mandatory = $true)][string]$StagingDir,
-                [Parameter(Mandatory = $true)][string]$ZipPath,
-                [Parameter(Mandatory = $true)][string]$ScriptPath
-            )
-
-            $ErrorActionPreference = 'Stop'
-
-            # 1. Wait for TagShelf to exit cleanly so all handles in app\ are released.
-            $deadline = (Get-Date).AddSeconds(30)
-            while ((Get-Date) -lt $deadline) {
-                $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-                if (-not $proc) { break }
-                Start-Sleep -Milliseconds 250
-            }
-            Start-Sleep -Milliseconds 400
-
-            $appDir = Join-Path $InstallRoot 'app'
-            $backupDir = Join-Path $InstallRoot 'app.old'
-            $stagedAppDir = Join-Path $StagingDir 'app'
-            $launcherExe = Join-Path $InstallRoot 'TagShelf.exe'
-
-            $movedOldApp = $false
-            try {
-                if (Test-Path -LiteralPath $backupDir) {
-                    Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
-                }
-
-                # 2. Move current app\ aside (with brief retry for transient AV/indexer locks).
-                if (Test-Path -LiteralPath $appDir) {
-                    $moved = $false
-                    for ($attempt = 0; $attempt -lt 20; $attempt++) {
-                        try {
-                            Move-Item -LiteralPath $appDir -Destination $backupDir -Force
-                            $moved = $true
-                            $movedOldApp = $true
-                            break
-                        } catch {
-                            Start-Sleep -Milliseconds 300
-                        }
-                    }
-                    if (-not $moved) {
-                        throw "Could not replace locked app folder."
-                    }
-                }
-
-                # 3. Move staged app\ into place (atomic same-volume rename).
-                Move-Item -LiteralPath $stagedAppDir -Destination $appDir -Force
-
-                # 4. Update root-level files without touching Data\ or user files.
-                Get-ChildItem -LiteralPath $StagingDir -File -Force | ForEach-Object {
-                    $destFile = Join-Path $InstallRoot $_.Name
-                    Copy-Item -LiteralPath $_.FullName -Destination $destFile -Force
-                }
-
-                # Ensure .portable marker remains present for portable/lite builds.
-                $portableMarker = Join-Path $InstallRoot '.portable'
-                if (-not (Test-Path -LiteralPath $portableMarker)) {
-                    [System.IO.File]::WriteAllBytes($portableMarker, [byte[]]@())
-                }
-            } catch {
-                # Roll back so the user is never left with a broken install.
-                if ($movedOldApp -and -not (Test-Path -LiteralPath $appDir) -and (Test-Path -LiteralPath $backupDir)) {
-                    try { Move-Item -LiteralPath $backupDir -Destination $appDir -Force } catch { }
-                }
-            } finally {
-                # 5. Best-effort cleanup of backup, staging, and downloaded zip.
-                try { if (Test-Path -LiteralPath $backupDir) { Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
-                try { if (Test-Path -LiteralPath $StagingDir) { Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
-                try { if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue } } catch { }
-
-                # 6. Relaunch TagShelf.
-                if (Test-Path -LiteralPath $launcherExe) {
-                    Start-Process -FilePath $launcherExe -WorkingDirectory $InstallRoot
-                }
-
-                # 7. Self-delete helper script.
-                try { Remove-Item -LiteralPath $ScriptPath -Force -ErrorAction SilentlyContinue } catch { }
-            }
-            """;
     }
 }
 

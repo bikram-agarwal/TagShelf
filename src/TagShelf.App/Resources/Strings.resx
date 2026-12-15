@@ -1136,6 +1136,27 @@ Open Microsoft's official download page now?</value>
   <data name="SettingsPreserveDateModifiedSubtitle" xml:space="preserve">
     <value>Keep original file timestamps when editing tags/stars</value>
   </data>
+  <data name="SettingsMetadataStorageTitle" xml:space="preserve">
+    <value>Metadata storage</value>
+  </data>
+  <data name="MetadataStorageEmbedded" xml:space="preserve">
+    <value>Embedded in file</value>
+  </data>
+  <data name="MetadataStorageSidecar" xml:space="preserve">
+    <value>XMP sidecar (.xmp)</value>
+  </data>
+  <data name="MetadataStorageBoth" xml:space="preserve">
+    <value>Both embedded and XMP sidecar</value>
+  </data>
+  <data name="MetadataStorageEmbeddedSubtitle" xml:space="preserve">
+    <value>Writes tags and ratings directly into media files without creating new .xmp files. If a file already has an .xmp sidecar, it is updated too.</value>
+  </data>
+  <data name="MetadataStorageSidecarSubtitle" xml:space="preserve">
+    <value>Leaves original media files untouched by writing tags and ratings to companion .xmp files instead.</value>
+  </data>
+  <data name="MetadataStorageBothSubtitle" xml:space="preserve">
+    <value>Writes tags and ratings to both the media file and a companion .xmp sidecar.</value>
+  </data>
   <data name="SettingsWatchFoldersTitle" xml:space="preserve">
     <value>Watch folders for external file changes</value>
   </data>
@@ -1483,7 +1504,7 @@ Open Microsoft's official download page now?</value>
     <value>Current: {0} ({1})</value>
   </data>
   <data name="UpdateAvailableTitleFormat" xml:space="preserve">
-    <value>TagShelf v{0} is available</value>
+    <value>A new TagShelf v{0} is available</value>
   </data>
   <data name="UpdateAvailableMessageFormat" xml:space="preserve">
     <value>A new update is ready (you have v{0}).</value>

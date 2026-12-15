@@ -25,7 +25,9 @@ public sealed record IndexedFileEdit(
     long? SizeBytes,
     DateTime? LastWriteUtc,
     bool IsCloudOnly,
-    IReadOnlyList<string>? RespelledTags = null);
+    IReadOnlyList<string>? RespelledTags = null,
+    long? SidecarSizeBytes = null,
+    long? SidecarLastWriteTicks = null);
 
 public readonly record struct RootUsnCheckpoint(
     long RootFolderId,
@@ -178,6 +180,8 @@ public sealed class LibraryDatabase : IDisposable
             EnsureColumnExists(connection, "MediaFiles", "FileIssue", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "MediaFiles", "FileIssueDetail", "TEXT NULL");
             EnsureColumnExists(connection, "MediaFiles", "FileFrn", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(connection, "MediaFiles", "SidecarSizeBytes", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(connection, "MediaFiles", "SidecarLastWriteTicks", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "PhotoHashes", "AlgorithmVersion", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(connection, "CompareMetadataCache", "ReadPolicyVersion", "INTEGER NOT NULL DEFAULT 0");
             EnsureMediaPathIdentity(connection);
@@ -257,6 +261,10 @@ public sealed class LibraryDatabase : IDisposable
             {
                 case nameof(AppSettings.PreserveDateModified):
                     if (bool.TryParse(value, out var preserve)) settings.PreserveDateModified = preserve;
+                    break;
+                case nameof(AppSettings.MetadataWriteMode):
+                    if (int.TryParse(value, out var writeMode) && Enum.IsDefined(typeof(MetadataWriteMode), writeMode))
+                        settings.MetadataWriteMode = (MetadataWriteMode)writeMode;
                     break;
                 case nameof(AppSettings.WatchFoldersForChanges):
                     if (bool.TryParse(value, out var watch)) settings.WatchFoldersForChanges = watch;
@@ -425,6 +433,7 @@ public sealed class LibraryDatabase : IDisposable
             using var connection = OpenConnection();
             using var transaction = connection.BeginTransaction();
             UpsertSetting(connection, transaction, nameof(AppSettings.PreserveDateModified), settings.PreserveDateModified.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.MetadataWriteMode), ((int)settings.MetadataWriteMode).ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.WatchFoldersForChanges), settings.WatchFoldersForChanges.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.IncludeSubfoldersInFolderView), settings.IncludeSubfoldersInFolderView.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.OpenInAppViewerOnDoubleClick), settings.OpenInAppViewerOnDoubleClick.ToString());
@@ -1080,12 +1089,12 @@ public sealed class LibraryDatabase : IDisposable
         }
     }
 
-    public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly)> GetIndexedFileStamps(long rootFolderId)
+    public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly, long SidecarSizeBytes, long SidecarLastWriteTicks)> GetIndexedFileStamps(long rootFolderId)
     {
-        var map = new Dictionary<string, (long, string, long, long, bool)>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, (long, string, long, long, bool, long, long)>(StringComparer.OrdinalIgnoreCase);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly FROM MediaFiles WHERE RootFolderId = $rootId;";
+        command.CommandText = "SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly, SidecarSizeBytes, SidecarLastWriteTicks FROM MediaFiles WHERE RootFolderId = $rootId;";
         command.Parameters.AddWithValue("$rootId", rootFolderId);
         using var reader = command.ExecuteReader();
         while (reader.Read())
@@ -1096,7 +1105,9 @@ public sealed class LibraryDatabase : IDisposable
                 storedPath,
                 reader.GetInt64(2),
                 reader.GetInt64(3),
-                reader.GetInt32(4) != 0);
+                reader.GetInt32(4) != 0,
+                reader.GetInt64(5),
+                reader.GetInt64(6));
         }
         return map;
     }
@@ -1105,16 +1116,16 @@ public sealed class LibraryDatabase : IDisposable
     /// Indexed range lookup for stamps under <paramref name="folderPath"/>, avoiding a full-root scan when syncing
     /// individual dirty folders.
     /// </summary>
-    public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly)> GetIndexedFileStampsUnderFolder(long rootFolderId, string folderPath)
+    public Dictionary<string, (long Id, string FilePath, long SizeBytes, long LastWriteTicks, bool IsCloudOnly, long SidecarSizeBytes, long SidecarLastWriteTicks)> GetIndexedFileStampsUnderFolder(long rootFolderId, string folderPath)
     {
         string prefix = PathNormalizer.AsPrefix(folderPath);
         string upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
-        var map = new Dictionary<string, (long, string, long, long, bool)>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, (long, string, long, long, bool, long, long)>(StringComparer.OrdinalIgnoreCase);
 
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly
+            SELECT Id, FilePath, FileSizeBytes, LastWriteTimeUtc, IsCloudOnly, SidecarSizeBytes, SidecarLastWriteTicks
             FROM MediaFiles
             WHERE RootFolderId = $rootId
               AND FilePath COLLATE WINDOWS_PATH >= $lower
@@ -1132,7 +1143,9 @@ public sealed class LibraryDatabase : IDisposable
                 storedPath,
                 reader.GetInt64(2),
                 reader.GetInt64(3),
-                reader.GetInt32(4) != 0);
+                reader.GetInt32(4) != 0,
+                reader.GetInt64(5),
+                reader.GetInt64(6));
         }
         return map;
     }
@@ -1288,6 +1301,13 @@ public sealed class LibraryDatabase : IDisposable
             var stampCloud = updateStamp.Parameters.Add("$cloud", SqliteType.Integer);
             var stampId = updateStamp.Parameters.Add("$id", SqliteType.Integer);
 
+            using var updateSidecarStamp = connection.CreateCommand();
+            updateSidecarStamp.Transaction = transaction;
+            updateSidecarStamp.CommandText = "UPDATE MediaFiles SET SidecarSizeBytes = $sidecarSize, SidecarLastWriteTicks = $sidecarMtime WHERE Id = $id;";
+            var sidecarStampSize = updateSidecarStamp.Parameters.Add("$sidecarSize", SqliteType.Integer);
+            var sidecarStampMtime = updateSidecarStamp.Parameters.Add("$sidecarMtime", SqliteType.Integer);
+            var sidecarStampId = updateSidecarStamp.Parameters.Add("$id", SqliteType.Integer);
+
             using var updateRating = connection.CreateCommand();
             updateRating.Transaction = transaction;
             updateRating.CommandText = "UPDATE MediaFiles SET Rating = $rating WHERE Id = $id;";
@@ -1317,6 +1337,14 @@ public sealed class LibraryDatabase : IDisposable
                     stampCloud.Value = edit.IsCloudOnly ? 1 : 0;
                     stampId.Value = mediaFileId;
                     updateStamp.ExecuteNonQuery();
+                }
+
+                if (edit.SidecarSizeBytes.HasValue && edit.SidecarLastWriteTicks.HasValue)
+                {
+                    sidecarStampSize.Value = edit.SidecarSizeBytes.Value;
+                    sidecarStampMtime.Value = edit.SidecarLastWriteTicks.Value;
+                    sidecarStampId.Value = mediaFileId;
+                    updateSidecarStamp.ExecuteNonQuery();
                 }
 
                 if (edit.Rating.HasValue)
@@ -1785,10 +1813,10 @@ public sealed class LibraryDatabase : IDisposable
         command.CommandText = """
             INSERT INTO MediaFiles(
                 RootFolderId, FilePath, FileName, Extension, Kind, FileSizeBytes,
-                CreationTimeUtc, LastWriteTimeUtc, DateTakenUtc, Width, Height, DurationSeconds, IsCloudOnly, Rating, FileIssue, FileIssueDetail, FileFrn)
+                CreationTimeUtc, LastWriteTimeUtc, DateTakenUtc, Width, Height, DurationSeconds, IsCloudOnly, Rating, FileIssue, FileIssueDetail, FileFrn, SidecarSizeBytes, SidecarLastWriteTicks)
             VALUES(
                 $rootId, $path, $name, $ext, $kind, $size,
-                $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating, $issue, $issueDetail, $fileFrn)
+                $ctime, $mtime, $taken, $w, $h, $dur, $cloud, $rating, $issue, $issueDetail, $fileFrn, $sidecarSize, $sidecarMtime)
             ON CONFLICT(FilePath COLLATE WINDOWS_PATH) DO UPDATE SET
                 RootFolderId = excluded.RootFolderId,
                 FilePath = excluded.FilePath,
@@ -1806,7 +1834,9 @@ public sealed class LibraryDatabase : IDisposable
                 Rating = excluded.Rating,
                 FileIssue = excluded.FileIssue,
                 FileIssueDetail = excluded.FileIssueDetail,
-                FileFrn = CASE WHEN excluded.FileFrn != 0 THEN excluded.FileFrn ELSE MediaFiles.FileFrn END
+                FileFrn = CASE WHEN excluded.FileFrn != 0 THEN excluded.FileFrn ELSE MediaFiles.FileFrn END,
+                SidecarSizeBytes = excluded.SidecarSizeBytes,
+                SidecarLastWriteTicks = excluded.SidecarLastWriteTicks
             RETURNING Id;
             """;
         command.Parameters.AddWithValue("$rootId", item.RootFolderId);
@@ -1826,6 +1856,8 @@ public sealed class LibraryDatabase : IDisposable
         command.Parameters.AddWithValue("$issue", (int)item.FileIssue);
         command.Parameters.AddWithValue("$issueDetail", item.FileIssueDetail is null ? DBNull.Value : item.FileIssueDetail);
         command.Parameters.AddWithValue("$fileFrn", unchecked((long)item.FileFrn));
+        command.Parameters.AddWithValue("$sidecarSize", item.SidecarSizeBytes);
+        command.Parameters.AddWithValue("$sidecarMtime", item.SidecarLastWriteTicks);
 
         long mediaFileId = Convert.ToInt64(command.ExecuteScalar());
         item.Id = mediaFileId;

@@ -462,6 +462,7 @@ public sealed class LibraryScanner
         var extension = info.Extension.ToLowerInvariant();
         var (fileIssue, fileIssueDetail) = MediaFileHealthService.Inspect(info.FullName, isCloudOnly);
         _usnJournal.TryGetFileReferenceNumber(info.FullName, isDirectory: false, out ulong fileFrn);
+        var sidecarStamp = isCloudOnly ? default : XmpSidecarService.GetSidecarStamp(info.FullName);
 
         return new MediaItem
         {
@@ -482,7 +483,9 @@ public sealed class LibraryScanner
             Tags = metadata.Tags.ToList(),
             FileIssue = fileIssue,
             FileIssueDetail = fileIssueDetail,
-            FileFrn = fileFrn
+            FileFrn = fileFrn,
+            SidecarSizeBytes = sidecarStamp.SizeBytes,
+            SidecarLastWriteTicks = sidecarStamp.LastWriteTicks
         };
     }
 
@@ -555,13 +558,16 @@ public sealed class LibraryScanner
             seenPaths.Add(info.FullName);
             bool isCloudOnly = OneDriveHelper.IsCloudOnlyPlaceholder(info.Attributes);
             bool forceReread = forceRereadPaths is not null && forceRereadPaths.Contains(info.FullName);
+            var sidecarStamp = isCloudOnly ? default : XmpSidecarService.GetSidecarStamp(info.FullName);
 
             if (!forceReread &&
                 existingStamps.TryGetValue(info.FullName, out var stamp) &&
                 string.Equals(stamp.FilePath, info.FullName, StringComparison.Ordinal) &&
                 stamp.SizeBytes == info.Length &&
                 stamp.LastWriteTicks == info.LastWriteTimeUtc.Ticks &&
-                stamp.IsCloudOnly == isCloudOnly)
+                stamp.IsCloudOnly == isCloudOnly &&
+                stamp.SidecarSizeBytes == sidecarStamp.SizeBytes &&
+                stamp.SidecarLastWriteTicks == sidecarStamp.LastWriteTicks)
             {
                 continue; // Unchanged — skip metadata read
             }
