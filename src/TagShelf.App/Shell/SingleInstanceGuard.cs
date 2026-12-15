@@ -58,6 +58,34 @@ internal static class SingleInstanceGuard
             executeOnlyOnce: false);
     }
 
+    /// <summary>
+    /// Releases the single-instance mutex and activation event before exiting for an in-place update,
+    /// so the relaunched process can immediately become primary.
+    /// </summary>
+    public static void Release()
+    {
+        try
+        {
+            _activateRegistration?.Unregister(waitObject: null);
+            _activateRegistration = null;
+        }
+        catch { }
+
+        try
+        {
+            _activateRequested?.Dispose();
+            _activateRequested = null;
+        }
+        catch { }
+
+        try
+        {
+            _instanceMutex?.Dispose();
+            _instanceMutex = null;
+        }
+        catch { }
+    }
+
     [DllImport("user32.dll")]
     private static extern bool AllowSetForegroundWindow(int processId);
 }

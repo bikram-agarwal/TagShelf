@@ -41,7 +41,7 @@ See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walk
 
 - **Writes directly to your files:** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever.
 - **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set ratings (`0`–`5`), or batch-rename files (`F2`). Drag files onto sidebar tags to apply them, or drag tags onto files.
-- **Global tag cleanup & renaming:** Spotted a typo or want to standardize inconsistent tags? Combine tags with an AND filter, rename a tag globally across every file in one operation, or remove a stray tag from your entire library.
+- **Advanced filters & tag cleanup:** Spotted a typo or want to standardize inconsistent tags? Combine tags, folder and ratings with include/exclude filters, rename a tag globally across every file in one operation, or remove a stray tag from your entire library.
 - **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Safely reverses tag/rating edits on disk and restores files moved to the Recycle Bin.
 - **Preserve Date Modified:** Keeps original file modification timestamps intact when editing metadata (enabled by default).
 

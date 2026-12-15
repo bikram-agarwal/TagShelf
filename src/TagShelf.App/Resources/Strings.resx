@@ -1461,4 +1461,118 @@ Open Microsoft's official download page now?</value>
   <data name="CompareRenameDialogTitle" xml:space="preserve">
     <value>Rename file</value>
   </data>
+  <data name="UpdateSectionTitle" xml:space="preserve">
+    <value>Updates</value>
+  </data>
+  <data name="UpdateAutoCheckLabel" xml:space="preserve">
+    <value>Check for updates automatically</value>
+  </data>
+  <data name="UpdateAutoCheckSubtitle" xml:space="preserve">
+    <value>Quietly check GitHub Releases on startup and every 12 hours</value>
+  </data>
+  <data name="UpdateCheckButton" xml:space="preserve">
+    <value>Check update</value>
+  </data>
+  <data name="UpdateCheckingStatus" xml:space="preserve">
+    <value>Checking for updates…</value>
+  </data>
+  <data name="UpdateUpToDateStatusFormat" xml:space="preserve">
+    <value>You're up to date ({0} · {1})</value>
+  </data>
+  <data name="UpdateCurrentStatusFormat" xml:space="preserve">
+    <value>Current: {0} ({1})</value>
+  </data>
+  <data name="UpdateAvailableTitleFormat" xml:space="preserve">
+    <value>TagShelf v{0} is available</value>
+  </data>
+  <data name="UpdateAvailableMessageFormat" xml:space="preserve">
+    <value>A new update is ready (you have v{0}).</value>
+  </data>
+  <data name="UpdateNoMatchingAssetMessageFormat" xml:space="preserve">
+    <value>TagShelf v{0} is on GitHub, but no matching {1} package was found for this build.</value>
+  </data>
+  <data name="UpdateCheckFailedMessageFormat" xml:space="preserve">
+    <value>Couldn't check for updates: {0}</value>
+  </data>
+  <data name="UpdateActionUpdate" xml:space="preserve">
+    <value>Update</value>
+  </data>
+  <data name="UpdateActionViewRelease" xml:space="preserve">
+    <value>View Release</value>
+  </data>
+  <data name="UpdateActionRetry" xml:space="preserve">
+    <value>Retry</value>
+  </data>
+  <data name="UpdateActionDownloadManually" xml:space="preserve">
+    <value>Download manually</value>
+  </data>
+  <data name="UpdateVariantSetup" xml:space="preserve">
+    <value>Installer</value>
+  </data>
+  <data name="UpdateVariantPortable" xml:space="preserve">
+    <value>Portable</value>
+  </data>
+  <data name="UpdateVariantLite" xml:space="preserve">
+    <value>Lite</value>
+  </data>
+  <data name="UpdateDialogTitleFormat" xml:space="preserve">
+    <value>Update to TagShelf v{0}</value>
+  </data>
+  <data name="UpdateDialogSummaryFormat" xml:space="preserve">
+    <value>Size: {0}</value>
+  </data>
+  <data name="UpdateDialogDownloadingFormat" xml:space="preserve">
+    <value>Downloading {0}… ({1} / {2})</value>
+  </data>
+  <data name="UpdateDialogDownloadingUnknownFormat" xml:space="preserve">
+    <value>Downloading {0}… ({1})</value>
+  </data>
+  <data name="UpdateDialogPreparing" xml:space="preserve">
+    <value>Verifying and preparing update…</value>
+  </data>
+  <data name="UpdateDialogRestarting" xml:space="preserve">
+    <value>Installing update and restarting TagShelf…</value>
+  </data>
+  <data name="UpdateDialogFailedFormat" xml:space="preserve">
+    <value>Update failed: {0}</value>
+  </data>
+  <data name="UpdateDialogNoReleaseNotes" xml:space="preserve">
+    <value>View the GitHub release page for the full changelog.</value>
+  </data>
+  <data name="UpdateDialogInstallNow" xml:space="preserve">
+    <value>Download &amp; Update</value>
+  </data>
+  <data name="UpdateChangelogButton" xml:space="preserve">
+    <value>Changelog</value>
+  </data>
+  <data name="UpdateChangelogDialogTitle" xml:space="preserve">
+    <value>Changelog</value>
+  </data>
+  <data name="UpdateChangelogLoading" xml:space="preserve">
+    <value>Loading changelog…</value>
+  </data>
+  <data name="UpdateChangelogFailedFormat" xml:space="preserve">
+    <value>Couldn't load changelog: {0}</value>
+  </data>
+  <data name="UpdateChangelogViewOnGitHub" xml:space="preserve">
+    <value>View on GitHub</value>
+  </data>
+  <data name="UpdateUpToDateShort" xml:space="preserve">
+    <value>Up to date</value>
+  </data>
+  <data name="UpdateFooterUpToDate" xml:space="preserve">
+    <value>You're up to date</value>
+  </data>
+  <data name="UpdateFooterNewVersionLabel" xml:space="preserve">
+    <value>Update available:</value>
+  </data>
+  <data name="UpdateViewReleaseTooltip" xml:space="preserve">
+    <value>View release on GitHub</value>
+  </data>
+  <data name="UpdateRefreshTooltip" xml:space="preserve">
+    <value>Check for updates</value>
+  </data>
+  <data name="CommonBack" xml:space="preserve">
+    <value>Back</value>
+  </data>
 </root>

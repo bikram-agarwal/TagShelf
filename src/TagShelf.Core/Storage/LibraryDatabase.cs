@@ -378,6 +378,18 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.CompareFolderHistory):
                     settings.CompareFolderHistory = value;
                     break;
+                case nameof(AppSettings.CheckForUpdatesAutomatically):
+                    if (bool.TryParse(value, out var checkUpdates)) settings.CheckForUpdatesAutomatically = checkUpdates;
+                    break;
+                case nameof(AppSettings.LastUpdateCheckUtc):
+                    settings.LastUpdateCheckUtc = string.IsNullOrWhiteSpace(value) ? null : value;
+                    break;
+                case nameof(AppSettings.SkippedUpdateVersion):
+                    settings.SkippedUpdateVersion = string.IsNullOrWhiteSpace(value) ? null : value;
+                    break;
+                case nameof(AppSettings.LastUpdateCheckETag):
+                    settings.LastUpdateCheckETag = string.IsNullOrWhiteSpace(value) ? null : value;
+                    break;
             }
         }
         return settings;
@@ -432,6 +444,10 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.CustomExifToolPath), settings.CustomExifToolPath ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.VerboseLogging), settings.VerboseLogging.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.CompareFolderHistory), settings.CompareFolderHistory ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.CheckForUpdatesAutomatically), settings.CheckForUpdatesAutomatically.ToString());
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastUpdateCheckUtc), settings.LastUpdateCheckUtc ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.SkippedUpdateVersion), settings.SkippedUpdateVersion ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastUpdateCheckETag), settings.LastUpdateCheckETag ?? string.Empty);
             transaction.Commit();
         }
     }

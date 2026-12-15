@@ -16,6 +16,7 @@ using TagShelf.App.Shell;
 using TagShelf.App.ViewModels;
 using TagShelf.Core.Diagnostics;
 using TagShelf.Core.Models;
+using TagShelf.Core.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.ApplicationModel.DataTransfer.DragDrop;
 using Windows.Foundation;
@@ -292,6 +293,7 @@ public sealed partial class MainPage : Page
             {
                 await ViewModel.InitializeAsync();
                 ScrollToFirstExpandedGroupOnStartup();
+                TriggerStartupUpdateCheckIfDue();
             }
             catch (Exception ex)
             {
@@ -781,6 +783,8 @@ public sealed partial class MainPage : Page
         ReleaseVideoPlayerSource(InspectorVideoPlayer, disposePlayer: true);
         ReleaseVideoPlayerSource(LightboxVideoPlayer, disposePlayer: true);
         StopDiagnosticsHud();
+        StopPeriodicUpdateTimer();
+        _updateService.Dispose();
         ViewModel.Dispose();
     }
 
@@ -8369,10 +8373,24 @@ public sealed partial class MainPage : Page
         ContentDialog? settingsDialog = null;
         int currentTabIndex = Math.Clamp(initialTabIndex, 0, 3);
         bool openDiagnosticsAfterClose = false;
+        bool openChangelogAfterClose = false;
+        UpdateReleaseInfo? pendingUpdateToInstall = null;
 
         void RequestOpenDiagnostics()
         {
             openDiagnosticsAfterClose = true;
+            settingsDialog?.Hide();
+        }
+
+        void RequestOpenChangelog()
+        {
+            openChangelogAfterClose = true;
+            settingsDialog?.Hide();
+        }
+
+        void RequestInstallUpdate(UpdateReleaseInfo release)
+        {
+            pendingUpdateToInstall = release;
             settingsDialog?.Hide();
         }
 
@@ -8411,6 +8429,20 @@ public sealed partial class MainPage : Page
         var helpTabBtn = CreateTabButton(Strings.TabHelp, "\uE897");
         var aboutTabBtn = CreateTabButton(Strings.TabAbout, "\uE946");
 
+        var aboutTabBadge = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 0, 0),
+            Visibility = HasAvailableUpdate ? Visibility.Visible : Visibility.Collapsed
+        };
+        if (aboutTabBtn.Content is StackPanel aboutTabContent)
+        {
+            aboutTabContent.Children.Add(aboutTabBadge);
+        }
+
         Grid.SetColumn(libraryTabBtn, 0);
         Grid.SetColumn(settingsTabBtn, 1);
         Grid.SetColumn(helpTabBtn, 2);
@@ -8435,6 +8467,14 @@ public sealed partial class MainPage : Page
         var libraryTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var helpTabHost = new Grid();
         var aboutTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        void SyncAboutViewportHeight()
+        {
+            if (aboutTabView.Content is FrameworkElement aboutRoot && aboutTabView.ViewportHeight > 0)
+            {
+                aboutRoot.MinHeight = aboutTabView.ViewportHeight;
+            }
+        }
+        aboutTabView.SizeChanged += (_, _) => SyncAboutViewportHeight();
         var settingsTabHost = new Grid();
 
         double initialContentHeight = _cachedSettingsTabHeight.HasValue
@@ -8470,6 +8510,7 @@ public sealed partial class MainPage : Page
             StyleTab(settingsTabBtn, tabIndex == 1);
             StyleTab(helpTabBtn, tabIndex == 2);
             StyleTab(aboutTabBtn, tabIndex == 3);
+            aboutTabBadge.Fill = tabIndex == 3 ? activeFg : activeBg;
             ApplyLibraryScanButton();
         }
 
@@ -8488,7 +8529,8 @@ public sealed partial class MainPage : Page
             libraryTabView.Content = BuildLibraryTabContent();
             helpTabHost.Children.Clear();
             helpTabHost.Children.Add(BuildHelpTabContent());
-            aboutTabView.Content = BuildAboutTabContent();
+            aboutTabView.Content = BuildAboutTabContent(RequestInstallUpdate, RequestOpenChangelog);
+            SyncAboutViewportHeight();
             settingsTabHost.Children.Clear();
             var settingsElement = BuildSettingsTabContent(
                 theme =>
@@ -8569,7 +8611,19 @@ public sealed partial class MainPage : Page
         settingsDialog.PrimaryButtonClick += (_, _) => scanFileIssues = true;
         ApplyLibraryScanButton();
 
-        await ShowDialogWithScrimAsync(settingsDialog, dismissOnOutsideClick: true);
+        void OnDialogUpdateStateChanged() => DispatcherQueue.TryEnqueue(() =>
+        {
+            aboutTabBadge.Visibility = HasAvailableUpdate ? Visibility.Visible : Visibility.Collapsed;
+        });
+        _updateStateChanged += OnDialogUpdateStateChanged;
+        try
+        {
+            await ShowDialogWithScrimAsync(settingsDialog, dismissOnOutsideClick: true);
+        }
+        finally
+        {
+            _updateStateChanged -= OnDialogUpdateStateChanged;
+        }
 
         if (scanFileIssues)
         {
@@ -8579,6 +8633,17 @@ public sealed partial class MainPage : Page
         if (openDiagnosticsAfterClose)
         {
             await ShowDiagnosticsDialogAsync();
+        }
+
+        if (openChangelogAfterClose)
+        {
+            await ShowChangelogDialogAsync();
+            await OpenSettingsDialogAsync(initialTabIndex: 3);
+        }
+
+        if (pendingUpdateToInstall is not null)
+        {
+            await ShowUpdateInstallDialogAsync(pendingUpdateToInstall);
         }
     }
 
@@ -9052,7 +9117,12 @@ public sealed partial class MainPage : Page
                 LastSelectedRating = ViewModel.ActiveRatingFilter,
                 KindFilterIndex = ViewModel.KindFilterIndex,
                 CustomExifToolPath = current.CustomExifToolPath,
-                VerboseLogging = verboseToggle.IsOn
+                VerboseLogging = verboseToggle.IsOn,
+                CompareFolderHistory = current.CompareFolderHistory,
+                CheckForUpdatesAutomatically = current.CheckForUpdatesAutomatically,
+                LastUpdateCheckUtc = current.LastUpdateCheckUtc,
+                SkippedUpdateVersion = current.SkippedUpdateVersion,
+                LastUpdateCheckETag = current.LastUpdateCheckETag
             });
             ApplyLightboxControlsPosition(newHudPos);
         }
@@ -9555,52 +9625,75 @@ public sealed partial class MainPage : Page
         return rootGrid;
     }
 
-    private UIElement BuildAboutTabContent()
+    private UIElement BuildAboutTabContent(
+        Action<UpdateReleaseInfo>? onRequestInstallUpdate = null,
+        Action? onRequestOpenChangelog = null)
     {
-        var assemblyVersion = typeof(MainPage).Assembly.GetName().Version;
-        string versionLabel = assemblyVersion is not null
-            ? $"v{assemblyVersion.Major}.{assemblyVersion.Minor}.{Math.Max(0, assemblyVersion.Build)}"
-            : "v0.1.0";
+        var secondaryBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
+        var chipBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
+        var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        string variantLabel = GetVariantDisplayName(AppVariantDetector.CurrentVariant);
 
-        var rootStack = new StackPanel
+        Border CreateHeaderChip(string text) => new()
         {
-            Spacing = 14,
-            Padding = new Thickness(0, 14, 0, 4),
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-
-        // Header: TagShelf + version badge + tagline
-        var headerStack = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        titleRow.Children.Add(new TextBlock
-        {
-            Text = Strings.AppName,
-            FontSize = 24,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        titleRow.Children.Add(new Border
-        {
-            Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush"),
+            Background = chipBackgroundBrush,
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8, 2, 8, 2),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
-                Text = versionLabel,
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush")
+                Text = text,
+                Style = captionStyle,
+                Foreground = secondaryBrush
             }
+        };
+
+        // Two-row layout: Row 0 (*) centers the hero block vertically; Row 1 (Auto) anchors cards to the bottom.
+        var rootGrid = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var heroStack = new StackPanel
+        {
+            Spacing = 14,
+            Margin = new Thickness(0, 14, 0, 14),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        // Header: TagShelf, tagline, and centered (version) (variant) chips row below tagline
+        var headerStack = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+        headerStack.Children.Add(new TextBlock
+        {
+            Text = Strings.AppName,
+            FontSize = 24,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center
         });
-        headerStack.Children.Add(titleRow);
         headerStack.Children.Add(new TextBlock
         {
             Text = Strings.AboutTagline,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush"),
+            Style = captionStyle,
+            Foreground = secondaryBrush,
             HorizontalAlignment = HorizontalAlignment.Center
         });
-        rootStack.Children.Add(headerStack);
+        var chipsRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        chipsRow.Children.Add(CreateHeaderChip($"v{AppVariantDetector.CurrentVersionText}"));
+        if (!string.IsNullOrEmpty(variantLabel))
+        {
+            chipsRow.Children.Add(CreateHeaderChip(variantLabel));
+        }
+        headerStack.Children.Add(chipsRow);
+        heroStack.Children.Add(headerStack);
 
         // Faces row: TagShelf icon + circular Bikram author photo (matching Remember's About modal)
         var facesRow = new StackPanel
@@ -9656,9 +9749,9 @@ public sealed partial class MainPage : Page
 
         facesRow.Children.Add(appIconBtn);
         facesRow.Children.Add(authorPhotoBtn);
-        rootStack.Children.Add(facesRow);
+        heroStack.Children.Add(facesRow);
 
-        rootStack.Children.Add(new TextBlock
+        heroStack.Children.Add(new TextBlock
         {
             Text = Strings.AboutMadeBy,
             Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
@@ -9684,15 +9777,44 @@ public sealed partial class MainPage : Page
             }
         };
         starButton.Click += (_, _) => OpenUrl("https://github.com/bikram-agarwal/TagShelf");
-        rootStack.Children.Add(starButton);
+        heroStack.Children.Add(starButton);
+
+        Grid.SetRow(heroStack, 0);
+        rootGrid.Children.Add(heroStack);
+
+        var bottomStack = new StackPanel
+        {
+            Spacing = 14,
+            Padding = new Thickness(0, 0, 0, 4),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+
+        // Updates section (hidden on Microsoft Store MSIX builds)
+        if (BuildAboutUpdatesCard(
+                release => onRequestInstallUpdate?.Invoke(release),
+                () => onRequestOpenChangelog?.Invoke()) is { } updatesCard)
+        {
+            bottomStack.Children.Add(updatesCard);
+        }
+        else
+        {
+            var msixChangelogBtn = new Button
+            {
+                Content = Strings.UpdateChangelogButton,
+                Padding = new Thickness(10, 4, 10, 4),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            msixChangelogBtn.Click += (_, _) => onRequestOpenChangelog?.Invoke();
+            bottomStack.Children.Add(msixChangelogBtn);
+        }
 
         // "More from Bikram" section
-        var moreStack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+        var moreStack = new StackPanel { Spacing = 8 };
         moreStack.Children.Add(new TextBlock
         {
             Text = Strings.AboutMoreFromBikram,
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-            Foreground = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush")
+            Foreground = secondaryBrush
         });
 
         moreStack.Children.Add(BuildAboutAppCard(
@@ -9711,8 +9833,10 @@ public sealed partial class MainPage : Page
             "ms-appx:///Assets/About/obtainx.png",
             "https://bikram-agarwal.github.io/obtainx"));
 
-        rootStack.Children.Add(moreStack);
-        return rootStack;
+        bottomStack.Children.Add(moreStack);
+        Grid.SetRow(bottomStack, 1);
+        rootGrid.Children.Add(bottomStack);
+        return rootGrid;
     }
 
     private Button BuildAboutAppCard(string appName, string tagline, string iconUri, string url)

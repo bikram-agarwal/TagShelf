@@ -100,6 +100,10 @@ public sealed class AppSettings
     public string? CustomExifToolPath { get; set; }
     public bool VerboseLogging { get; set; } = false;
     public string CompareFolderHistory { get; set; } = string.Empty;
+    public bool CheckForUpdatesAutomatically { get; set; } = true;
+    public string? LastUpdateCheckUtc { get; set; }
+    public string? SkippedUpdateVersion { get; set; }
+    public string? LastUpdateCheckETag { get; set; }
 }
 
 public sealed record CompareFolderPair(string SourceFolder, string DestinationFolder);
