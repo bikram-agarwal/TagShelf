@@ -250,7 +250,7 @@ jobs:
   #       - name: Submit updated manifest to microsoft/winget-pkgs
   #         uses: vedantmgoyal9/winget-releaser@latest
   #         with:
-  #           identifier: BikramAgarwal.TagShelf
+  #           identifier: WizardWork.TagShelf
   #           installers-regex: '-setup\.exe$'
   #           token: ${{ secrets.WINGET_TOKEN }}
   # ---------------------------------------------------------------------------

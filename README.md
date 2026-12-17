@@ -1,6 +1,6 @@
 # TagShelf
 
-<p align="center"><img alt="TagShelf Banner" src="docs/assets/feature_tagshelf.jpg" /></p>
+<p align="center"><img alt="TagShelf Banner" src="docs/assets/HeroArt_1920x1080.png" /></p>
 
 <p align="center"><em>Your tags & ratings stay in your files, not locked in the app.</em></p>
 
