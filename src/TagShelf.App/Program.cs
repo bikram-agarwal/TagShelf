@@ -5,6 +5,9 @@ using Microsoft.UI.Xaml;
 using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.Core.Diagnostics;
+using TagShelf.Core.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 #if FRAMEWORK_DEPENDENT
 using Microsoft.Windows.ApplicationModel.DynamicDependency;
 #endif
@@ -16,15 +19,26 @@ public static class Program
     private const string WindowsAppRuntimeDownloadUrl = "https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads";
     private const uint WindowsAppSdk27MajorMinor = 0x00020007;
 
+    internal static string? InitialJumpAction { get; private set; }
+
     [STAThread]
     private static void Main(string[] args)
     {
-        // A second launch on the same library only brings the running window forward. This needs no WinUI and no log, so it
-        // runs before either is set up: a repeat launch is instant and leaves no "starting…" entry behind.
-        if (!SingleInstanceGuard.TryBecomePrimary())
+        string? jumpAction = JumpListManager.ParseAction(args);
+
+        if (!EnsureCompatibleDataDirectoryOrExit())
         {
             return;
         }
+
+        // A second launch on the same library only brings the running window forward (and forwards any Jump List action).
+        // This needs no WinUI and no log, so it runs before either is set up: a repeat launch is instant and leaves no "starting…" entry behind.
+        if (!SingleInstanceGuard.TryBecomePrimary(jumpAction))
+        {
+            return;
+        }
+
+        InitialJumpAction = jumpAction;
 
         InitializeDiagnosticsAndCrashHooks(args);
 
@@ -84,6 +98,114 @@ public static class Program
             DiagnosticLog.Shutdown();
         }
     }
+
+    private static bool EnsureCompatibleDataDirectoryOrExit()
+    {
+        while (true)
+        {
+            string dataDir = AppPaths.GetDataDirectory();
+            string dbPath = Path.Combine(dataDir, "library.db");
+            int dbVersion = LibraryDatabase.ReadSchemaVersion(dbPath);
+            if (dbVersion <= LibraryDatabase.CurrentSchemaVersion)
+            {
+                return true;
+            }
+
+            const int chooseFolderButtonId = 3001;
+            const int useDefaultButtonId = 3002;
+            const int closeButtonId = 3003;
+
+            var buttonList = new List<TaskDialogButton>
+            {
+                new() { nButtonID = chooseFolderButtonId, pszButtonText = Strings.StartupSchemaChooseFolderButton }
+            };
+            if (AppPaths.IsUsingCustomDataDirectory)
+            {
+                buttonList.Add(new() { nButtonID = useDefaultButtonId, pszButtonText = Strings.StartupSchemaUseDefaultButton });
+            }
+            buttonList.Add(new() { nButtonID = closeButtonId, pszButtonText = Strings.CommonClose });
+
+            int clickedButton = closeButtonId;
+            IntPtr buttonsPtr = Marshal.AllocHGlobal(Marshal.SizeOf<TaskDialogButton>() * buttonList.Count);
+            try
+            {
+                int buttonSize = Marshal.SizeOf<TaskDialogButton>();
+                for (int i = 0; i < buttonList.Count; i++)
+                {
+                    Marshal.StructureToPtr(buttonList[i], IntPtr.Add(buttonsPtr, i * buttonSize), fDeleteOld: false);
+                }
+
+                var config = new TaskDialogConfig
+                {
+                    cbSize = (uint)Marshal.SizeOf<TaskDialogConfig>(),
+                    hwndParent = IntPtr.Zero,
+                    dwFlags = 0x0008, // TDF_ALLOW_DIALOG_CANCELLATION
+                    pszWindowTitle = Strings.StartupSchemaIncompatibleTitle,
+                    pszMainInstruction = Strings.StartupSchemaIncompatibleMainInstruction,
+                    pszContent = Strings.Format(Strings.StartupSchemaIncompatibleContentFormat, dataDir),
+                    cButtons = (uint)buttonList.Count,
+                    pButtons = buttonsPtr,
+                    nDefaultButton = chooseFolderButtonId
+                };
+
+                int hr = TaskDialogIndirect(ref config, out int resultButton, out _, out _);
+                if (hr == 0)
+                {
+                    clickedButton = resultButton;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                int buttonSize = Marshal.SizeOf<TaskDialogButton>();
+                for (int i = 0; i < buttonList.Count; i++)
+                {
+                    Marshal.DestroyStructure<TaskDialogButton>(IntPtr.Add(buttonsPtr, i * buttonSize));
+                }
+                Marshal.FreeHGlobal(buttonsPtr);
+            }
+
+            if (clickedButton == useDefaultButtonId)
+            {
+                AppPaths.SetCustomDataDirectory(null);
+                continue;
+            }
+
+            if (clickedButton == chooseFolderButtonId)
+            {
+                string? picked = PickStartupFolderPath();
+                if (!string.IsNullOrWhiteSpace(picked))
+                {
+                    AppPaths.SetCustomDataDirectory(picked);
+                }
+                continue;
+            }
+
+            return false;
+        }
+    }
+
+    private static string? PickStartupFolderPath()
+    {
+        try
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, GetDesktopWindow());
+            var folder = picker.PickSingleFolderAsync().AsTask().GetAwaiter().GetResult();
+            return folder?.Path;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDesktopWindow();
 
     private static void InitializeDiagnosticsAndCrashHooks(string[] args)
     {

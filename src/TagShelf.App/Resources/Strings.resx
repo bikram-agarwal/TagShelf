@@ -1593,6 +1593,87 @@ Open Microsoft's official download page now?</value>
   <data name="UpdateRefreshTooltip" xml:space="preserve">
     <value>Check for updates</value>
   </data>
+  <data name="UpdateAutoCheckStoreSubtitle" xml:space="preserve">
+    <value>Quietly check Microsoft Store on startup and every 12 hours</value>
+  </data>
+  <data name="UpdateAvailableStoreTitle" xml:space="preserve">
+    <value>A new TagShelf update is available</value>
+  </data>
+  <data name="UpdateStoreAvailableStatus" xml:space="preserve">
+    <value>Update available from Microsoft Store</value>
+  </data>
+  <data name="UpdateStoreInstallingStatus" xml:space="preserve">
+    <value>Installing update via Microsoft Store…</value>
+  </data>
+  <data name="UpdateStoreCompletedStatus" xml:space="preserve">
+    <value>Update installed — restart TagShelf to apply</value>
+  </data>
+  <data name="SettingsDataFolderLabel" xml:space="preserve">
+    <value>Data folder</value>
+  </data>
+  <data name="SettingsDataFolderDefaultSuffix" xml:space="preserve">
+    <value>{0} (default)</value>
+  </data>
+  <data name="SettingsDataFolderChangeButton" xml:space="preserve">
+    <value>Change…</value>
+  </data>
+  <data name="SettingsDataFolderResetButton" xml:space="preserve">
+    <value>Reset</value>
+  </data>
+  <data name="SettingsDataFolderDialogTitle" xml:space="preserve">
+    <value>Change data folder</value>
+  </data>
+  <data name="SettingsDataFolderNewerSchemaTitle" xml:space="preserve">
+    <value>Newer data format</value>
+  </data>
+  <data name="SettingsDataFolderNewerSchemaMessage" xml:space="preserve">
+    <value>The database in "{0}" was created by a newer version of TagShelf and can't be opened by this version. Update TagShelf or choose another folder.</value>
+  </data>
+  <data name="SettingsDataFolderExistingMessage" xml:space="preserve">
+    <value>"{0}" already contains TagShelf data. How would you like to switch to it?</value>
+  </data>
+  <data name="SettingsDataFolderUseExistingButton" xml:space="preserve">
+    <value>Use existing &amp; restart</value>
+  </data>
+  <data name="SettingsDataFolderOverwriteButton" xml:space="preserve">
+    <value>Overwrite &amp; restart</value>
+  </data>
+  <data name="SettingsDataFolderEmptyMessage" xml:space="preserve">
+    <value>Switch TagShelf's data folder to "{0}"? TagShelf will restart to apply the change.</value>
+  </data>
+  <data name="SettingsDataFolderCopyAndRestartButton" xml:space="preserve">
+    <value>Copy current data &amp; restart</value>
+  </data>
+  <data name="SettingsDataFolderStartFreshButton" xml:space="preserve">
+    <value>Start fresh &amp; restart</value>
+  </data>
+  <data name="SettingsDataFolderResetTitle" xml:space="preserve">
+    <value>Reset data folder?</value>
+  </data>
+  <data name="SettingsDataFolderResetMessage" xml:space="preserve">
+    <value>Switch back to the default data folder ("{0}") and restart TagShelf? Your custom folder will not be deleted.</value>
+  </data>
+  <data name="SettingsDataFolderResetConfirmButton" xml:space="preserve">
+    <value>Reset &amp; restart</value>
+  </data>
+  <data name="SettingsDataFolderErrorFormat" xml:space="preserve">
+    <value>Couldn't switch data folder: {0}</value>
+  </data>
+  <data name="StartupSchemaIncompatibleTitle" xml:space="preserve">
+    <value>TagShelf — Newer data version</value>
+  </data>
+  <data name="StartupSchemaIncompatibleMainInstruction" xml:space="preserve">
+    <value>This data folder was updated by a newer version of TagShelf</value>
+  </data>
+  <data name="StartupSchemaIncompatibleContentFormat" xml:space="preserve">
+    <value>The database in "{0}" uses a newer format that this version of TagShelf can't open safely. Update TagShelf, choose another data folder, or switch back to the default folder (your shared folder won't be touched).</value>
+  </data>
+  <data name="StartupSchemaChooseFolderButton" xml:space="preserve">
+    <value>Choose another folder…</value>
+  </data>
+  <data name="StartupSchemaUseDefaultButton" xml:space="preserve">
+    <value>Use default folder</value>
+  </data>
   <data name="CommonBack" xml:space="preserve">
     <value>Back</value>
   </data>

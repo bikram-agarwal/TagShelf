@@ -17,12 +17,13 @@ internal static class SingleInstanceGuard
     private static Mutex? _instanceMutex;
     private static EventWaitHandle? _activateRequested;
     private static RegisteredWaitHandle? _activateRegistration;
+    private static string? _pendingActionFilePath;
 
     /// <summary>
     /// True when this process is the one to run. False when another instance already owns this data folder: it has been
-    /// asked to show its window and this process should exit. Never blocks startup because of an error here.
+    /// asked to show its window (and optionally run a Jump List action) and this process should exit. Never blocks startup because of an error here.
     /// </summary>
-    public static bool TryBecomePrimary()
+    public static bool TryBecomePrimary(string? pendingAction = null)
     {
         try
         {
@@ -30,10 +31,20 @@ internal static class SingleInstanceGuard
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dataDirectory.ToUpperInvariant())), 0, 8);
 
+            _pendingActionFilePath = Path.Combine(dataDirectory, ".pending-jump-action");
             _instanceMutex = new Mutex(initiallyOwned: false, $@"Local\TagShelf.Instance.{key}", out bool isFirst);
             _activateRequested = new EventWaitHandle(initialState: false, EventResetMode.AutoReset, $@"Local\TagShelf.Activate.{key}");
 
             if (isFirst) return true;
+
+            if (!string.IsNullOrWhiteSpace(pendingAction))
+            {
+                try
+                {
+                    File.WriteAllText(_pendingActionFilePath, pendingAction);
+                }
+                catch { }
+            }
 
             // This process was just started by the user, so it may hand the right to take the foreground to the other one.
             AllowSetForegroundWindow(-1);
@@ -47,15 +58,38 @@ internal static class SingleInstanceGuard
     }
 
     /// <summary>Calls <paramref name="onActivateRequested"/> (on a pool thread) whenever a later launch asks this instance to show itself.</summary>
-    public static void ListenForActivation(Action onActivateRequested)
+    public static void ListenForActivation(Action<string?> onActivateRequested)
     {
         if (_activateRequested is null || _activateRegistration is not null) return;
         _activateRegistration = ThreadPool.RegisterWaitForSingleObject(
             _activateRequested,
-            (_, _) => onActivateRequested(),
+            (_, _) =>
+            {
+                string? action = ConsumePendingAction();
+                onActivateRequested(action);
+            },
             state: null,
             Timeout.Infinite,
             executeOnlyOnce: false);
+    }
+
+    private static string? ConsumePendingAction()
+    {
+        if (string.IsNullOrEmpty(_pendingActionFilePath) || !File.Exists(_pendingActionFilePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            string action = File.ReadAllText(_pendingActionFilePath).Trim();
+            File.Delete(_pendingActionFilePath);
+            return string.IsNullOrWhiteSpace(action) ? null : action;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>

@@ -24,6 +24,10 @@ internal static class AppVariantDetector
         AppDistributionVariant.Portable or
         AppDistributionVariant.Lite;
 
+    public static bool IsStoreBuild => CurrentVariant == AppDistributionVariant.Msix;
+
+    public static bool IsUpdateCheckSupported => IsSelfUpdateSupported || IsStoreBuild;
+
     public static Version CurrentVersion
     {
         get

@@ -52,6 +52,7 @@
     <Content Include="Assets\AppIcon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\TagShelf.Cursors.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\About\**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\JumpList\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\docs\HELP.md" Link="Assets\HELP.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

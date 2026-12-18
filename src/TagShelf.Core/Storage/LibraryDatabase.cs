@@ -35,8 +35,28 @@ public readonly record struct RootUsnCheckpoint(
     ulong JournalId,
     long LastUsn);
 
+public sealed class IncompatibleDatabaseSchemaException : InvalidOperationException
+{
+    public string DatabasePath { get; }
+    public int DatabaseSchemaVersion { get; }
+    public int SupportedSchemaVersion { get; }
+
+    public IncompatibleDatabaseSchemaException(string databasePath, int databaseSchemaVersion, int supportedSchemaVersion)
+        : base($"Database '{databasePath}' uses schema version {databaseSchemaVersion}, which is newer than supported version {supportedSchemaVersion}.")
+    {
+        DatabasePath = databasePath;
+        DatabaseSchemaVersion = databaseSchemaVersion;
+        SupportedSchemaVersion = supportedSchemaVersion;
+    }
+}
+
 public sealed class LibraryDatabase : IDisposable
 {
+    /// <summary>
+    /// Increment ONLY when a release introduces a breaking (non-backward-compatible) SQLite schema change.
+    /// Additive column migrations do not require bumping this version.
+    /// </summary>
+    public const int CurrentSchemaVersion = 1;
     private const int PhotoHashVersion = 2;
     private const int CompareCacheVersion = 1;
 
@@ -45,6 +65,76 @@ public sealed class LibraryDatabase : IDisposable
     private long _metadataEditVersion;
 
     public string DatabasePath { get; }
+
+    /// <summary>
+    /// Reads SQLite's <c>PRAGMA user_version</c> without modifying the database file.
+    /// Returns 0 if the file does not exist or has not been stamped yet.
+    /// </summary>
+    public static int ReadSchemaVersion(string databasePath)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
+        {
+            return 0;
+        }
+
+        try
+        {
+            string cs = new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString();
+            using var conn = new SqliteConnection(cs);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version;";
+            object? scalar = cmd.ExecuteScalar();
+            return scalar is null || scalar is DBNull ? 0 : Convert.ToInt32(scalar);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Creates a consistent, self-contained copy of this SQLite database (including any WAL changes)
+    /// at <paramref name="destinationDatabasePath"/> using SQLite's online backup API.
+    /// </summary>
+    public void CopyDatabaseTo(string destinationDatabasePath)
+    {
+        string? destDir = Path.GetDirectoryName(destinationDatabasePath);
+        if (!string.IsNullOrEmpty(destDir))
+        {
+            Directory.CreateDirectory(destDir);
+        }
+
+        lock (_writeLock)
+        {
+            // Remove any stale WAL/SHM sidecars at the destination before overwriting.
+            foreach (string suffix in new[] { "-wal", "-shm" })
+            {
+                string sidecar = destinationDatabasePath + suffix;
+                if (File.Exists(sidecar))
+                {
+                    File.Delete(sidecar);
+                }
+            }
+
+            string destCs = new SqliteConnectionStringBuilder
+            {
+                DataSource = destinationDatabasePath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            }.ToString();
+
+            using var source = OpenConnection();
+            using var destination = new SqliteConnection(destCs);
+            destination.Open();
+            source.BackupDatabase(destination);
+        }
+    }
 
     public LibraryDatabase(string databasePath)
     {
@@ -190,6 +280,17 @@ public sealed class LibraryDatabase : IDisposable
             indexCmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_MediaFiles_Rating ON MediaFiles(Rating);";
             indexCmd.ExecuteNonQuery();
 
+            // Defensive check: never open or mutate a database stamped by a newer breaking schema version.
+            using (var verCheck = connection.CreateCommand())
+            {
+                verCheck.CommandText = "PRAGMA user_version;";
+                int existingSchemaVersion = Convert.ToInt32(verCheck.ExecuteScalar() ?? 0);
+                if (existingSchemaVersion > CurrentSchemaVersion)
+                {
+                    throw new IncompatibleDatabaseSchemaException(DatabasePath, existingSchemaVersion, CurrentSchemaVersion);
+                }
+            }
+
             // Older versions stored a library folder that is a whole drive as "D:", which Windows reads as "the current
             // directory on D", not the drive's root. Store it as "D:\" like every other folder is stored in full.
             // (OR IGNORE: if "D:\" is somehow registered already, the old row is simply left as it is.)
@@ -200,6 +301,10 @@ public sealed class LibraryDatabase : IDisposable
                 WHERE length(FolderPath) = 2 AND substr(FolderPath, 2, 1) = ':';
                 """;
             driveRootCmd.ExecuteNonQuery();
+
+            using var stampVersionCmd = connection.CreateCommand();
+            stampVersionCmd.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion};";
+            stampVersionCmd.ExecuteNonQuery();
         }
     }
 

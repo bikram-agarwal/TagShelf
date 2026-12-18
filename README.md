@@ -22,14 +22,20 @@ Your files. Your metadata. No lock-in.
 
 ## 📦 Downloads
 
-Download the latest release for **Windows 11 (22H2+, 64-bit)** from [GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest):
+[<img src="docs/assets/badge_msstore.png" alt="Download TagShelf from Microsoft Store" height="54">](https://apps.microsoft.com/detail/9PK6BRH68XWD)
+&nbsp;
+[<img src="docs/assets/badge_github.png" alt="Get TagShelf on GitHub" height="54">](https://github.com/bikram-agarwal/TagShelf/releases/latest)
 
-- **Windows Installer (`*-setup.exe`)** — Recommended. Standard self-contained Windows installer with Start Menu/Desktop shortcuts, clean in-place upgrades, and Windows *Installed Apps* uninstallation. Stores app data in `%LocalAppData%\TagShelf`.
-- **Portable Zip (`*-portable.zip`)** — Self-contained, zero-install build. Extract anywhere and run `TagShelf.exe` (includes an optional `.bat` script to create Start Menu and Desktop shortcuts). Stores settings and cache in a local `Data\` folder alongside the executable.
-- **Lite Zip (`*-lite.zip`)** — Lightweight (~12 MB) framework-dependent build. Extract and run `TagShelf.exe` (also includes the shortcut `.bat` script and stores data in `Data\`). Requires the **.NET Desktop Runtime** and **Windows App Runtime** — if either is missing, you'll be prompted to download it on first launch.
+Available for **Windows 11 (22H2+, 64-bit)**:
+
+- **[Microsoft Store](https://apps.microsoft.com/detail/9PK6BRH68XWD)** — Recommended. Signed by Microsoft (no SmartScreen prompt) with automatic updates.
+- **[GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest)**
+  - **Windows Installer (`*-setup.exe`)** — Standard self-contained Windows installer with Start Menu/Desktop shortcuts, clean in-place upgrades, and Windows *Installed Apps* uninstallation. Stores app data in `%LocalAppData%\TagShelf`.
+  - **Portable Zip (`*-portable.zip`)** — Self-contained, zero-install build. Extract anywhere and run `TagShelf.exe` (includes an optional `.bat` script to create Start Menu and Desktop shortcuts). Stores settings and cache in a local `Data\` folder alongside the executable.
+  - **Lite Zip (`*-lite.zip`)** — Lightweight (~12 MB) framework-dependent build. Extract and run `TagShelf.exe` (also includes the shortcut `.bat` script and stores data in `Data\`). Requires the **.NET Desktop Runtime** and **Windows App Runtime** — if either is missing, you'll be prompted to download it on first launch.
 
 > [!IMPORTANT]
-> **Windows SmartScreen:** Because TagShelf is an unsigned open-source build, Windows may show *"Windows protected your PC"* when running the installer or `TagShelf.exe` for the first time. Click **More info → Run anyway** to continue.
+> **Windows SmartScreen (GitHub builds):** Because the GitHub builds are unsigned open-source releases, Windows may show *"Windows protected your PC"* when running the installer or `TagShelf.exe` for the first time. Click **More info → Run anyway** to continue — or install from the **Microsoft Store** for a Microsoft-signed build.
 
 See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walkthroughs, keyboard shortcuts, settings, and troubleshooting.
 
@@ -74,6 +80,8 @@ See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walk
 - **Built-in library health check & repair:** Automatically spots files with wrong extensions, malformed headers, or fragmented MP4 containers — filter them instantly under **File issues** and repair them on the spot.
 
 - **OneDrive awareness:** Identifies cloud-only placeholders and avoids accidentally downloading them during library scans.
+- **Custom & shared Data folder:** Move TagShelf's local database and cache to any folder (or share one folder between Microsoft Store and GitHub builds) from **Settings → Files & Metadata → Data folder**, protected by a schema-version safeguard.
+- **Windows Jump List quick actions:** Jump straight into **Compare Folders**, **Photo Finder**, or **Settings** from Start Menu Search or the taskbar right-click menu (Microsoft Store build).
 - **Native Windows file operations:** Rename or batch-rename files (`F2`), open them with installed applications, reveal them in File Explorer, copy filenames or paths, access Windows Properties (`I`), and safely move files to the Recycle Bin.
 - **Performance overlay (`F12`):** Toggle a draggable live diagnostic overlay showing CPU, RAM, GPU VRAM, and thumbnail statistics.
 - **Privacy-conscious diagnostics:** Export diagnostic logs with personal information scrubbed for bug reports.
@@ -175,11 +183,11 @@ dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
 
 <p align="center">
   <!-- Stack / Technical Chips -->
-  <img alt="Windows 11" src="https://img.shields.io/badge/Windows%2011-0078D6?logo=windows11&logoColor=white&style=for-the-badge"/>
-  <img alt="WinUI 3" src="https://img.shields.io/badge/WinUI%203-005FB8?logo=windows11&logoColor=white&style=for-the-badge"/>
-  <img alt=".NET" src="https://img.shields.io/badge/.NET-512BD4?logo=dotnet&logoColor=white&style=for-the-badge"/>
-  <img alt="C#" src="https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white&style=for-the-badge"/>
-  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white&style=for-the-badge"/>
+  <img alt="Windows 11" src="docs/assets/badge_windows_11.svg"/>
+  <img alt="WinUI 3" src="docs/assets/badge_winui_3.svg"/>
+  <img alt=".NET" src="docs/assets/badge_dotnet.svg"/>
+  <img alt="C#" src="docs/assets/badge_csharp.svg"/>
+  <img alt="SQLite" src="docs/assets/badge_sqlite.svg"/>
   <br/>
   <!-- Dynamic Lines of Code Badge -->
   <img alt="Lines of Code" src="https://img.shields.io/endpoint?url=https%3A%2F%2Ftokei.kojix2.net%2Fbadge%2Fgithub%2Fbikram-agarwal%2FTagShelf%2Flines&style=for-the-badge&color=aeff4d&labelColor=4b731a&label=Lines%20of%20code"/>
@@ -190,7 +198,8 @@ dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
   <a href="https://github.com/bikram-agarwal/TagShelf/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/bikram-agarwal/TagShelf/total?color=00bcd4&style=for-the-badge&labelColor=006064"/></a>
   <br/>
   <!-- Distribution Badges -->
-  <a href="https://github.com/bikram-agarwal/TagShelf/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/TagShelf?color=a1168e&include_prereleases&logo=github&style=for-the-badge&labelColor=700f63"/></a>
+  <a href="https://github.com/bikram-agarwal/TagShelf/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/TagShelf?color=57606A&include_prereleases&logo=github&style=for-the-badge&labelColor=24292F"/></a>
+  <a href="https://apps.microsoft.com/detail/9PK6BRH68XWD"><img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-v1.2.0-0078D4?logo=microsoftstore&logoColor=white&style=for-the-badge&labelColor=004E8C"/></a>
   <br/>
   Made with ❤️ by Bikram Agarwal
 </p>

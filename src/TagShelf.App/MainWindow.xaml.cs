@@ -175,6 +175,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    internal void ExecuteJumpAction(string action) => _rootPage.ExecuteJumpAction(action);
+
     private enum PreferredAppMode
     {
         Default = 0,

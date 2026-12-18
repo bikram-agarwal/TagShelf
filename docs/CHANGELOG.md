@@ -1,3 +1,18 @@
+## v1.2.0: Microsoft Store polish & Shared Data Folder
+
+### ✨ New Features
+- **Custom & shared Data folder:** Pick any folder under **Settings → Files & Metadata → Data folder** to store TagShelf's database and cache — move your cache off `C:` or share one library between the Microsoft Store and GitHub builds. Includes a startup safeguard so older versions never overwrite data from a newer format.
+- **Windows Jump List quick actions (Microsoft Store):** Launch **Compare Folders**, **Photo Finder**, or **Settings** directly from Start Menu Search or the taskbar right-click menu.
+- **In-app Microsoft Store updates:** Check for and install Microsoft Store updates directly from **Settings → About** using Windows' native Store API.
+
+### 🛠 Improved Features
+- **Smoother navigation:** Switching between Settings tabs now uses a direction-aware slide transition, and **Changelog** / **Bug report** opens smoothly in-place.
+
+### 🐛 Bug Fixes
+- **Microsoft Store taskbar icon** no longer displays a solid square backplate behind the rounded app icon.
+
+---
+
 ## v1.1.0: Faster sync and Sidecar
 
 ### ✨ New Features

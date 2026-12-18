@@ -192,19 +192,50 @@ try {
             throw "makeappx.exe (Windows 10/11 SDK) was not found. Install the Windows SDK to build -Target msix."
         }
 
+        $sdkBinDir = Split-Path -Parent $makeAppx
+        $makePri = Join-Path $sdkBinDir "makepri.exe"
+        if (-not (Test-Path $makePri)) {
+            $makePriCmd = Get-Command makepri.exe -ErrorAction SilentlyContinue
+            if ($makePriCmd) {
+                $makePri = $makePriCmd.Source
+            }
+        }
+        if (-not (Test-Path $makePri)) {
+            throw "makepri.exe (Windows 10/11 SDK) was not found. Install the Windows SDK to build -Target msix."
+        }
+
         Remove-Item -Recurse -Force "publish\msix" -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force -Path "publish\msix\Assets" | Out-Null
         Copy-Item -Recurse -Force "publish\self-contained\app\*" "publish\msix\"
 
-        # Generate required Store visual assets from AppIcon.png
+        # Generate Store visual assets (base, high-DPI scales, and unplated taskbar targetsize variants)
         Add-Type -AssemblyName System.Drawing
         $sourceIconPath = Join-Path $repoRoot "src\TagShelf.App\Assets\AppIcon.png"
+        $msixAssetsDir = Join-Path $repoRoot "publish\msix\Assets"
         $sourceIcon = [System.Drawing.Image]::FromFile($sourceIconPath)
         try {
-            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\StoreLogo.png") -Width 50 -Height 50
-            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\Square44x44Logo.png") -Width 44 -Height 44
-            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\Square150x150Logo.png") -Width 150 -Height 150
-            New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $repoRoot "publish\msix\Assets\Wide310x150Logo.png") -Width 310 -Height 150
+            $scaledLogos = @(
+                @{ Name = "StoreLogo";       BaseW = 50;  BaseH = 50  },
+                @{ Name = "Square44x44Logo"; BaseW = 44;  BaseH = 44  },
+                @{ Name = "Square150x150Logo"; BaseW = 150; BaseH = 150 },
+                @{ Name = "Wide310x150Logo"; BaseW = 310; BaseH = 150 }
+            )
+            $scales = @(100, 125, 150, 200, 400)
+            foreach ($logo in $scaledLogos) {
+                New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $msixAssetsDir "$($logo.Name).png") -Width $logo.BaseW -Height $logo.BaseH
+                foreach ($scale in $scales) {
+                    $scaledW = [int][Math]::Ceiling($logo.BaseW * $scale / 100.0)
+                    $scaledH = [int][Math]::Ceiling($logo.BaseH * $scale / 100.0)
+                    New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $msixAssetsDir "$($logo.Name).scale-$scale.png") -Width $scaledW -Height $scaledH
+                }
+            }
+
+            # Unplated taskbar / Start / Alt+Tab icons (eliminates the Windows accent-color square plate)
+            foreach ($targetSize in @(16, 24, 32, 48, 256)) {
+                New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-$targetSize.png") -Width $targetSize -Height $targetSize
+                New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-${targetSize}_altform-unplated.png") -Width $targetSize -Height $targetSize
+                New-MsixLogoAsset -SourceImage $sourceIcon -DestinationPath (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-${targetSize}_altform-lightunplated.png") -Width $targetSize -Height $targetSize
+            }
         }
         finally {
             $sourceIcon.Dispose()
@@ -219,11 +250,79 @@ try {
         $manifestContent = $manifestTemplate -replace '\{\{VERSION_4PART\}\}', $version4Part
 
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText((Join-Path $repoRoot "publish\msix\AppxManifest.xml"), $manifestContent, $utf8NoBom)
+        $msixManifestPath = Join-Path $repoRoot "publish\msix\AppxManifest.xml"
+        [System.IO.File]::WriteAllText($msixManifestPath, $manifestContent, $utf8NoBom)
+
+        # Merge TagShelf.pri (WinUI XAML resources) + Assets\* (high-DPI scales & altform-unplated taskbar icons)
+        # into resources.pri using explicit resfiles lists so WinUI's pre-merged .pri files don't collide.
+        $msixDir = Join-Path $repoRoot "publish\msix"
+        $priListPath = Join-Path $repoRoot "publish\msix-pri-files.resfiles"
+        $assetListPath = Join-Path $repoRoot "publish\msix-asset-files.resfiles"
+        $priConfigPath = Join-Path $repoRoot "publish\priconfig.xml"
+        $tempResourcesPriPath = Join-Path $repoRoot "publish\resources.pri"
+        $msixResourcesPriPath = Join-Path $msixDir "resources.pri"
+
+        [System.IO.File]::WriteAllText($priListPath, "TagShelf.pri`r`n", $utf8NoBom)
+        $assetRelPaths = Get-ChildItem $msixAssetsDir -Recurse -File | ForEach-Object {
+            $_.FullName.Substring($msixDir.Length + 1)
+        }
+        [System.IO.File]::WriteAllText($assetListPath, ($assetRelPaths -join "`r`n") + "`r`n", $utf8NoBom)
+
+        $priConfigXml = @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<resources targetOsVersion="10.0.0" majorVersion="1">
+  <index root="\" startIndexAt="$priListPath">
+    <default>
+      <qualifier name="Language" value="en-US"/>
+      <qualifier name="Contrast" value="standard"/>
+      <qualifier name="Scale" value="100"/>
+      <qualifier name="HomeRegion" value="001"/>
+      <qualifier name="TargetSize" value="256"/>
+      <qualifier name="LayoutDirection" value="LTR"/>
+      <qualifier name="Theme" value="dark"/>
+      <qualifier name="AlternateForm" value=""/>
+      <qualifier name="DXFeatureLevel" value="DX9"/>
+      <qualifier name="Configuration" value=""/>
+      <qualifier name="DeviceFamily" value="Universal"/>
+      <qualifier name="Custom" value=""/>
+    </default>
+    <indexer-config type="resfiles" qualifierDelimiter="."/>
+    <indexer-config type="PRI"/>
+    <indexer-config type="priinfo" emitStrings="true" emitPaths="true" emitEmbeddedData="true"/>
+  </index>
+  <index root="\" startIndexAt="$assetListPath">
+    <default>
+      <qualifier name="Language" value="en-US"/>
+      <qualifier name="Contrast" value="standard"/>
+      <qualifier name="Scale" value="100"/>
+      <qualifier name="HomeRegion" value="001"/>
+      <qualifier name="TargetSize" value="256"/>
+      <qualifier name="LayoutDirection" value="LTR"/>
+      <qualifier name="Theme" value="dark"/>
+      <qualifier name="AlternateForm" value=""/>
+      <qualifier name="DXFeatureLevel" value="DX9"/>
+      <qualifier name="Configuration" value=""/>
+      <qualifier name="DeviceFamily" value="Universal"/>
+      <qualifier name="Custom" value=""/>
+    </default>
+    <indexer-config type="resfiles" qualifierDelimiter="."/>
+  </index>
+</resources>
+"@
+        [System.IO.File]::WriteAllText($priConfigPath, $priConfigXml, $utf8NoBom)
+        $makePriOutput = & $makePri new /pr $msixDir /cf $priConfigPath /mn $msixManifestPath /of $tempResourcesPriPath /o 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $makePriOutput | ForEach-Object { Write-Host $_ }
+            exit $LASTEXITCODE
+        }
+        Move-Item -Path $tempResourcesPriPath -Destination $msixResourcesPriPath -Force
 
         $msixPath = "publish\release\TagShelf-v$version-win-x64.msix"
-        & $makeAppx pack /o /d "publish\msix" /p $msixPath
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $makeAppxOutput = & $makeAppx pack /o /d "publish\msix" /p $msixPath 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $makeAppxOutput | ForEach-Object { Write-Host $_ }
+            exit $LASTEXITCODE
+        }
         Write-Host ("Created $msixPath ({0:N1} MB)" -f ((Get-Item $msixPath).Length / 1MB)) -ForegroundColor Green
     }
 

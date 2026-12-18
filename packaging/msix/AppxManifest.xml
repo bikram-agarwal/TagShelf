@@ -40,7 +40,7 @@
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="TagShelf"
-        Description="Tag-first local media browser with fast batch-editing for native file tags."
+        Description="Tag-first local media organizer with fast batch-editing for native file tags and ratings."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

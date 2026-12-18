@@ -12,6 +12,8 @@ public partial class App : Application
     /// <summary>True once the main window exists: from then on a failure is logged and survived instead of ending the app.</summary>
     internal bool HasMainWindow => _mainWindow is not null;
 
+    internal Window? MainWindow => _mainWindow;
+
     public App()
     {
         InitializeComponent();
@@ -21,12 +23,33 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         DiagnosticLog.Info("App", "OnLaunched: creating MainWindow.");
-        _mainWindow = new MainWindow();
-        _mainWindow.Activate();
+        var mainWindow = new MainWindow();
+        _mainWindow = mainWindow;
+        mainWindow.Activate();
+
+        // Register Windows Jump List tasks (Start Search + taskbar right-click) on packaged MSIX builds.
+        _ = JumpListManager.RegisterAsync();
+
+        // Execute any Jump List action passed on cold launch (e.g. --jump-compare, --jump-finder, --jump-settings).
+        string? coldAction = Program.InitialJumpAction;
+        if (string.IsNullOrEmpty(coldAction) && !string.IsNullOrWhiteSpace(args.Arguments))
+        {
+            coldAction = JumpListManager.ParseAction(args.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
+        if (!string.IsNullOrEmpty(coldAction))
+        {
+            mainWindow.ExecuteJumpAction(coldAction);
+        }
 
         // A later launch of TagShelf on this library asks this window to come forward instead of opening a second one.
-        var window = _mainWindow;
-        SingleInstanceGuard.ListenForActivation(() => window.DispatcherQueue.TryEnqueue(() => BringToFront(window)));
+        SingleInstanceGuard.ListenForActivation(jumpAction => mainWindow.DispatcherQueue.TryEnqueue(() =>
+        {
+            BringToFront(mainWindow);
+            if (!string.IsNullOrEmpty(jumpAction))
+            {
+                mainWindow.ExecuteJumpAction(jumpAction);
+            }
+        }));
 
         // Opt in to Windows' "Automatically save my restartable apps and restart them when I sign back in" feature.
         // Skip crash/hang auto-restarts so TagShelf's crash recovery banner stays intact and never crash-loops.

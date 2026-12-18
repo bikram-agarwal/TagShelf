@@ -2,30 +2,45 @@ namespace TagShelf.App.Shell;
 
 /// <summary>
 /// Resolves the app's data directory (library.db + crash.log) deterministically:
-/// - If a `.portable` marker file exists next to TagShelf.exe (either in AppContext.BaseDirectory
-///   or its parent install root when launched via <Root>\app\TagShelf.exe), stores data in <Root>\Data\.
-/// - Otherwise (installed builds), stores data in %LocalAppData%\TagShelf.
+/// - Default location: if a `.portable` marker exists next to TagShelf.exe (or its parent install root),
+///   uses &lt;Root&gt;\Data\; otherwise uses %LocalAppData%\TagShelf (virtualized on MSIX).
+/// - Custom location: if a `data-location.txt` pointer file exists in the default directory and points to
+///   a valid rooted folder, uses that folder instead — allowing Store (MSIX) and GitHub builds to share
+///   a single data directory outside %LocalAppData% without MSIX virtualization.
 /// </summary>
 public static class AppPaths
 {
     private const string PortableMarkerFileName = ".portable";
+    private const string CustomLocationPointerFileName = "data-location.txt";
+
     private static string? _resolvedDataDir;
+    private static string? _defaultDataDir;
     private static bool? _isPortable;
+    private static bool _isUsingCustomDataDir;
 
     public static bool IsPortableMode()
     {
         if (_isPortable is null)
         {
-            GetDataDirectory();
+            GetDefaultDataDirectory();
         }
         return _isPortable ?? false;
     }
 
-    public static string GetDataDirectory()
+    public static bool IsUsingCustomDataDirectory
     {
-        if (_resolvedDataDir is not null)
+        get
         {
-            return _resolvedDataDir;
+            GetDataDirectory();
+            return _isUsingCustomDataDir;
+        }
+    }
+
+    public static string GetDefaultDataDirectory()
+    {
+        if (_defaultDataDir is not null)
+        {
+            return _defaultDataDir;
         }
 
         string baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -45,7 +60,109 @@ public static class AppPaths
 
         Directory.CreateDirectory(targetDir);
         _isPortable = isPortable;
-        _resolvedDataDir = targetDir;
+        _defaultDataDir = targetDir;
+        return _defaultDataDir;
+    }
+
+    public static string GetCustomLocationPointerPath() =>
+        Path.Combine(GetDefaultDataDirectory(), CustomLocationPointerFileName);
+
+    public static string? GetConfiguredCustomDataDirectory()
+    {
+        try
+        {
+            string pointerPath = GetCustomLocationPointerPath();
+            if (!File.Exists(pointerPath))
+            {
+                return null;
+            }
+
+            string raw = File.ReadAllText(pointerPath).Trim();
+            if (string.IsNullOrWhiteSpace(raw) || !Path.IsPathRooted(raw))
+            {
+                return null;
+            }
+
+            return Path.GetFullPath(raw).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static string GetDataDirectory()
+    {
+        if (_resolvedDataDir is not null)
+        {
+            return _resolvedDataDir;
+        }
+
+        string defaultDir = GetDefaultDataDirectory();
+        string? customDir = GetConfiguredCustomDataDirectory();
+
+        if (!string.IsNullOrEmpty(customDir) && !PathsEqual(customDir, defaultDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(customDir);
+                _isUsingCustomDataDir = true;
+                _resolvedDataDir = customDir;
+                return _resolvedDataDir;
+            }
+            catch
+            {
+                // Fall back to default directory if custom path is unavailable (e.g. disconnected drive).
+            }
+        }
+
+        _isUsingCustomDataDir = false;
+        _resolvedDataDir = defaultDir;
         return _resolvedDataDir;
+    }
+
+    /// <summary>
+    /// Updates (or clears, when null/default) the custom data folder pointer stored in the default data directory.
+    /// Clears the cached path so the next resolution picks up the change.
+    /// </summary>
+    public static void SetCustomDataDirectory(string? folderPath)
+    {
+        string defaultDir = GetDefaultDataDirectory();
+        string pointerPath = GetCustomLocationPointerPath();
+
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            if (File.Exists(pointerPath))
+            {
+                File.Delete(pointerPath);
+            }
+            _resolvedDataDir = null;
+            _isUsingCustomDataDir = false;
+            return;
+        }
+
+        string normalized = Path.GetFullPath(folderPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (PathsEqual(normalized, defaultDir))
+        {
+            if (File.Exists(pointerPath))
+            {
+                File.Delete(pointerPath);
+            }
+            _resolvedDataDir = null;
+            _isUsingCustomDataDir = false;
+            return;
+        }
+
+        Directory.CreateDirectory(normalized);
+        File.WriteAllText(pointerPath, normalized);
+        _resolvedDataDir = null;
+        _isUsingCustomDataDir = true;
+    }
+
+    public static bool PathsEqual(string first, string second)
+    {
+        string a = Path.GetFullPath(first).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string b = Path.GetFullPath(second).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
 }

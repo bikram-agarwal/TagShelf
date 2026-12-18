@@ -8373,19 +8373,25 @@ public sealed partial class MainPage : Page
         Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
         ContentDialog? settingsDialog = null;
         int currentTabIndex = Math.Clamp(initialTabIndex, 0, 3);
-        bool openDiagnosticsAfterClose = false;
-        bool openChangelogAfterClose = false;
+        string? pendingDataFolderPath = null;
+        bool openResetDataFolderAfterClose = false;
         UpdateReleaseInfo? pendingUpdateToInstall = null;
 
-        void RequestOpenDiagnostics()
+        async void RequestChangeDataFolder()
         {
-            openDiagnosticsAfterClose = true;
+            string? picked = await PickFolderAsync();
+            if (string.IsNullOrWhiteSpace(picked) || AppPaths.PathsEqual(picked, AppPaths.GetDataDirectory()))
+            {
+                return;
+            }
+
+            pendingDataFolderPath = picked;
             settingsDialog?.Hide();
         }
 
-        void RequestOpenChangelog()
+        void RequestResetDataFolder()
         {
-            openChangelogAfterClose = true;
+            openResetDataFolderAfterClose = true;
             settingsDialog?.Hide();
         }
 
@@ -8467,15 +8473,7 @@ public sealed partial class MainPage : Page
         double modalContentWidth = Math.Min(612, Math.Max(420, RootGrid.ActualWidth - 96));
         var libraryTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var helpTabHost = new Grid();
-        var aboutTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        void SyncAboutViewportHeight()
-        {
-            if (aboutTabView.Content is FrameworkElement aboutRoot && aboutTabView.ViewportHeight > 0)
-            {
-                aboutRoot.MinHeight = aboutTabView.ViewportHeight;
-            }
-        }
-        aboutTabView.SizeChanged += (_, _) => SyncAboutViewportHeight();
+        var aboutTabHost = new Grid();
         var settingsTabHost = new Grid();
 
         double initialContentHeight = _cachedSettingsTabHeight.HasValue
@@ -8485,17 +8483,54 @@ public sealed partial class MainPage : Page
         contentHost.Children.Add(libraryTabView);
         contentHost.Children.Add(settingsTabHost);
         contentHost.Children.Add(helpTabHost);
-        contentHost.Children.Add(aboutTabView);
+        contentHost.Children.Add(aboutTabHost);
 
+        var tabViews = new UIElement[] { libraryTabView, settingsTabHost, helpTabHost, aboutTabHost };
         var inactiveBg = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard? activeTabTransition = null;
+        bool isViewingDiagnostics = false;
+        Action? closeInlineDiagnostics = null;
+        bool isViewingChangelog = false;
+        Action? closeInlineChangelog = null;
 
-        void SelectTab(int tabIndex)
+        void SelectTab(int tabIndex, bool animate = true)
         {
+            int previousTabIndex = currentTabIndex;
+            bool shouldAnimate = animate && previousTabIndex != tabIndex;
             currentTabIndex = tabIndex;
-            libraryTabView.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            settingsTabHost.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            helpTabHost.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-            aboutTabView.Visibility = tabIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (activeTabTransition is not null)
+            {
+                activeTabTransition.Stop();
+                activeTabTransition = null;
+            }
+
+            if (shouldAnimate)
+            {
+                UIElement outgoing = tabViews[previousTabIndex];
+                UIElement incoming = tabViews[tabIndex];
+                for (int idx = 0; idx < tabViews.Length; idx++)
+                {
+                    if (idx != previousTabIndex && idx != tabIndex)
+                    {
+                        tabViews[idx].Visibility = Visibility.Collapsed;
+                        tabViews[idx].Opacity = 1.0;
+                        tabViews[idx].IsHitTestVisible = true;
+                        if (tabViews[idx].RenderTransform is TranslateTransform t) t.X = 0.0;
+                    }
+                }
+                activeTabTransition = AnimateAboutSubpageTransition(outgoing, incoming, forward: tabIndex > previousTabIndex);
+            }
+            else
+            {
+                for (int idx = 0; idx < tabViews.Length; idx++)
+                {
+                    tabViews[idx].Visibility = idx == tabIndex ? Visibility.Visible : Visibility.Collapsed;
+                    tabViews[idx].Opacity = 1.0;
+                    tabViews[idx].IsHitTestVisible = true;
+                    if (tabViews[idx].RenderTransform is TranslateTransform t) t.X = 0.0;
+                }
+            }
 
             var activeBg = Converters.ThemeBrushHelper.ResolveBrush("AccentFillColorDefaultBrush");
             var activeFg = Converters.ThemeBrushHelper.ResolveBrush("TextOnAccentFillColorPrimaryBrush");
@@ -8519,28 +8554,70 @@ public sealed partial class MainPage : Page
         {
             if (settingsDialog is null) return;
             bool onLibraryTab = currentTabIndex == 0;
+            bool showBack = (currentTabIndex == 1 && isViewingDiagnostics)
+                || (currentTabIndex == 3 && isViewingChangelog);
             settingsDialog.PrimaryButtonText = onLibraryTab ? Strings.LibraryScanFileIssues : string.Empty;
             settingsDialog.IsPrimaryButtonEnabled = onLibraryTab && ViewModel.IsNotScanning;
+            settingsDialog.SecondaryButtonText = showBack ? Strings.CommonBack : string.Empty;
         }
 
         void RebuildDialogTabs()
         {
+            isViewingDiagnostics = false;
+            closeInlineDiagnostics = null;
+            isViewingChangelog = false;
+            closeInlineChangelog = null;
             tabStripBorder.Background = Converters.ThemeBrushHelper.ResolveBrush("CardBackgroundFillColorDefaultBrush");
             tabStripBorder.BorderBrush = Converters.ThemeBrushHelper.ResolveBrush("CardStrokeColorDefaultBrush");
             libraryTabView.Content = BuildLibraryTabContent();
             helpTabHost.Children.Clear();
             helpTabHost.Children.Add(BuildHelpTabContent());
-            aboutTabView.Content = BuildAboutTabContent(RequestInstallUpdate, RequestOpenChangelog);
-            SyncAboutViewportHeight();
+            aboutTabHost.Children.Clear();
+            aboutTabHost.Children.Add(BuildAboutTabContent(
+                RequestInstallUpdate,
+                (visible, backAction) =>
+                {
+                    isViewingChangelog = visible;
+                    closeInlineChangelog = backAction;
+                    ApplyLibraryScanButton();
+                }));
             settingsTabHost.Children.Clear();
-            var settingsElement = BuildSettingsTabContent(
+            UIElement? inlineDiagnosticsView = null;
+            UIElement? settingsElement = null;
+            void CloseInlineDiagnostics()
+            {
+                if (inlineDiagnosticsView is not null && settingsElement is not null)
+                {
+                    AnimateAboutSubpageTransition(inlineDiagnosticsView, settingsElement, forward: false);
+                }
+                isViewingDiagnostics = false;
+                closeInlineDiagnostics = null;
+                ApplyLibraryScanButton();
+            }
+            void OpenInlineDiagnostics()
+            {
+                if (settingsElement is null) return;
+                if (inlineDiagnosticsView is null)
+                {
+                    inlineDiagnosticsView = BuildInlineDiagnosticsView();
+                    inlineDiagnosticsView.Visibility = Visibility.Collapsed;
+                    settingsTabHost.Children.Add(inlineDiagnosticsView);
+                }
+                AnimateAboutSubpageTransition(settingsElement, inlineDiagnosticsView, forward: true);
+                isViewingDiagnostics = true;
+                closeInlineDiagnostics = CloseInlineDiagnostics;
+                ApplyLibraryScanButton();
+            }
+            settingsElement = BuildSettingsTabContent(
                 theme =>
                 {
                     if (settingsDialog is not null) settingsDialog.RequestedTheme = theme;
                     Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
                     RebuildDialogTabs();
                 },
-                RequestOpenDiagnostics);
+                OpenInlineDiagnostics,
+                RequestChangeDataFolder,
+                RequestResetDataFolder);
             settingsTabHost.Children.Add(settingsElement);
 
             // Size all 4 tabs to the Settings tab's exact laid-out height once it enters the live visual tree.
@@ -8577,7 +8654,7 @@ public sealed partial class MainPage : Page
                 settingsInner.Loaded += (_, _) => SyncDialogHeightToSettings();
                 settingsInner.SizeChanged += (_, _) => SyncDialogHeightToSettings();
             }
-            SelectTab(currentTabIndex);
+            SelectTab(currentTabIndex, animate: false);
             if (measuringHiddenSettings)
             {
                 settingsTabHost.Opacity = 0.0;
@@ -8610,6 +8687,19 @@ public sealed partial class MainPage : Page
             defaultButton: ContentDialogButton.Close,
             maxWidth: 660.0);
         settingsDialog.PrimaryButtonClick += (_, _) => scanFileIssues = true;
+        settingsDialog.SecondaryButtonClick += (_, args) =>
+        {
+            if (currentTabIndex == 1 && isViewingDiagnostics && closeInlineDiagnostics is not null)
+            {
+                args.Cancel = true;
+                closeInlineDiagnostics();
+            }
+            else if (currentTabIndex == 3 && isViewingChangelog && closeInlineChangelog is not null)
+            {
+                args.Cancel = true;
+                closeInlineChangelog();
+            }
+        };
         ApplyLibraryScanButton();
 
         void OnDialogUpdateStateChanged() => DispatcherQueue.TryEnqueue(() =>
@@ -8631,15 +8721,14 @@ public sealed partial class MainPage : Page
             await ViewModel.ScanFileIssuesAsync();
         }
 
-        if (openDiagnosticsAfterClose)
+        if (!string.IsNullOrWhiteSpace(pendingDataFolderPath))
         {
-            await ShowDiagnosticsDialogAsync();
+            await HandleChangeDataFolderAsync(pendingDataFolderPath);
         }
 
-        if (openChangelogAfterClose)
+        if (openResetDataFolderAfterClose)
         {
-            await ShowChangelogDialogAsync();
-            await OpenSettingsDialogAsync(initialTabIndex: 3);
+            await HandleResetDataFolderAsync();
         }
 
         if (pendingUpdateToInstall is not null)
@@ -8791,7 +8880,11 @@ public sealed partial class MainPage : Page
         return panel;
     }
 
-    private UIElement BuildSettingsTabContent(Action<ElementTheme>? onThemeChanged = null, Action? onOpenDiagnostics = null)
+    private UIElement BuildSettingsTabContent(
+        Action<ElementTheme>? onThemeChanged = null,
+        Action? onOpenDiagnostics = null,
+        Action? onChangeDataFolder = null,
+        Action? onResetDataFolder = null)
     {
         var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
         var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
@@ -9207,9 +9300,71 @@ public sealed partial class MainPage : Page
             Spacing = 12,
             Padding = new Thickness(0, 0, 4, 4)
         };
+        // Data folder row (lets Store / Setup / Lite builds share a single folder outside %LocalAppData%)
+        var dataFolderRow = new Grid
+        {
+            ColumnSpacing = 14,
+            Padding = new Thickness(0, 10, 0, 10)
+        };
+        dataFolderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dataFolderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        string activeDataDir = AppPaths.GetDataDirectory();
+        string dataFolderDisplay = AppPaths.IsUsingCustomDataDirectory
+            ? activeDataDir
+            : Strings.Format(Strings.SettingsDataFolderDefaultSuffix, activeDataDir);
+
+        var dataFolderLabels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        dataFolderLabels.Children.Add(new TextBlock
+        {
+            Text = Strings.SettingsDataFolderLabel,
+            Style = bodyStrongStyle,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var dataFolderPathText = new TextBlock
+        {
+            Text = dataFolderDisplay,
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ToolTipService.SetToolTip(dataFolderPathText, activeDataDir);
+        dataFolderLabels.Children.Add(dataFolderPathText);
+
+        var dataFolderButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (AppPaths.IsUsingCustomDataDirectory)
+        {
+            var resetDataFolderBtn = new Button
+            {
+                Content = Strings.SettingsDataFolderResetButton,
+                Padding = new Thickness(10, 6, 10, 6),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            resetDataFolderBtn.Click += (_, _) => onResetDataFolder?.Invoke();
+            dataFolderButtons.Children.Add(resetDataFolderBtn);
+        }
+        var changeDataFolderBtn = new Button
+        {
+            Content = Strings.SettingsDataFolderChangeButton,
+            Padding = new Thickness(12, 6, 12, 6),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        changeDataFolderBtn.Click += (_, _) => onChangeDataFolder?.Invoke();
+        dataFolderButtons.Children.Add(changeDataFolderBtn);
+
+        Grid.SetColumn(dataFolderLabels, 0);
+        Grid.SetColumn(dataFolderButtons, 1);
+        dataFolderRow.Children.Add(dataFolderLabels);
+        dataFolderRow.Children.Add(dataFolderButtons);
+
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionStartupBrowsing, rememberRow, subfoldersRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionMediaViewer, doubleClickRow, viewerLayoutRow, hudPositionRow, fitBehaviorRow));
-        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, metadataStorageRow, preserveRow, watchRow));
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, metadataStorageRow, preserveRow, watchRow, dataFolderRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionTroubleshooting, verboseRow, reportBugRow));
 
         return new ScrollViewer
@@ -9576,12 +9731,14 @@ public sealed partial class MainPage : Page
 
     private UIElement BuildAboutTabContent(
         Action<UpdateReleaseInfo>? onRequestInstallUpdate = null,
-        Action? onRequestOpenChangelog = null)
+        Action<bool, Action?>? onChangelogVisibilityChanged = null)
     {
         var secondaryBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
         var chipBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
         var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
         string variantLabel = GetVariantDisplayName(AppVariantDetector.CurrentVariant);
+
+        Action? openInlineChangelog = null;
 
         Border CreateHeaderChip(string text) => new()
         {
@@ -9738,10 +9895,10 @@ public sealed partial class MainPage : Page
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
 
-        // Updates section (hidden on Microsoft Store MSIX builds)
+        // Updates section
         if (BuildAboutUpdatesCard(
                 release => onRequestInstallUpdate?.Invoke(release),
-                () => onRequestOpenChangelog?.Invoke()) is { } updatesCard)
+                () => openInlineChangelog?.Invoke()) is { } updatesCard)
         {
             bottomStack.Children.Add(updatesCard);
         }
@@ -9753,7 +9910,7 @@ public sealed partial class MainPage : Page
                 Padding = new Thickness(10, 4, 10, 4),
                 HorizontalAlignment = HorizontalAlignment.Center
             };
-            msixChangelogBtn.Click += (_, _) => onRequestOpenChangelog?.Invoke();
+            msixChangelogBtn.Click += (_, _) => openInlineChangelog?.Invoke();
             bottomStack.Children.Add(msixChangelogBtn);
         }
 
@@ -9785,7 +9942,54 @@ public sealed partial class MainPage : Page
         bottomStack.Children.Add(moreStack);
         Grid.SetRow(bottomStack, 1);
         rootGrid.Children.Add(bottomStack);
-        return rootGrid;
+
+        var aboutScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = rootGrid
+        };
+        void SyncAboutViewportHeight()
+        {
+            if (aboutScroll.ViewportHeight > 0)
+            {
+                rootGrid.MinHeight = aboutScroll.ViewportHeight;
+            }
+        }
+        aboutScroll.SizeChanged += (_, _) => SyncAboutViewportHeight();
+        aboutScroll.Loaded += (_, _) => SyncAboutViewportHeight();
+
+        var aboutContainer = new Grid();
+        aboutContainer.Children.Add(aboutScroll);
+
+        UIElement? changelogView = null;
+        Action? ensureChangelogLoaded = null;
+
+        void CloseInlineChangelog()
+        {
+            if (changelogView is not null)
+            {
+                AnimateAboutSubpageTransition(changelogView, aboutScroll, forward: false);
+            }
+            onChangelogVisibilityChanged?.Invoke(false, null);
+        }
+
+        openInlineChangelog = () =>
+        {
+            if (changelogView is null)
+            {
+                var (view, ensureLoaded) = BuildInlineChangelogView();
+                changelogView = view;
+                ensureChangelogLoaded = ensureLoaded;
+                changelogView.Visibility = Visibility.Collapsed;
+                aboutContainer.Children.Add(changelogView);
+            }
+
+            ensureChangelogLoaded?.Invoke();
+            AnimateAboutSubpageTransition(aboutScroll, changelogView, forward: true);
+            onChangelogVisibilityChanged?.Invoke(true, CloseInlineChangelog);
+        };
+
+        return aboutContainer;
     }
 
     private Button BuildAboutAppCard(string appName, string tagline, string iconUri, string url)
@@ -9869,7 +10073,7 @@ public sealed partial class MainPage : Page
         await ShowDiagnosticsDialogAsync();
     }
 
-    private async Task ShowDiagnosticsDialogAsync()
+    private UIElement BuildDiagnosticsPanelContent(bool includeHeader)
     {
         Converters.ThemeBrushHelper.CurrentTheme = ActualTheme;
         var bodyStrongStyle = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
@@ -10119,7 +10323,21 @@ public sealed partial class MainPage : Page
         utilityGrid.Children.Add(openFolderBtn);
         utilityGrid.Children.Add(clearBtn);
 
-        var rootStack = new StackPanel { Spacing = 14, MinWidth = 480 };
+        var rootStack = new StackPanel { Spacing = 14, MinWidth = includeHeader ? 0 : 480 };
+        if (includeHeader)
+        {
+            rootStack.Children.Add(new TextBlock
+            {
+                Text = Strings.DiagnosticsDialogTitle,
+                Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
+                FontSize = 18
+            });
+            rootStack.Children.Add(new Border
+            {
+                Height = 1,
+                Background = dividerBrush
+            });
+        }
         rootStack.Children.Add(new TextBlock
         {
             Text = Strings.DiagnosticsDialogDescription,
@@ -10132,9 +10350,24 @@ public sealed partial class MainPage : Page
         rootStack.Children.Add(utilityGrid);
         rootStack.Children.Add(feedbackText);
 
+        return rootStack;
+    }
+
+    private UIElement BuildInlineDiagnosticsView()
+    {
+        return new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = BuildDiagnosticsPanelContent(includeHeader: true),
+            Padding = new Thickness(0, 0, 4, 4)
+        };
+    }
+
+    private async Task ShowDiagnosticsDialogAsync()
+    {
         var dialog = CreateAppDialog(
             title: Strings.DiagnosticsDialogTitle,
-            content: rootStack,
+            content: BuildDiagnosticsPanelContent(includeHeader: false),
             closeButtonText: Strings.CommonClose,
             defaultButton: ContentDialogButton.Close,
             maxWidth: 580.0);
@@ -10729,6 +10962,186 @@ public sealed partial class MainPage : Page
 
         var folder = await picker.PickSingleFolderAsync();
         return folder?.Path;
+    }
+
+    private async Task HandleChangeDataFolderAsync(string picked)
+    {
+        string destDbPath = Path.Combine(picked, "library.db");
+        int destSchemaVersion = TagShelf.Core.Storage.LibraryDatabase.ReadSchemaVersion(destDbPath);
+        if (destSchemaVersion > TagShelf.Core.Storage.LibraryDatabase.CurrentSchemaVersion)
+        {
+            var incompatibleDialog = CreateAppDialog(
+                title: Strings.SettingsDataFolderNewerSchemaTitle,
+                content: new TextBlock
+                {
+                    Text = Strings.Format(Strings.SettingsDataFolderNewerSchemaMessage, picked),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                closeButtonText: Strings.CommonClose,
+                defaultButton: ContentDialogButton.Close);
+            await ShowDialogWithScrimAsync(incompatibleDialog, dismissOnOutsideClick: true);
+            await OpenSettingsDialogAsync(initialTabIndex: 1);
+            return;
+        }
+
+        bool hasExistingDb = File.Exists(destDbPath);
+        var confirmDialog = CreateAppDialog(
+            title: Strings.SettingsDataFolderDialogTitle,
+            content: new TextBlock
+            {
+                Text = Strings.Format(
+                    hasExistingDb ? Strings.SettingsDataFolderExistingMessage : Strings.SettingsDataFolderEmptyMessage,
+                    picked),
+                TextWrapping = TextWrapping.Wrap
+            },
+            primaryButtonText: hasExistingDb
+                ? Strings.SettingsDataFolderUseExistingButton
+                : Strings.SettingsDataFolderCopyAndRestartButton,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Primary);
+        confirmDialog.SecondaryButtonText = hasExistingDb
+            ? Strings.SettingsDataFolderOverwriteButton
+            : Strings.SettingsDataFolderStartFreshButton;
+
+        ContentDialogResult result = await ShowDialogWithScrimAsync(confirmDialog, dismissOnOutsideClick: true);
+        if (result == ContentDialogResult.None)
+        {
+            await OpenSettingsDialogAsync(initialTabIndex: 1);
+            return;
+        }
+
+        bool shouldCopyCurrentData = hasExistingDb
+            ? result == ContentDialogResult.Secondary
+            : result == ContentDialogResult.Primary;
+
+        try
+        {
+            Directory.CreateDirectory(picked);
+            if (shouldCopyCurrentData)
+            {
+                ViewModel.PersistCurrentSettings();
+                ViewModel.Database.CopyDatabaseTo(destDbPath);
+            }
+
+            AppPaths.SetCustomDataDirectory(picked);
+            RestartApplication();
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Warn("DataFolder", "Failed to switch data folder.", ex);
+            var errDialog = CreateAppDialog(
+                title: Strings.SettingsDataFolderDialogTitle,
+                content: new TextBlock
+                {
+                    Text = Strings.Format(Strings.SettingsDataFolderErrorFormat, ex.Message),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                closeButtonText: Strings.CommonClose,
+                defaultButton: ContentDialogButton.Close);
+            await ShowDialogWithScrimAsync(errDialog, dismissOnOutsideClick: true);
+        }
+    }
+
+    private async Task HandleResetDataFolderAsync()
+    {
+        string defaultDir = AppPaths.GetDefaultDataDirectory();
+        var confirmDialog = CreateAppDialog(
+            title: Strings.SettingsDataFolderResetTitle,
+            content: new TextBlock
+            {
+                Text = Strings.Format(Strings.SettingsDataFolderResetMessage, defaultDir),
+                TextWrapping = TextWrapping.Wrap
+            },
+            primaryButtonText: Strings.SettingsDataFolderResetConfirmButton,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Primary);
+
+        ContentDialogResult result = await ShowDialogWithScrimAsync(confirmDialog, dismissOnOutsideClick: true);
+        if (result != ContentDialogResult.Primary)
+        {
+            await OpenSettingsDialogAsync(initialTabIndex: 1);
+            return;
+        }
+
+        try
+        {
+            AppPaths.SetCustomDataDirectory(null);
+            RestartApplication();
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Warn("DataFolder", "Failed to reset data folder.", ex);
+            var errDialog = CreateAppDialog(
+                title: Strings.SettingsDataFolderResetTitle,
+                content: new TextBlock
+                {
+                    Text = Strings.Format(Strings.SettingsDataFolderErrorFormat, ex.Message),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                closeButtonText: Strings.CommonClose,
+                defaultButton: ContentDialogButton.Close);
+            await ShowDialogWithScrimAsync(errDialog, dismissOnOutsideClick: true);
+        }
+    }
+
+    private void RestartApplication()
+    {
+        try
+        {
+            ViewModel.PersistCurrentSettings();
+            ViewModel.Database.Dispose();
+        }
+        catch { }
+
+        SingleInstanceGuard.Release();
+
+        if (AppVariantDetector.IsStoreBuild)
+        {
+            Microsoft.Windows.AppLifecycle.AppInstance.Restart(string.Empty);
+            return;
+        }
+
+        string? exePath = Environment.ProcessPath;
+        if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+        {
+            Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true });
+        }
+
+        Application.Current.Exit();
+    }
+
+    internal void ExecuteJumpAction(string action)
+    {
+        void Run()
+        {
+            switch (action)
+            {
+                case JumpListManager.ActionCompare:
+                    OpenCompareWindow_Click(this, new RoutedEventArgs());
+                    break;
+                case JumpListManager.ActionFinder:
+                    OpenPhotoFinderWindow_Click(this, new RoutedEventArgs());
+                    break;
+                case JumpListManager.ActionSettings:
+                    _ = OpenSettingsDialogAsync(initialTabIndex: 1);
+                    break;
+            }
+        }
+
+        if (IsLoaded)
+        {
+            Run();
+        }
+        else
+        {
+            RoutedEventHandler? onLoaded = null;
+            onLoaded = (_, _) =>
+            {
+                Loaded -= onLoaded;
+                Run();
+            };
+            Loaded += onLoaded;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

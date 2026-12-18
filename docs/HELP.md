@@ -2,13 +2,21 @@
 
 ## Getting started
 
-### What's the difference between the Installer, Portable zip, and Lite zip?
-- **Windows Installer (`setup.exe`):** Recommended for most users. Self-contained (no extra runtimes needed) with a standard Windows install experience — clean in-place upgrades, desktop & Start Menu shortcuts, and standard uninstallation via Windows *Installed Apps*. Stores its local cache and settings in `%LocalAppData%\TagShelf`.
-- **Portable Zip (`portable.zip`):** Self-contained, zero-install zip (no extra runtimes needed). Extract to any folder and run `TagShelf.exe`. Includes an optional `.bat` script if you want to add Start Menu and Desktop shortcuts. Stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
-- **Lite Zip (`lite.zip`):** Much smaller download (~12 MB) for PCs that already have the **.NET Desktop Runtime** and **Windows App Runtime** installed. Extract and run `TagShelf.exe` (also includes the shortcut `.bat` script and stores data in `Data\`). If either runtime is missing, you'll be prompted to download it when launching the app.
+### What's the difference between the Microsoft Store and different GitHub versions?
+- **Microsoft Store:** Recommended for most users. Signed by Microsoft (no SmartScreen warning), with automatic updates managed by the Microsoft Store and clean installation/uninstallation.
+- **GitHub Releases:** Unsigned open-source builds with built-in update checks, available in three variants:
+  - **Windows Installer (`setup.exe`):** Self-contained (no extra runtimes needed) with a standard Windows install experience — clean in-place upgrades, desktop & Start Menu shortcuts, and standard uninstallation via Windows *Installed Apps*. Stores its local cache and settings in `%LocalAppData%\TagShelf`.
+  - **Portable Zip (`portable.zip`):** Self-contained, zero-install zip (no extra runtimes needed). Extract to any folder and run `TagShelf.exe`. Includes an optional `.bat` script if you want to add Start Menu and Desktop shortcuts. Stores all settings and cache in a local `Data\` folder next to `TagShelf.exe`, making it easy to carry on a USB drive or move anywhere.
+  - **Lite Zip (`lite.zip`):** Much smaller download (~12 MB) for PCs that already have the **.NET Desktop Runtime** and **Windows App Runtime** installed. Extract and run `TagShelf.exe` (also includes the shortcut `.bat` script and stores data in `Data\`). If either runtime is missing, you'll be prompted to download it when launching the app.
 
 ### Why does Windows SmartScreen say "Windows protected your PC"?
-GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `TagShelf.exe` as an unrecognized app on first launch. This is normal for independent open-source Windows apps. Click **More info → Run anyway** to proceed.
+GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `TagShelf.exe` as an unrecognized app on first launch. This is normal for independent open-source Windows apps. Click **More info → Run anyway** to proceed — or install the Microsoft-signed version from the [Microsoft Store](https://apps.microsoft.com/detail/9PK6BRH68XWD).
+
+### Can I change where TagShelf stores its database, or share it between Store and GitHub builds?
+- Yes — open **Settings → Files & Metadata → Data folder** and click **Change…** to pick any folder (for example, on another drive or a shared folder like `D:\TagShelfData`).
+- When picking an existing Lite/Portable data folder, choose its `Data` subfolder (the folder containing `library.db`). To share data with the Microsoft Store version, pick a folder **outside** `%LocalAppData%` so Windows MSIX virtualization doesn't isolate it.
+- TagShelf lets you copy your current data, use existing data in the target folder, or start fresh, and automatically restarts to apply the change. Click **Reset** anytime to switch back to the default folder (your custom folder is never deleted).
+- If an older version of TagShelf ever tries to open a data folder updated by a newer breaking schema, TagShelf warns you on startup and lets you pick another folder or switch back to the default without modifying the newer database.
 
 ### How do I add my photo and video folders?
 - On first launch, click **Add Media Folder…** in the center pane, or click the **+** button in the **Folders** panel on the left sidebar.
