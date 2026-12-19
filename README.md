@@ -44,20 +44,18 @@ See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walk
 ## ✨ Key Features
 
 ### 🏷️ Native File Tagging & Ratings
-
 - **Writes directly to your files (or XMP sidecars):** Tags and star ratings (`1★–5★`) are embedded directly into each file using Windows Property System (`System.Keywords`, `System.Rating`) and native XMP writers (`.png`, `.webp`, `.heic`, `.avif`, `.mp4`, `.mov`, etc.), so they show up natively in Windows File Explorer and stay with your files forever. Prefer to leave original media files untouched? Switch **Metadata storage** in Settings to write to `.xmp` sidecar files. Or do both, with automatic sidecar-first reading and paired rename/recycle support.
-- **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set ratings (`0`–`5`), or batch-rename files (`F2`). Drag files onto sidebar tags to apply them, or drag tags onto files.
+- **Fast batch editing & drag-and-drop tagging:** Select multiple photos or videos (`Click+Drag` marquee selection, `Ctrl+Click`, `Shift+Click`, or `Ctrl+A`) to add/remove tags (`T`), set ratings (`0`–`5`), or batch-rename files (`F2`). Drag files onto sidebar tags to apply them, or drag tags onto files.
 - **Advanced filters & tag cleanup:** Spotted a typo or want to standardize inconsistent tags? Combine tags, folder and ratings with include/exclude filters, rename a tag globally across every file in one operation, or remove a stray tag from your entire library.
 - **Full Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Safely reverses tag/rating edits on disk and restores files moved to the Recycle Bin.
 - **Preserve Date Modified:** Keeps original file modification timestamps intact when editing metadata (enabled by default).
 
 ### 🔍 Tag-First Browsing & Organization
-
-- **Sidebar navigation & combinable filters:** Browse **All Media**, **Untagged**, **File issues**, **Tags**, **Folders**, or **Ratings**. Combine tags, folders, and ratings using `Ctrl+Click`, or exclude tags with `Alt+Click`, with removable filter chips and live result counts.
+- **Sidebar navigation & combinable filters:** Browse **All Media**, **Untagged**, **File issues**, **Tags**, **Folders**, or **Ratings**. Combine tags, folders, and ratings using `Ctrl+Click`, or exclude tags and folders with `Alt+Click`, with removable filter chips and live result counts.
 - **Live search & filtering:** Instantly filter by filename or tag, and narrow results by **All types**, **Photos**, or **Videos**.
 - **Flexible grouping:** Group media by **Dimension**, **Format**, **Orientation**, **Path**, **Ratings**, or **Tag**, with collapsible groups and quick navigation.
 - **Sorting:** Sort by **Name**, **Created**, **Modified**, **Dimension**, **Duration** (Videos), or **Size**, in either direction.
-- **Windows Explorer–style file management:** Copy (`Ctrl+C`), cut (`Ctrl+X`), and paste (`Ctrl+V`) files bidirectionally with Windows File Explorer. Drag files between folders, out to Explorer or external apps, or directly into TagShelf.
+- **Windows Explorer–style file management:** Marquee drag-select across all layouts, copy (`Ctrl+C`), cut (`Ctrl+X`), and paste (`Ctrl+V`) files bidirectionally with Windows File Explorer. Drag files between folders, out to Explorer or external apps, or directly into TagShelf.
 - **Fast sync & live folder watching:** Quickly picks up files added, moved, or edited while TagShelf was closed without rescanning your entire library, and watches your folders in real time while the app is open.
 - **Session persistence:** Optionally restores your last active folder, filters, grouping, and sort order on startup.
 
@@ -75,12 +73,11 @@ See the 📖 **[User Guide](docs/HELP.md)** for setup instructions, feature walk
 - **Visual Photo Finder:** Find visually matching photos across folders — even when renamed, resized, or moved. Powered by perceptual image hashing. Also helps locate missing photos in Folder Compare.
 
 ### 🛡️ Safety & Windows Integration
-
 - **Large-batch guardrail:** Confirmation (defaulting to Cancel) before metadata writes affecting 50+ files, with warnings for OneDrive online-only files that may need downloading.
 - **Built-in library health check & repair:** Automatically spots files with wrong extensions, malformed headers, or fragmented MP4 containers — filter them instantly under **File issues** and repair them on the spot.
-
 - **OneDrive awareness:** Identifies cloud-only placeholders and avoids accidentally downloading them during library scans.
 - **Custom & shared Data folder:** Move TagShelf's local database and cache to any folder (or share one folder between Microsoft Store and GitHub builds) from **Settings → Files & Metadata → Data folder**, protected by a schema-version safeguard.
+- **Windows File Explorer integration & Temporary View:** Right-click any folder in File Explorer → **Open in TagShelf**, or right-click photos/videos → **Edit with TagShelf** to tag, rate, or rename files outside your library in a lightweight temporary window (with one-click **Add to Library** if you want to keep the folder).
 - **Windows Jump List quick actions:** Jump straight into **Compare Folders**, **Photo Finder**, or **Settings** from Start Menu Search or the taskbar right-click menu (Microsoft Store build).
 - **Native Windows file operations:** Rename or batch-rename files (`F2`), open them with installed applications, reveal them in File Explorer, copy filenames or paths, access Windows Properties (`I`), and safely move files to the Recycle Bin.
 - **Performance overlay (`F12`):** Toggle a draggable live diagnostic overlay showing CPU, RAM, GPU VRAM, and thumbnail statistics.
@@ -199,7 +196,7 @@ dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
   <br/>
   <!-- Distribution Badges -->
   <a href="https://github.com/bikram-agarwal/TagShelf/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/TagShelf?color=57606A&include_prereleases&logo=github&style=for-the-badge&labelColor=24292F"/></a>
-  <a href="https://apps.microsoft.com/detail/9PK6BRH68XWD"><img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-v1.2.0-0078D4?logo=microsoftstore&logoColor=white&style=for-the-badge&labelColor=004E8C"/></a>
+  <a href="https://apps.microsoft.com/detail/9PK6BRH68XWD"><img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-v1.3.0-0078D4?logo=microsoftstore&logoColor=white&style=for-the-badge&labelColor=004E8C"/></a>
   <br/>
   Made with ❤️ by Bikram Agarwal
 </p>

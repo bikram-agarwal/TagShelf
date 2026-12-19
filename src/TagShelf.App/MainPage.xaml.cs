@@ -275,6 +275,10 @@ public sealed partial class MainPage : Page
         };
         KeyboardAccelerators.Add(diagnosticsAccelerator);
         CenterPaneGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(CenterPaneGrid_PointerWheelChanged), handledEventsToo: true);
+        CenterPaneGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(CenterPaneGrid_MarqueePointerPressed), handledEventsToo: true);
+        CenterPaneGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(CenterPaneGrid_MarqueePointerMoved), handledEventsToo: true);
+        CenterPaneGrid.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(CenterPaneGrid_MarqueePointerReleased), handledEventsToo: true);
+        CenterPaneGrid.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(CenterPaneGrid_MarqueePointerCaptureLost), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(LightboxZoomViewer_PointerPressed), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(LightboxZoomViewer_PointerReleased), handledEventsToo: true);
         LightboxZoomViewer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(LightboxZoomViewer_PointerWheelChanged), handledEventsToo: true);
@@ -451,11 +455,29 @@ public sealed partial class MainPage : Page
     private void FolderTreeItem_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not DependencyObject root) return;
-        // WinUI 3 hardcodes Padding="14,0" on ExpandCollapseChevron inside TreeViewItem's template,
-        // pushing root folders far right of the "Folders" panel header. Tighten it to match the header.
+        // WinUI 3's TreeViewItem template hardcodes Padding="14,0" on ExpandCollapseChevron,
+        // MinHeight=TreeViewItemContentHeight on ContentPresenter, and vertical margins on MultiSelectGrid/ContentPresenterGrid.
+        // Zero them out so folder rows match the exact 2px vertical rhythm of TagsListView.
         if (FindNamedDescendant<Grid>(root, "ExpandCollapseChevron") is { } chevron)
         {
             chevron.Padding = new Thickness(4, 0, 6, 0);
+        }
+        if (FindNamedDescendant<Grid>(root, "ContentPresenterGrid") is { } presenterGrid)
+        {
+            presenterGrid.Margin = new Thickness(0);
+            presenterGrid.Padding = new Thickness(0);
+            presenterGrid.MinHeight = 0;
+        }
+        if (FindNamedDescendant<Grid>(root, "MultiSelectGrid") is { } multiSelectGrid)
+        {
+            multiSelectGrid.Margin = new Thickness(0);
+            multiSelectGrid.BorderThickness = new Thickness(0);
+        }
+        if (FindNamedDescendant<ContentPresenter>(root, "ContentPresenter") is { } contentPresenter)
+        {
+            contentPresenter.Margin = new Thickness(0);
+            contentPresenter.Padding = new Thickness(0);
+            contentPresenter.MinHeight = 0;
         }
     }
 
@@ -479,55 +501,27 @@ public sealed partial class MainPage : Page
 
     private void SyncFolderTreeSelection()
     {
-        if (ViewModel.ViewMode != LibraryViewMode.Folder || string.IsNullOrWhiteSpace(ViewModel.ActiveFolderPath))
+        if (ViewModel.ActiveFolderPaths.Count == 0 && ViewModel.ExcludedFolderPaths.Count == 0)
         {
-            FolderTreeView.SelectedItem = null;
             return;
         }
 
-        // TrimFolder keeps a drive root as "D:\" (a plain TrimEnd would turn it into "D:", the current folder on D).
-        var targetPath = TagShelf.Core.Storage.PathNormalizer.TrimFolder(ViewModel.ActiveFolderPath);
-        var pathChain = new List<FolderTreeNode>();
-        foreach (var rootNode in ViewModel.FolderTreeRoots)
+        // Expand ancestor folders for every restored active or excluded subfolder so it is visible in the tree.
+        foreach (var rawPath in ViewModel.ActiveFolderPaths.Concat(ViewModel.ExcludedFolderPaths))
         {
-            if (TryFindFolderNodeChain(rootNode, targetPath, pathChain))
+            var targetPath = TagShelf.Core.Storage.PathNormalizer.TrimFolder(rawPath);
+            var pathChain = new List<FolderTreeNode>();
+            foreach (var rootNode in ViewModel.FolderTreeRoots)
             {
-                // Expand all ancestor folders so the restored subfolder is visible
-                for (int idx = 0; idx < pathChain.Count - 1; idx++)
+                pathChain.Clear();
+                if (TryFindFolderNodeChain(rootNode, targetPath, pathChain))
                 {
-                    pathChain[idx].IsExpanded = true;
+                    for (int idx = 0; idx < pathChain.Count - 1; idx++)
+                    {
+                        pathChain[idx].IsExpanded = true;
+                    }
+                    break;
                 }
-
-                var matchedNode = pathChain[^1];
-                void ApplySelection(int remainingRetries)
-                {
-                    if (ViewModel.ViewMode != LibraryViewMode.Folder ||
-                        ViewModel.ActiveFolderPath is not { } activeFolder ||
-                        !string.Equals(TagShelf.Core.Storage.PathNormalizer.TrimFolder(activeFolder), targetPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return;
-                    }
-
-                    FolderTreeView.UpdateLayout();
-                    if (FolderTreeView.ContainerFromItem(matchedNode) is null && remainingRetries > 0)
-                    {
-                        DispatcherQueue.TryEnqueue(
-                            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                            () => ApplySelection(remainingRetries - 1));
-                        return;
-                    }
-
-                    if (ReferenceEquals(FolderTreeView.SelectedItem, matchedNode))
-                    {
-                        FolderTreeView.SelectedItem = null;
-                    }
-                    FolderTreeView.SelectedItem = matchedNode;
-                }
-
-                DispatcherQueue.TryEnqueue(
-                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                    () => ApplySelection(remainingRetries: 3));
-                return;
             }
         }
     }
@@ -2110,7 +2104,8 @@ public sealed partial class MainPage : Page
                         var renameTargets = ViewModel.SelectedMediaItems.ToList();
                         if (renameTargets.Count > 0)
                         {
-                            await ShowRenameDialogForItemsAsync(renameTargets, ViewModel.PrimarySelectedItem ?? renameTargets[0]);
+                            var primaryTarget = ResolveF2RenamePrimaryTarget(renameTargets);
+                            await ShowRenameDialogForItemsAsync(renameTargets, primaryTarget);
                         }
                     }
                     return;
@@ -2244,6 +2239,11 @@ public sealed partial class MainPage : Page
 
     private void CenterGridEmptySpace_Tapped(object sender, TappedRoutedEventArgs args)
     {
+        if (_suppressNextEmptySpaceTap)
+        {
+            _suppressNextEmptySpaceTap = false;
+            return;
+        }
         if (!ViewModel.HasSelection) return;
         bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         bool shiftDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
@@ -2262,6 +2262,510 @@ public sealed partial class MainPage : Page
         }
 
         ClearMediaSelection();
+    }
+
+    private void CenterGridEmptySpace_RightTapped(object sender, RightTappedRoutedEventArgs args)
+    {
+        if (ViewModel.IsLightboxOpen) return;
+
+        var stopAt = sender as DependencyObject;
+        var current = args.OriginalSource as DependencyObject;
+        while (current is not null && !ReferenceEquals(current, stopAt))
+        {
+            if (current is GridViewItem
+                or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase
+                or Microsoft.UI.Xaml.Controls.Primitives.ScrollBar
+                or TextBox
+                or FrameworkElement { Tag: MediaItemViewModel })
+            {
+                return;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        if (sender is not UIElement hostElement) return;
+        args.Handled = true;
+
+        var flyout = new MenuFlyout();
+
+        var singleActiveFolder = ViewModel.ActiveFolderPath;
+        bool canPasteHere = !string.IsNullOrWhiteSpace(singleActiveFolder) && ShellFileOperationHelper.HasClipboardFiles();
+        var pasteItem = new MenuFlyoutItem
+        {
+            Text = Strings.ContextPaste,
+            Icon = new FontIcon { Glyph = "\uE77F" },
+            IsEnabled = canPasteHere
+        };
+        pasteItem.Click += async (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(singleActiveFolder))
+            {
+                await PasteClipboardFilesIntoFolderAsync(singleActiveFolder);
+            }
+        };
+        flyout.Items.Add(pasteItem);
+
+        var selectAllItem = new MenuFlyoutItem
+        {
+            Text = Strings.ContextSelectAll,
+            Icon = new FontIcon { Glyph = "\uE8B3" },
+            IsEnabled = ViewModel.MediaItems.Count > 0
+        };
+        selectAllItem.Click += (_, _) => SelectAllVisibleMedia();
+        flyout.Items.Add(selectAllItem);
+
+        var refreshItem = new MenuFlyoutItem
+        {
+            Text = Strings.ContextRefresh,
+            Icon = new FontIcon { Glyph = "\uE72C" },
+            IsEnabled = ViewModel.IsNotScanning
+        };
+        refreshItem.Click += async (_, _) => await ViewModel.RescanAllAsync();
+        flyout.Items.Add(refreshItem);
+
+        if (!string.IsNullOrWhiteSpace(singleActiveFolder))
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var openExplorerItem = new MenuFlyoutItem
+            {
+                Text = Strings.ContextOpenFolderInExplorer,
+                Icon = new FontIcon { Glyph = "\uE838" }
+            };
+            openExplorerItem.Click += (_, _) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{singleActiveFolder}\"") { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    DiagnosticLog.Warn("Explorer", $"Failed to open folder in Explorer: {ex.Message}");
+                }
+            };
+            flyout.Items.Add(openExplorerItem);
+        }
+
+        flyout.ShowAt(hostElement, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+        {
+            Position = args.GetPosition(hostElement)
+        });
+    }
+
+    // Marquee (rubber-band) drag selection across all center media layouts (Card, Tile, Justified, Masonry, Grouped)
+    private bool _marqueePending;
+    private bool _marqueeActive;
+    private bool _suppressNextEmptySpaceTap;
+    private uint _marqueePointerId;
+    private FrameworkElement? _marqueeViewport;
+    private ScrollViewer? _marqueeScrollViewer;
+    private Windows.Foundation.Point _marqueeAnchorViewportPoint;
+    private double _marqueeAnchorContentX;
+    private double _marqueeAnchorContentY;
+    private Windows.Foundation.Point _marqueeCurrentViewportPoint;
+    private bool _marqueeIsCtrlMode;
+    private bool _marqueeIsShiftMode;
+    private HashSet<MediaItemViewModel> _marqueeInitialSelection = [];
+    private readonly Dictionary<MediaItemViewModel, Windows.Foundation.Rect> _marqueeSeenBounds = [];
+    private DispatcherTimer? _marqueeAutoScrollTimer;
+    private const double MarqueeDragThreshold = 5.0;
+    private const double MarqueeAutoScrollEdgeZone = 40.0;
+
+    private (FrameworkElement? Viewport, ScrollViewer? ScrollViewer) GetActiveCenterMediaViewport()
+    {
+        if (ViewModel.IsFlatUniformGridVisible)
+        {
+            return (MediaGridView, CardGridScrollViewer());
+        }
+        if (ViewModel.IsFlatGeometryGridVisible)
+        {
+            return (FlatGeometryScrollViewer, FlatGeometryScrollViewer);
+        }
+        if (ViewModel.IsGroupedGridVisible)
+        {
+            return (GroupedMediaScrollViewer, GroupedMediaScrollViewer);
+        }
+        return (null, null);
+    }
+
+    private void CenterPaneGrid_MarqueePointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        // Any trailing Tapped from a prior marquee release would already have fired before a new PointerPressed.
+        _suppressNextEmptySpaceTap = false;
+
+        if (ViewModel.IsLightboxOpen || args.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)
+        {
+            return;
+        }
+
+        var (viewport, scrollViewer) = GetActiveCenterMediaViewport();
+        if (viewport is null || viewport.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var pointerPoint = args.GetCurrentPoint(viewport);
+        if (!pointerPoint.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        // Only start marquee when pressing on empty space inside the active media viewport (never on tiles, buttons, or scrollbars).
+        bool insideViewport = false;
+        var current = args.OriginalSource as DependencyObject;
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, viewport))
+            {
+                insideViewport = true;
+                break;
+            }
+            if (current is GridViewItem
+                or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase
+                or Microsoft.UI.Xaml.Controls.Primitives.ScrollBar
+                or TextBox
+                or FrameworkElement { Tag: MediaItemViewModel })
+            {
+                return;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        if (!insideViewport)
+        {
+            return;
+        }
+
+        _marqueePending = true;
+        _marqueeActive = false;
+        _marqueePointerId = args.Pointer.PointerId;
+        _marqueeViewport = viewport;
+        _marqueeScrollViewer = scrollViewer;
+        _marqueeAnchorViewportPoint = pointerPoint.Position;
+        _marqueeAnchorContentX = pointerPoint.Position.X;
+        _marqueeAnchorContentY = pointerPoint.Position.Y + (scrollViewer?.VerticalOffset ?? 0);
+        _marqueeCurrentViewportPoint = pointerPoint.Position;
+        _marqueeIsCtrlMode = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        _marqueeIsShiftMode = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        _marqueeInitialSelection = ViewModel.SelectedMediaItems.ToHashSet();
+        _marqueeSeenBounds.Clear();
+    }
+
+    private void CenterPaneGrid_MarqueePointerMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_marqueePending || args.Pointer.PointerId != _marqueePointerId || _marqueeViewport is null)
+        {
+            return;
+        }
+
+        var pointerPoint = args.GetCurrentPoint(_marqueeViewport);
+        if (!pointerPoint.Properties.IsLeftButtonPressed)
+        {
+            EndMarqueeSelection(args.Pointer);
+            return;
+        }
+
+        var currentPosition = pointerPoint.Position;
+        if (!_marqueeActive)
+        {
+            double deltaX = Math.Abs(currentPosition.X - _marqueeAnchorViewportPoint.X);
+            double deltaY = Math.Abs(currentPosition.Y - _marqueeAnchorViewportPoint.Y);
+            if (deltaX < MarqueeDragThreshold && deltaY < MarqueeDragThreshold)
+            {
+                return;
+            }
+
+            _marqueeActive = true;
+            CenterPaneGrid.CapturePointer(args.Pointer);
+            MarqueeSelectionCanvas.Visibility = Visibility.Visible;
+            StartMarqueeAutoScrollTimer();
+        }
+
+        args.Handled = true;
+        _marqueeCurrentViewportPoint = currentPosition;
+        UpdateMarqueeVisualAndSelection();
+    }
+
+    private void CenterPaneGrid_MarqueePointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_marqueePending || args.Pointer.PointerId != _marqueePointerId)
+        {
+            return;
+        }
+
+        bool wasActive = _marqueeActive;
+        EndMarqueeSelection(args.Pointer);
+        if (wasActive)
+        {
+            _suppressNextEmptySpaceTap = true;
+            args.Handled = true;
+        }
+    }
+
+    private void CenterPaneGrid_MarqueePointerCaptureLost(object sender, PointerRoutedEventArgs args)
+    {
+        if (_marqueePending && args.Pointer.PointerId == _marqueePointerId)
+        {
+            EndMarqueeSelection(null);
+        }
+    }
+
+    private void EndMarqueeSelection(Pointer? pointer)
+    {
+        if (pointer is not null && _marqueeActive)
+        {
+            CenterPaneGrid.ReleasePointerCapture(pointer);
+        }
+
+        _marqueePending = false;
+        _marqueeActive = false;
+        _marqueeViewport = null;
+        _marqueeScrollViewer = null;
+        _marqueeInitialSelection.Clear();
+        _marqueeSeenBounds.Clear();
+        MarqueeSelectionCanvas.Visibility = Visibility.Collapsed;
+        _marqueeAutoScrollTimer?.Stop();
+    }
+
+    private void StartMarqueeAutoScrollTimer()
+    {
+        if (_marqueeAutoScrollTimer is null)
+        {
+            _marqueeAutoScrollTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _marqueeAutoScrollTimer.Tick += MarqueeAutoScrollTimer_Tick;
+        }
+        _marqueeAutoScrollTimer.Start();
+    }
+
+    private void MarqueeAutoScrollTimer_Tick(object? sender, object args)
+    {
+        if (!_marqueeActive || _marqueeViewport is null || _marqueeScrollViewer is null)
+        {
+            _marqueeAutoScrollTimer?.Stop();
+            return;
+        }
+
+        double viewportHeight = _marqueeViewport.ActualHeight;
+        double pointerY = _marqueeCurrentViewportPoint.Y;
+        double currentOffset = _marqueeScrollViewer.VerticalOffset;
+        double scrollableHeight = _marqueeScrollViewer.ScrollableHeight;
+        double scrollDelta = 0;
+
+        if (pointerY < MarqueeAutoScrollEdgeZone && currentOffset > 0)
+        {
+            double intensity = Math.Clamp((MarqueeAutoScrollEdgeZone - pointerY) / MarqueeAutoScrollEdgeZone, 0.15, 2.5);
+            scrollDelta = -intensity * 18.0;
+        }
+        else if (pointerY > viewportHeight - MarqueeAutoScrollEdgeZone && currentOffset < scrollableHeight)
+        {
+            double intensity = Math.Clamp((pointerY - (viewportHeight - MarqueeAutoScrollEdgeZone)) / MarqueeAutoScrollEdgeZone, 0.15, 2.5);
+            scrollDelta = intensity * 18.0;
+        }
+
+        if (Math.Abs(scrollDelta) > 0.01)
+        {
+            double nextOffset = Math.Clamp(currentOffset + scrollDelta, 0, scrollableHeight);
+            _marqueeScrollViewer.ChangeView(null, nextOffset, null, disableAnimation: true);
+            UpdateMarqueeVisualAndSelection();
+        }
+    }
+
+    private void UpdateMarqueeVisualAndSelection()
+    {
+        if (!_marqueeActive || _marqueeViewport is null)
+        {
+            return;
+        }
+
+        double viewportWidth = _marqueeViewport.ActualWidth;
+        double viewportHeight = _marqueeViewport.ActualHeight;
+        if (viewportWidth <= 0 || viewportHeight <= 0)
+        {
+            return;
+        }
+
+        double scrollY = _marqueeScrollViewer?.VerticalOffset ?? 0;
+        double anchorViewportY = _marqueeAnchorContentY - scrollY;
+        double clampedCurrentX = Math.Clamp(_marqueeCurrentViewportPoint.X, 0, viewportWidth);
+        double clampedCurrentY = Math.Clamp(_marqueeCurrentViewportPoint.Y, 0, viewportHeight);
+
+        double visualLeft = Math.Clamp(Math.Min(_marqueeAnchorContentX, clampedCurrentX), 0, viewportWidth);
+        double visualRight = Math.Clamp(Math.Max(_marqueeAnchorContentX, clampedCurrentX), 0, viewportWidth);
+        double visualTop = Math.Clamp(Math.Min(anchorViewportY, clampedCurrentY), 0, viewportHeight);
+        double visualBottom = Math.Clamp(Math.Max(anchorViewportY, clampedCurrentY), 0, viewportHeight);
+
+        Canvas.SetLeft(MarqueeSelectionBox, visualLeft);
+        Canvas.SetTop(MarqueeSelectionBox, visualTop);
+        MarqueeSelectionBox.Width = Math.Max(1, visualRight - visualLeft);
+        MarqueeSelectionBox.Height = Math.Max(1, visualBottom - visualTop);
+
+        double currentContentY = _marqueeCurrentViewportPoint.Y + scrollY;
+        double contentMinX = Math.Min(_marqueeAnchorContentX, _marqueeCurrentViewportPoint.X);
+        double contentMaxX = Math.Max(_marqueeAnchorContentX, _marqueeCurrentViewportPoint.X);
+        double contentMinY = Math.Min(_marqueeAnchorContentY, currentContentY);
+        double contentMaxY = Math.Max(_marqueeAnchorContentY, currentContentY);
+
+        CollectRealizedTileBounds(_marqueeViewport, scrollY);
+
+        var intersected = new HashSet<MediaItemViewModel>();
+        foreach (var entry in _marqueeSeenBounds)
+        {
+            var rect = entry.Value;
+            if (rect.Left < contentMaxX && rect.Right > contentMinX && rect.Top < contentMaxY && rect.Bottom > contentMinY)
+            {
+                intersected.Add(entry.Key);
+            }
+        }
+
+        HashSet<MediaItemViewModel> desiredSet;
+        if (_marqueeIsCtrlMode)
+        {
+            desiredSet = new HashSet<MediaItemViewModel>(_marqueeInitialSelection);
+            desiredSet.SymmetricExceptWith(intersected);
+        }
+        else if (_marqueeIsShiftMode)
+        {
+            desiredSet = new HashSet<MediaItemViewModel>(_marqueeInitialSelection);
+            desiredSet.UnionWith(intersected);
+        }
+        else
+        {
+            desiredSet = intersected;
+        }
+
+        ApplyMarqueeSelectionIfChanged(desiredSet);
+    }
+
+    private void CollectRealizedTileBounds(FrameworkElement viewport, double scrollY)
+    {
+        if (ViewModel.IsFlatUniformGridVisible)
+        {
+            if (MediaGridView.ItemsPanelRoot is null)
+            {
+                return;
+            }
+            int childCount = VisualTreeHelper.GetChildrenCount(MediaGridView.ItemsPanelRoot);
+            for (int childIndex = 0; childIndex < childCount; childIndex++)
+            {
+                if (VisualTreeHelper.GetChild(MediaGridView.ItemsPanelRoot, childIndex) is GridViewItem { Content: MediaItemViewModel item } tileContainer
+                    && tileContainer.ActualWidth > 0 && tileContainer.ActualHeight > 0)
+                {
+                    RecordMarqueeTileBounds(item, tileContainer, viewport, scrollY);
+                }
+            }
+        }
+        else if (ViewModel.IsFlatGeometryGridVisible)
+        {
+            CollectRepeaterTileBounds(FlatGeometryRepeater, viewport, scrollY);
+        }
+        else if (ViewModel.IsGroupedGridVisible)
+        {
+            int sectionCount = VisualTreeHelper.GetChildrenCount(GroupedSectionsRepeater);
+            for (int sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++)
+            {
+                if (VisualTreeHelper.GetChild(GroupedSectionsRepeater, sectionIndex) is DependencyObject sectionRoot)
+                {
+                    CollectGroupedSectionTileBounds(sectionRoot, viewport, scrollY);
+                }
+            }
+        }
+    }
+
+    private void CollectGroupedSectionTileBounds(DependencyObject parent, FrameworkElement viewport, double scrollY)
+    {
+        int childCount = VisualTreeHelper.GetChildrenCount(parent);
+        for (int childIndex = 0; childIndex < childCount; childIndex++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, childIndex);
+            if (child is ItemsRepeater repeater)
+            {
+                if (repeater.Visibility == Visibility.Visible)
+                {
+                    CollectRepeaterTileBounds(repeater, viewport, scrollY);
+                }
+            }
+            else if (child is FrameworkElement { Visibility: Visibility.Visible })
+            {
+                CollectGroupedSectionTileBounds(child, viewport, scrollY);
+            }
+        }
+    }
+
+    private void CollectRepeaterTileBounds(ItemsRepeater repeater, FrameworkElement viewport, double scrollY)
+    {
+        int childCount = VisualTreeHelper.GetChildrenCount(repeater);
+        for (int childIndex = 0; childIndex < childCount; childIndex++)
+        {
+            if (VisualTreeHelper.GetChild(repeater, childIndex) is FrameworkElement { Tag: MediaItemViewModel item } tileElement
+                && tileElement.ActualWidth > 0 && tileElement.ActualHeight > 0)
+            {
+                RecordMarqueeTileBounds(item, tileElement, viewport, scrollY);
+            }
+        }
+    }
+
+    private void RecordMarqueeTileBounds(MediaItemViewModel item, FrameworkElement tileElement, FrameworkElement viewport, double scrollY)
+    {
+        try
+        {
+            var origin = tileElement.TransformToVisual(viewport).TransformPoint(new Windows.Foundation.Point(0, 0));
+            _marqueeSeenBounds[item] = new Windows.Foundation.Rect(origin.X, origin.Y + scrollY, tileElement.ActualWidth, tileElement.ActualHeight);
+        }
+        catch (ArgumentException)
+        {
+            // Tile is being recycled or detached.
+        }
+    }
+
+    private void ApplyMarqueeSelectionIfChanged(HashSet<MediaItemViewModel> desiredSet)
+    {
+        if (desiredSet.Count == ViewModel.SelectedMediaItems.Count && desiredSet.SetEquals(ViewModel.SelectedMediaItems))
+        {
+            return;
+        }
+
+        if (!ViewModel.UsesRepeaterSelection)
+        {
+            if (MediaGridView.ItemsSource is null)
+            {
+                return;
+            }
+
+            _syncingFlatItemsSources = true;
+            try
+            {
+                var currentSelected = MediaGridView.SelectedItems.OfType<MediaItemViewModel>().ToList();
+                foreach (var existingItem in currentSelected)
+                {
+                    if (!desiredSet.Contains(existingItem))
+                    {
+                        MediaGridView.SelectedItems.Remove(existingItem);
+                    }
+                }
+
+                var currentSet = currentSelected.ToHashSet();
+                foreach (var targetItem in desiredSet)
+                {
+                    if (!currentSet.Contains(targetItem))
+                    {
+                        MediaGridView.SelectedItems.Add(targetItem);
+                    }
+                }
+            }
+            finally
+            {
+                _syncingFlatItemsSources = false;
+            }
+
+            SyncSelectionFromGrid(MediaGridView);
+        }
+        else
+        {
+            var orderedSelection = ViewModel.OrderInActiveDisplayOrder(desiredSet.ToList()).ToList();
+            ApplyGroupedSelection(orderedSelection);
+        }
     }
 
     private async Task<bool> ConfirmLargeBatchEditAsync(IReadOnlyList<MediaItemViewModel> targets, string actionSummary)
@@ -2603,23 +3107,81 @@ public sealed partial class MainPage : Page
         return null;
     }
 
-    // Sidebar navigation (Ctrl+Click on Tags multi-selects with AND filter)
+    // Sidebar navigation (Ctrl+Click on Tags/Folders multi-selects; Alt+Click excludes)
     private void TagRow_PointerEntered(object sender, PointerRoutedEventArgs args)
     {
-        if (sender is Border rowBorder && FindFirstDescendant<Button>(rowBorder) is { } menuBtn)
+        if (sender is Border rowBorder)
         {
-            menuBtn.Visibility = Visibility.Visible;
+            SetSidebarRowHoverState(rowBorder, isHovered: true, isPressed: false);
+            if (FindFirstDescendant<Button>(rowBorder) is { } menuBtn)
+            {
+                menuBtn.Visibility = Visibility.Visible;
+            }
         }
     }
 
     private void TagRow_PointerExited(object sender, PointerRoutedEventArgs args)
     {
-        if (sender is Border rowBorder &&
-            rowBorder.Child is Grid rowGrid &&
-            FindFirstDescendant<Button>(rowBorder) is { } menuBtn)
+        if (sender is Border rowBorder)
         {
-            if (rowGrid.ContextFlyout is MenuFlyout { IsOpen: true }) return;
-            menuBtn.Visibility = Visibility.Collapsed;
+            SetSidebarRowHoverState(rowBorder, isHovered: false, isPressed: false);
+            if (rowBorder.Child is Grid rowGrid && FindFirstDescendant<Button>(rowBorder) is { } menuBtn)
+            {
+                if (rowGrid.ContextFlyout is MenuFlyout { IsOpen: true }) return;
+                menuBtn.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void SidebarRow_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder)
+        {
+            SetSidebarRowHoverState(rowBorder, isHovered: true, isPressed: false);
+        }
+    }
+
+    private void SidebarRow_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder)
+        {
+            SetSidebarRowHoverState(rowBorder, isHovered: false, isPressed: false);
+        }
+    }
+
+    private void SidebarRow_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder)
+        {
+            SetSidebarRowHoverState(rowBorder, isHovered: true, isPressed: true);
+        }
+    }
+
+    private void SidebarRow_PointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder)
+        {
+            SetSidebarRowHoverState(rowBorder, isHovered: true, isPressed: false);
+        }
+    }
+
+    private static void SetSidebarRowHoverState(Border rowBorder, bool isHovered, bool isPressed)
+    {
+        if (rowBorder.Parent is FrameworkElement parent
+            && parent.FindName("RowHoverBackground") is Border hoverBackdrop)
+        {
+            if (isPressed)
+            {
+                hoverBackdrop.Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorTertiaryBrush");
+            }
+            else if (isHovered)
+            {
+                hoverBackdrop.Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
+            }
+            else
+            {
+                hoverBackdrop.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            }
         }
     }
 
@@ -2666,12 +3228,15 @@ public sealed partial class MainPage : Page
     {
         if (args.InvokedItem is FolderTreeNode node)
         {
+            bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+            if (altDown)
+            {
+                ViewModel.ToggleExcludeFolderFilter(node.FullPath);
+                return;
+            }
+
             bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
             ViewModel.SelectFolder(node.FullPath, combine: ctrlDown);
-            if (string.IsNullOrEmpty(ViewModel.ActiveFolderPath))
-            {
-                FolderTreeView.SelectedItem = null;
-            }
         }
     }
 
@@ -3745,6 +4310,10 @@ public sealed partial class MainPage : Page
 
     private void MediaTile_PointerEntered(object sender, PointerRoutedEventArgs args)
     {
+        if (sender is FrameworkElement { Tag: MediaItemViewModel hoveredItem })
+        {
+            _hoveredMediaTileItem = hoveredItem;
+        }
         if (sender is DependencyObject tileRoot)
         {
             SetTileHoverState(tileRoot, isHovered: true);
@@ -3753,6 +4322,11 @@ public sealed partial class MainPage : Page
 
     private void MediaTile_PointerExited(object sender, PointerRoutedEventArgs args)
     {
+        if (sender is FrameworkElement { Tag: MediaItemViewModel exitedItem }
+            && ReferenceEquals(_hoveredMediaTileItem, exitedItem))
+        {
+            _hoveredMediaTileItem = null;
+        }
         if (sender is DependencyObject tileRoot)
         {
             SetTileHoverState(tileRoot, isHovered: false);
@@ -6616,9 +7190,36 @@ public sealed partial class MainPage : Page
 
     private void FolderContextMenu_Opening(object sender, object args)
     {
-        if (sender is MenuFlyout flyout && flyout.Items.FirstOrDefault() is MenuFlyoutItem pasteItem)
+        if (sender is not MenuFlyout flyout) return;
+
+        bool hasClipboardFiles = ShellFileOperationHelper.HasClipboardFiles();
+        foreach (var item in flyout.Items)
         {
-            pasteItem.IsEnabled = ShellFileOperationHelper.HasClipboardFiles();
+            if (item is not MenuFlyoutItem menuItem) continue;
+            if (menuItem.Text == Strings.ContextPasteIntoFolder)
+            {
+                menuItem.IsEnabled = hasClipboardFiles;
+            }
+            else if ((menuItem.Text == Strings.FolderMenuAddToFilter || menuItem.Text == Strings.FolderMenuHideFilesFromFolder)
+                     && menuItem.Tag is FolderTreeNode folderNode)
+            {
+                menuItem.IsEnabled = !folderNode.IsExcludedByAncestor;
+            }
+        }
+    }
+
+    private void FolderContextOpenInExplorer_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is MenuFlyoutItem { Tag: FolderTreeNode folderNode } && !string.IsNullOrWhiteSpace(folderNode.FullPath))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folderNode.FullPath}\"") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Warn("Explorer", $"Failed to open folder in Explorer: {ex.Message}");
+            }
         }
     }
 
@@ -6627,6 +7228,52 @@ public sealed partial class MainPage : Page
         if (sender is MenuFlyoutItem { Tag: FolderTreeNode folderNode } && !string.IsNullOrWhiteSpace(folderNode.FullPath))
         {
             await PasteClipboardFilesIntoFolderAsync(folderNode.FullPath);
+        }
+    }
+
+    private void FolderContextAddToFilter_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is MenuFlyoutItem { Tag: FolderTreeNode folderNode } && !string.IsNullOrWhiteSpace(folderNode.FullPath))
+        {
+            ViewModel.SelectFolder(folderNode.FullPath, combine: true);
+        }
+    }
+
+    private void FolderContextExclude_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is MenuFlyoutItem { Tag: FolderTreeNode folderNode } && !string.IsNullOrWhiteSpace(folderNode.FullPath))
+        {
+            ViewModel.ToggleExcludeFolderFilter(folderNode.FullPath);
+        }
+    }
+
+    private async void FolderContextRemoveRoot_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not MenuFlyoutItem { Tag: FolderTreeNode folderNode } || !folderNode.IsRoot)
+        {
+            return;
+        }
+
+        var rootFolder = ViewModel.FindRootFolderByPath(folderNode.FullPath);
+        if (rootFolder is null)
+        {
+            return;
+        }
+
+        var confirmDialog = CreateAppDialog(
+            title: Strings.DialogRemoveRootFolderTitle,
+            content: new TextBlock
+            {
+                Text = Strings.Format(Strings.DialogRemoveRootFolderBodyFormat, rootFolder.DisplayName),
+                TextWrapping = TextWrapping.Wrap
+            },
+            primaryButtonText: Strings.CommonRemove,
+            closeButtonText: Strings.CommonCancel,
+            defaultButton: ContentDialogButton.Close);
+
+        if (await ShowDialogWithScrimAsync(confirmDialog) == ContentDialogResult.Primary)
+        {
+            ViewModel.RemoveRootFolder(rootFolder);
         }
     }
 
@@ -7340,8 +7987,27 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private bool _isInspectorSelectedFilesExpanded;
+    private bool _inspectorSelectedFilesLayoutQueued;
+    private int _renderedSelectedFilesVersion = -1;
+    private int _renderedSelectedFilesCount = -1;
+    private bool _renderedSelectedFilesExpanded;
+    private MediaItemViewModel? _hoveredMediaTileItem;
+    private MediaItemViewModel? _hoveredInspectorSelectedFile;
+    private MediaItemViewModel? _activeInspectorSelectedFile;
+    private MediaItemViewModel? _hoverCardWatchedItem;
+    private int _hoverCardVersion;
+    private TextBlock? _selectedFileMeasureBlock;
+    private const double SelectedFileRowSpacing = 2.0;
+    private const double SelectedFileRowHorizontalChrome = 64.0;
+    private const double SelectedFileRowVerticalChrome = 10.0;
+    private const double SelectedFileRowMinHeight = 30.0;
+    private const double SelectedFilesSectionSpacing = 6.0;
+
     private void UpdateInspectorPreview()
     {
+        ResetInspectorSelectedFilesOnSelectionChange();
+
         int version = ++_inspectorPreviewVersion;
         var item = ViewModel.PrimarySelectedItem;
         WatchInspectorThumbnail(null);   // whatever was waiting for a thumbnail belongs to the previous selection
@@ -7369,6 +8035,528 @@ public sealed partial class MainPage : Page
         }
 
         _ = ShowLocalInspectorPreviewAsync(item, version);
+    }
+
+    private MediaItemViewModel ResolveF2RenamePrimaryTarget(IReadOnlyList<MediaItemViewModel> renameTargets)
+    {
+        if (_hoveredInspectorSelectedFile is not null && renameTargets.Contains(_hoveredInspectorSelectedFile))
+        {
+            return _hoveredInspectorSelectedFile;
+        }
+        if (_hoveredMediaTileItem is not null && renameTargets.Contains(_hoveredMediaTileItem))
+        {
+            return _hoveredMediaTileItem;
+        }
+        if (_activeInspectorSelectedFile is not null && renameTargets.Contains(_activeInspectorSelectedFile))
+        {
+            return _activeInspectorSelectedFile;
+        }
+        return ViewModel.PrimarySelectedItem ?? renameTargets[0];
+    }
+
+    private void ResetInspectorSelectedFilesOnSelectionChange()
+    {
+        _isInspectorSelectedFilesExpanded = false;
+        _hoveredInspectorSelectedFile = null;
+        _activeInspectorSelectedFile = null;
+        HideInspectorFileHoverCard();
+
+        if (!ViewModel.IsMultiSelection)
+        {
+            InspectorSelectedFilesList.ItemsSource = null;
+            InspectorSelectedFilesOverflowButton.Visibility = Visibility.Collapsed;
+            InspectorSelectedFilesShowLessButton.Visibility = Visibility.Collapsed;
+            _renderedSelectedFilesVersion = -1;
+            _renderedSelectedFilesCount = -1;
+            _renderedSelectedFilesExpanded = false;
+            return;
+        }
+
+        if (InspectorScrollViewer.VerticalOffset > 0)
+        {
+            InspectorScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+        }
+
+        ScheduleInspectorSelectedFilesLayout();
+    }
+
+    private void InspectorSelectedFilesLayout_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (!ViewModel.IsMultiSelection || _isInspectorSelectedFilesExpanded)
+        {
+            return;
+        }
+
+        ScheduleInspectorSelectedFilesLayout();
+    }
+
+    private void ScheduleInspectorSelectedFilesLayout()
+    {
+        if (_inspectorSelectedFilesLayoutQueued)
+        {
+            return;
+        }
+
+        _inspectorSelectedFilesLayoutQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _inspectorSelectedFilesLayoutQueued = false;
+            UpdateInspectorSelectedFilesLayout();
+        });
+    }
+
+    private TextBlock EnsureSelectedFileMeasureBlock()
+    {
+        if (_selectedFileMeasureBlock is not null)
+        {
+            return _selectedFileMeasureBlock;
+        }
+
+        var measureBlock = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap
+        };
+        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out object? styleObject)
+            && styleObject is Style captionStyle)
+        {
+            measureBlock.Style = captionStyle;
+        }
+        else
+        {
+            measureBlock.FontSize = 12;
+        }
+
+        _selectedFileMeasureBlock = measureBlock;
+        return measureBlock;
+    }
+
+    private void UpdateInspectorSelectedFilesLayout()
+    {
+        if (!ViewModel.IsMultiSelection)
+        {
+            return;
+        }
+
+        var selectedItems = ViewModel.SelectedMediaItems;
+        int totalCount = selectedItems.Count;
+        int selectionVersion = ViewModel.SelectionVersion;
+
+        if (_isInspectorSelectedFilesExpanded)
+        {
+            if (_renderedSelectedFilesExpanded && _renderedSelectedFilesVersion == selectionVersion)
+            {
+                return;
+            }
+
+            InspectorSelectedFilesList.ItemsSource = selectedItems.ToList();
+            InspectorSelectedFilesOverflowButton.Visibility = Visibility.Collapsed;
+            InspectorSelectedFilesShowLessButton.Visibility = Visibility.Visible;
+            _renderedSelectedFilesExpanded = true;
+            _renderedSelectedFilesVersion = selectionVersion;
+            _renderedSelectedFilesCount = totalCount;
+            return;
+        }
+
+        double viewportHeight = InspectorScrollViewer.ActualHeight;
+        double availableWidth = InspectorSelectedFilesList.ActualWidth > 0
+            ? InspectorSelectedFilesList.ActualWidth
+            : InspectorContentStack.ActualWidth;
+
+        if (viewportHeight <= 0 || availableWidth <= 0)
+        {
+            return;
+        }
+
+        double listTopY;
+        try
+        {
+            var transform = InspectorSelectedFilesList.TransformToVisual(InspectorContentStack);
+            listTopY = transform.TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+
+        double availableHeight = viewportHeight - listTopY - 2.0;
+        double textAvailableWidth = Math.Max(48.0, availableWidth - SelectedFileRowHorizontalChrome);
+        var measureBlock = EnsureSelectedFileMeasureBlock();
+
+        double overflowButtonHeight;
+        if (InspectorSelectedFilesOverflowButton.ActualHeight > 0)
+        {
+            overflowButtonHeight = InspectorSelectedFilesOverflowButton.ActualHeight;
+        }
+        else
+        {
+            measureBlock.Text = Strings.Format(Strings.InspectorSelectedFilesMoreFormat, totalCount);
+            measureBlock.Measure(new Windows.Foundation.Size(availableWidth, double.PositiveInfinity));
+            overflowButtonHeight = Math.Ceiling(measureBlock.DesiredSize.Height) + 12.0;
+        }
+
+        double usedHeight = 0;
+        int fitCountWithOverflow = 0;
+        bool allFit = true;
+
+        for (int itemIndex = 0; itemIndex < totalCount; itemIndex++)
+        {
+            measureBlock.Text = selectedItems[itemIndex].FileName;
+            measureBlock.Measure(new Windows.Foundation.Size(textAvailableWidth, double.PositiveInfinity));
+            double rowHeight = Math.Max(
+                SelectedFileRowMinHeight,
+                Math.Ceiling(measureBlock.DesiredSize.Height) + SelectedFileRowVerticalChrome);
+            double nextHeight = itemIndex == 0 ? rowHeight : usedHeight + SelectedFileRowSpacing + rowHeight;
+
+            if (nextHeight > availableHeight)
+            {
+                allFit = false;
+                break;
+            }
+
+            usedHeight = nextHeight;
+
+            if (usedHeight + SelectedFilesSectionSpacing + overflowButtonHeight <= availableHeight)
+            {
+                fitCountWithOverflow = itemIndex + 1;
+            }
+        }
+
+        int displayCount = allFit ? totalCount : fitCountWithOverflow;
+        int overflowCount = totalCount - displayCount;
+
+        if (!_renderedSelectedFilesExpanded
+            && _renderedSelectedFilesVersion == selectionVersion
+            && _renderedSelectedFilesCount == displayCount)
+        {
+            return;
+        }
+
+        InspectorSelectedFilesList.ItemsSource = displayCount > 0
+            ? selectedItems.GetRange(0, displayCount)
+            : Array.Empty<MediaItemViewModel>();
+        InspectorSelectedFilesShowLessButton.Visibility = Visibility.Collapsed;
+
+        if (overflowCount > 0)
+        {
+            InspectorSelectedFilesOverflowText.Text = displayCount > 0
+                ? Strings.Format(Strings.InspectorSelectedFilesMoreFormat, overflowCount)
+                : Strings.Format(Strings.InspectorSelectedFilesShowAllFormat, totalCount);
+            InspectorSelectedFilesOverflowButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            InspectorSelectedFilesOverflowButton.Visibility = Visibility.Collapsed;
+        }
+
+        _renderedSelectedFilesExpanded = false;
+        _renderedSelectedFilesVersion = selectionVersion;
+        _renderedSelectedFilesCount = displayCount;
+    }
+
+    private void InspectorSelectedFilesOverflowButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (!ViewModel.IsMultiSelection)
+        {
+            return;
+        }
+
+        _isInspectorSelectedFilesExpanded = true;
+        UpdateInspectorSelectedFilesLayout();
+    }
+
+    private void InspectorSelectedFilesShowLessButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (!ViewModel.IsMultiSelection)
+        {
+            return;
+        }
+
+        _isInspectorSelectedFilesExpanded = false;
+        if (InspectorScrollViewer.VerticalOffset > 0)
+        {
+            InspectorScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+        }
+
+        UpdateInspectorSelectedFilesLayout();
+    }
+
+    private void InspectorSelectedFilesList_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is Border rowBorder)
+        {
+            ApplyInspectorSelectedFileRowVisual(rowBorder, isHovered: false, isPressed: false);
+        }
+    }
+
+    private void InspectorSelectedFileRow_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border { Tag: MediaItemViewModel item } rowBorder)
+        {
+            _hoveredInspectorSelectedFile = item;
+            ApplyInspectorSelectedFileRowVisual(rowBorder, isHovered: true, isPressed: false);
+            ShowInspectorFileHoverCard(item, rowBorder);
+        }
+    }
+
+    private void InspectorSelectedFileRow_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border { Tag: MediaItemViewModel item } rowBorder)
+        {
+            if (ReferenceEquals(_hoveredInspectorSelectedFile, item))
+            {
+                _hoveredInspectorSelectedFile = null;
+                ScheduleHideInspectorFileHoverCard();
+            }
+            ApplyInspectorSelectedFileRowVisual(rowBorder, isHovered: false, isPressed: false);
+        }
+    }
+
+    private void InspectorSelectedFileRow_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border rowBorder)
+        {
+            ApplyInspectorSelectedFileRowVisual(rowBorder, isHovered: true, isPressed: true);
+        }
+    }
+
+    private void InspectorSelectedFileRow_Tapped(object sender, TappedRoutedEventArgs args)
+    {
+        if (sender is not Border { Tag: MediaItemViewModel item } rowBorder)
+        {
+            return;
+        }
+
+        // Ignore taps on the inline Rename button inside the row.
+        var current = args.OriginalSource as DependencyObject;
+        while (current is not null && !ReferenceEquals(current, rowBorder))
+        {
+            if (current is Button)
+            {
+                return;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        _activeInspectorSelectedFile = item;
+        RefreshAllInspectorSelectedFileRowVisuals();
+        ApplyInspectorSelectedFileRowVisual(rowBorder, isHovered: true, isPressed: false);
+
+        // Move focus out of any text input (e.g. tag search box) so pressing F2 immediately triggers batch rename.
+        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or AutoSuggestBox)
+        {
+            InspectorScrollViewer.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void InspectorScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
+    {
+        if (InspectorFileHoverCard.Visibility == Visibility.Visible)
+        {
+            HideInspectorFileHoverCard();
+        }
+    }
+
+    private void ShowInspectorFileHoverCard(MediaItemViewModel item, Border rowBorder)
+    {
+        int version = ++_hoverCardVersion;
+
+        if (!ReferenceEquals(_hoverCardWatchedItem, item))
+        {
+            if (_hoverCardWatchedItem is not null)
+            {
+                _hoverCardWatchedItem.PropertyChanged -= OnHoverCardWatchedItemChanged;
+            }
+            _hoverCardWatchedItem = item;
+            item.PropertyChanged += OnHoverCardWatchedItemChanged;
+        }
+
+        PopulateInspectorFileHoverCard(item);
+        PositionInspectorFileHoverCard(rowBorder);
+        InspectorFileHoverCard.Visibility = Visibility.Visible;
+
+        // Debounce on-demand thumbnail decode so scrubbing quickly across off-screen rows stays zero-cost.
+        if (item.Thumbnail is null)
+        {
+            _ = DecodeHoverCardThumbnailAfterDelayAsync(item, version);
+        }
+    }
+
+    private async Task DecodeHoverCardThumbnailAfterDelayAsync(MediaItemViewModel item, int version)
+    {
+        await Task.Delay(120);
+        if (_hoverCardVersion != version || !ReferenceEquals(_hoverCardWatchedItem, item))
+        {
+            return;
+        }
+
+        if (item.Thumbnail is null)
+        {
+            item.EnsureThumbnailLoaded(DispatcherQueue);
+        }
+    }
+
+    private void OnHoverCardWatchedItemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (sender is not MediaItemViewModel item || !ReferenceEquals(_hoverCardWatchedItem, item))
+        {
+            return;
+        }
+
+        if (args.PropertyName == nameof(MediaItemViewModel.Thumbnail))
+        {
+            HoverCardThumbnail.Source = item.Thumbnail;
+        }
+        else if (args.PropertyName is nameof(MediaItemViewModel.Rating)
+                 or nameof(MediaItemViewModel.RatingDisplayText)
+                 or nameof(MediaItemViewModel.TagsList))
+        {
+            PopulateInspectorFileHoverCard(item);
+        }
+    }
+
+    private void PopulateInspectorFileHoverCard(MediaItemViewModel item)
+    {
+        HoverCardFileName.Text = item.FileName;
+        HoverCardFallbackGlyph.Glyph = item.MediaTypeGlyph;
+        HoverCardThumbnail.Source = item.Thumbnail;
+
+        if (item.HasRating)
+        {
+            HoverCardRating.Text = item.RatingDisplayText;
+            HoverCardRating.Visibility = Visibility.Visible;
+            HoverCardUnrated.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HoverCardRating.Visibility = Visibility.Collapsed;
+            HoverCardUnrated.Visibility = Visibility.Visible;
+        }
+
+        if (item.HasTags)
+        {
+            HoverCardTags.ItemsSource = item.TagsList;
+            HoverCardTags.Visibility = Visibility.Visible;
+            HoverCardUntagged.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HoverCardTags.ItemsSource = null;
+            HoverCardTags.Visibility = Visibility.Collapsed;
+            HoverCardUntagged.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void PositionInspectorFileHoverCard(Border rowBorder)
+    {
+        const double cardWidth = 264.0;
+        const double gapFromInspector = 10.0;
+        const double edgePadding = 8.0;
+
+        try
+        {
+            var inspectorOrigin = RightInspectorBorder.TransformToVisual(MainBodyGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var rowOrigin = rowBorder.TransformToVisual(MainBodyGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+
+            InspectorFileHoverCard.Measure(new Windows.Foundation.Size(cardWidth, double.PositiveInfinity));
+            double cardHeight = Math.Max(92.0, InspectorFileHoverCard.DesiredSize.Height);
+
+            double cardX = Math.Max(edgePadding, inspectorOrigin.X - cardWidth - gapFromInspector);
+            double rowCenterY = rowOrigin.Y + (rowBorder.ActualHeight * 0.5);
+            double maxCardY = Math.Max(edgePadding, MainBodyGrid.ActualHeight - cardHeight - edgePadding);
+            double cardY = Math.Clamp(rowCenterY - (cardHeight * 0.5), edgePadding, maxCardY);
+
+            InspectorFileHoverCardTransform.X = cardX;
+            InspectorFileHoverCardTransform.Y = cardY;
+        }
+        catch (ArgumentException)
+        {
+            // Element not yet connected to visual tree.
+        }
+    }
+
+    private async void ScheduleHideInspectorFileHoverCard()
+    {
+        int version = ++_hoverCardVersion;
+        await Task.Delay(60);
+        if (_hoverCardVersion == version && _hoveredInspectorSelectedFile is null)
+        {
+            HideInspectorFileHoverCard();
+        }
+    }
+
+    private void HideInspectorFileHoverCard()
+    {
+        _hoverCardVersion++;
+        if (_hoverCardWatchedItem is not null)
+        {
+            _hoverCardWatchedItem.PropertyChanged -= OnHoverCardWatchedItemChanged;
+            _hoverCardWatchedItem = null;
+        }
+        InspectorFileHoverCard.Visibility = Visibility.Collapsed;
+        HoverCardThumbnail.Source = null;
+    }
+
+    private async void InspectorSelectedFileRename_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { Tag: MediaItemViewModel clickedItem })
+        {
+            return;
+        }
+
+        if (ViewModel.IsWriting)
+        {
+            ShowStatusToast(Strings.StatusStillSavingPreviousChange);
+            return;
+        }
+
+        var renameTargets = ViewModel.SelectedMediaItems.ToList();
+        if (renameTargets.Count == 0)
+        {
+            return;
+        }
+
+        await ShowRenameDialogForItemsAsync(renameTargets, clickedItem);
+    }
+
+    private void RefreshAllInspectorSelectedFileRowVisuals()
+    {
+        int childCount = VisualTreeHelper.GetChildrenCount(InspectorSelectedFilesList);
+        for (int childIndex = 0; childIndex < childCount; childIndex++)
+        {
+            if (VisualTreeHelper.GetChild(InspectorSelectedFilesList, childIndex) is Border rowBorder)
+            {
+                bool isHovered = rowBorder.Tag is MediaItemViewModel item
+                    && ReferenceEquals(_hoveredInspectorSelectedFile, item);
+                ApplyInspectorSelectedFileRowVisual(rowBorder, isHovered, isPressed: false);
+            }
+        }
+    }
+
+    private void ApplyInspectorSelectedFileRowVisual(Border rowBorder, bool isHovered, bool isPressed)
+    {
+        bool isActive = rowBorder.Tag is MediaItemViewModel item
+            && ReferenceEquals(_activeInspectorSelectedFile, item);
+
+        if (isPressed)
+        {
+            rowBorder.Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorTertiaryBrush");
+        }
+        else if (isHovered || isActive)
+        {
+            rowBorder.Background = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
+        }
+        else
+        {
+            rowBorder.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+
+        if (rowBorder.Child is FrameworkElement rowContent
+            && rowContent.FindName("RowRenameButton") is Button renameButton)
+        {
+            bool showAction = isHovered || isActive;
+            renameButton.Opacity = showAction ? 1.0 : 0.0;
+            renameButton.IsHitTestVisible = showAction;
+        }
     }
 
     private void ShowInspectorThumbnail(MediaItemViewModel item)
@@ -11376,6 +12564,7 @@ public sealed partial class MainPage : Page
         if (ViewModel.UsesRepeaterSelection)
         {
             ViewModel.UpdateSelection(items);
+            UpdateInspectorPreview();
         }
         else
         {

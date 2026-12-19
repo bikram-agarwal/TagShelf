@@ -106,6 +106,8 @@ public sealed class AppSettings
     public string LastCollapsedGroups { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string LastCollapsedRootFolders { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public string? LastSelectedFolderPath { get; set; }
+    public string LastSelectedFolderPaths { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
+    public string LastExcludedFolderPaths { get; set; } = string.Empty; // Unit-separator (\u001F) delimited
     public int? LastSelectedRating { get; set; }
     public int KindFilterIndex { get; set; } = 0; // 0=All types, 1=Photos, 2=Videos
     public string? CustomExifToolPath { get; set; }

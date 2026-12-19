@@ -87,7 +87,7 @@ public static class Strings
     public static string TagSortAlpha => Get(nameof(TagSortAlpha));
     public static string PlaceholderFilterTags => Get(nameof(PlaceholderFilterTags));
     public static string TagMenuAddToFilter => Get(nameof(TagMenuAddToFilter));
-    public static string TagMenuRenameGlobally => Get(nameof(TagMenuRenameGlobally));
+    public static string TagMenuRenameInAllFiles => Get(nameof(TagMenuRenameInAllFiles));
     public static string TagMenuDeleteAllFiles => Get(nameof(TagMenuDeleteAllFiles));
     public static string TooltipTagOptions => Get(nameof(TooltipTagOptions));
     public static string TooltipResizeTagsPanel => Get(nameof(TooltipResizeTagsPanel));
@@ -136,6 +136,16 @@ public static class Strings
     public static string ContextCopyFiles => Get(nameof(ContextCopyFiles));
     public static string ContextCutFiles => Get(nameof(ContextCutFiles));
     public static string ContextPasteIntoFolder => Get(nameof(ContextPasteIntoFolder));
+    public static string FolderMenuAddToFilter => Get(nameof(FolderMenuAddToFilter));
+    public static string FolderMenuHideFilesFromFolder => Get(nameof(FolderMenuHideFilesFromFolder));
+    public static string FolderMenuRemoveFromLibrary => Get(nameof(FolderMenuRemoveFromLibrary));
+    public static string FolderMenuOpenInExplorer => Get(nameof(FolderMenuOpenInExplorer));
+    public static string DialogRemoveRootFolderTitle => Get(nameof(DialogRemoveRootFolderTitle));
+    public static string DialogRemoveRootFolderBodyFormat => Get(nameof(DialogRemoveRootFolderBodyFormat));
+    public static string ContextPaste => Get(nameof(ContextPaste));
+    public static string ContextSelectAll => Get(nameof(ContextSelectAll));
+    public static string ContextRefresh => Get(nameof(ContextRefresh));
+    public static string ContextOpenFolderInExplorer => Get(nameof(ContextOpenFolderInExplorer));
     public static string StatusCopiedFilesFormat => Get(nameof(StatusCopiedFilesFormat));
     public static string StatusCutFilesFormat => Get(nameof(StatusCutFilesFormat));
     public static string StatusPastedCopiedFilesFormat => Get(nameof(StatusPastedCopiedFilesFormat));
@@ -173,6 +183,11 @@ public static class Strings
     public static string InspectorEmptySubtitle => Get(nameof(InspectorEmptySubtitle));
     public static string InspectorMultiSelectHint => Get(nameof(InspectorMultiSelectHint));
     public static string InspectorSelectedSummaryFormat => Get(nameof(InspectorSelectedSummaryFormat));
+    public static string InspectorSelectedFiles => Get(nameof(InspectorSelectedFiles));
+    public static string InspectorSelectedFilesMoreFormat => Get(nameof(InspectorSelectedFilesMoreFormat));
+    public static string InspectorSelectedFilesShowAllFormat => Get(nameof(InspectorSelectedFilesShowAllFormat));
+    public static string InspectorShowLess => Get(nameof(InspectorShowLess));
+    public static string TooltipRenameFromHere => Get(nameof(TooltipRenameFromHere));
     public static string InspectorDefaultApp => Get(nameof(InspectorDefaultApp));
     public static string InspectorShowInExplorer => Get(nameof(InspectorShowInExplorer));
     public static string InspectorRating => Get(nameof(InspectorRating));

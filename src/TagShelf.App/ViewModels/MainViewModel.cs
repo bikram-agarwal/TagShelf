@@ -27,6 +27,7 @@ public enum LibraryViewMode
 public enum FilterChipKind
 {
     Folder,
+    ExcludedFolder,
     Untagged,
     Tag,
     ExcludedTag,
@@ -35,7 +36,7 @@ public enum FilterChipKind
 
 public sealed record ActiveFilterChip(FilterChipKind Kind, string Key, string Label, string Glyph)
 {
-    public bool IsExcluded => Kind == FilterChipKind.ExcludedTag;
+    public bool IsExcluded => Kind is FilterChipKind.ExcludedTag or FilterChipKind.ExcludedFolder;
 }
 
 /// <summary>What a batch rename did: how many files were renamed, and which ones could not be, with the reason.</summary>
@@ -109,6 +110,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<FolderTreeNode> FolderTreeRoots { get; } = [];
     public ObservableCollection<string> ActiveTags { get; } = [];
     public ObservableCollection<string> ExcludedTags { get; } = [];
+    public ObservableCollection<string> ActiveFolderPaths { get; } = [];
+    public ObservableCollection<string> ExcludedFolderPaths { get; } = [];
     public ObservableCollection<ActiveFilterChip> ActiveFilterChips { get; } = [];
     public bool HasActiveFilterChips => ActiveFilterChips.Count > 0;
     public bool HasMultipleFilterChips => ActiveFilterChips.Count > 1;
@@ -186,7 +189,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         !IsFileIssuesFilterActive &&
         ActiveTags.Count == 0 &&
         ExcludedTags.Count == 0 &&
-        string.IsNullOrEmpty(ActiveFolderPath) &&
+        ActiveFolderPaths.Count == 0 &&
+        ExcludedFolderPaths.Count == 0 &&
         !ActiveRatingFilter.HasValue;
 
     public bool IsUntaggedSelected => IsUntaggedFilterActive;
@@ -424,17 +428,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ScheduleSettingsSave();
     }
 
-    public string? ActiveFolderPath
+    public string? ActiveFolderPath => ActiveFolderPaths.Count == 1 ? ActiveFolderPaths[0] : null;
+
+    private void ClearFolderFilters()
     {
-        get => field;
-        set
-        {
-            if (SetProperty(ref field, value))
-            {
-                OnPropertyChanged(nameof(HasContextFilterBanner));
-                OnPropertyChanged(nameof(ContextFilterBannerText));
-            }
-        }
+        ActiveFolderPaths.Clear();
+        ExcludedFolderPaths.Clear();
+    }
+
+    private void NotifyFolderFilterPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(ActiveFolderPath));
+        OnPropertyChanged(nameof(HasContextFilterBanner));
+        OnPropertyChanged(nameof(ContextFilterBannerText));
     }
 
     public int? ActiveRatingFilter
@@ -510,6 +516,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string SelectedSummaryHeaderText { get => field; set => SetProperty(ref field, value); } = string.Empty;
     public bool HasSelection { get => field; set => SetProperty(ref field, value); }
     public bool IsSingleSelection { get => field; set => SetProperty(ref field, value); }
+    public bool IsMultiSelection { get => field; set => SetProperty(ref field, value); }
+    public int SelectionVersion { get; private set; }
     public double InspectorRatingValue { get => field; set => SetProperty(ref field, value); }
 
     public string MiscTitle { get => field; set { if (SetProperty(ref field, value)) OnPropertyChanged(nameof(HasMiscTitle)); } } = string.Empty;
@@ -710,7 +718,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsUntaggedFilterActive = false;
         ActiveTags.Clear();
         ExcludedTags.Clear();
-        ActiveFolderPath = null;
+        ClearFolderFilters();
         ActiveRatingFilter = null;
 
         if (!Settings.RememberLastSession)
@@ -728,11 +736,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var savedMode = (LibraryViewMode)Math.Clamp(Settings.LastViewMode, 0, 4);
 
-        if (!string.IsNullOrWhiteSpace(Settings.LastSelectedFolderPath) &&
+        var savedFolderPaths = (Settings.LastSelectedFolderPaths ?? string.Empty)
+            .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+        if (savedFolderPaths.Length > 0)
+        {
+            foreach (var rawPath in savedFolderPaths)
+            {
+                if (Directory.Exists(rawPath) && IsPathWithinAnyRoot(rawPath))
+                {
+                    var trimmed = PathNormalizer.TrimFolder(rawPath);
+                    if (!ActiveFolderPaths.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                    {
+                        ActiveFolderPaths.Add(trimmed);
+                    }
+                }
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(Settings.LastSelectedFolderPath) &&
             Directory.Exists(Settings.LastSelectedFolderPath) &&
             IsPathWithinAnyRoot(Settings.LastSelectedFolderPath))
         {
-            ActiveFolderPath = PathNormalizer.TrimFolder(Settings.LastSelectedFolderPath);
+            ActiveFolderPaths.Add(PathNormalizer.TrimFolder(Settings.LastSelectedFolderPath));
+        }
+
+        var savedExcludedFolders = (Settings.LastExcludedFolderPaths ?? string.Empty)
+            .Split('\u001F', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawExcluded in savedExcludedFolders)
+        {
+            if (Directory.Exists(rawExcluded) && IsPathWithinAnyRoot(rawExcluded))
+            {
+                var trimmed = PathNormalizer.TrimFolder(rawExcluded);
+                if (!ActiveFolderPaths.Contains(trimmed, StringComparer.OrdinalIgnoreCase) &&
+                    !ExcludedFolderPaths.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                {
+                    ExcludedFolderPaths.Add(trimmed);
+                }
+            }
         }
 
         if (savedMode == LibraryViewMode.Untagged)
@@ -773,16 +812,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (IsUntaggedFilterActive) ViewMode = LibraryViewMode.Untagged;
         else if (ActiveTags.Count > 0 || ExcludedTags.Count > 0) ViewMode = LibraryViewMode.Tags;
-        else if (!string.IsNullOrEmpty(ActiveFolderPath)) ViewMode = LibraryViewMode.Folder;
+        else if (ActiveFolderPaths.Count > 0 || ExcludedFolderPaths.Count > 0) ViewMode = LibraryViewMode.Folder;
         else if (ActiveRatingFilter.HasValue) ViewMode = LibraryViewMode.Rating;
         else ViewMode = LibraryViewMode.AllMedia;
 
         ActiveFilterChips.Clear();
-        if (!string.IsNullOrEmpty(ActiveFolderPath))
+        foreach (var folderPath in ActiveFolderPaths)
         {
-            string folderLabel = Path.GetFileName(ActiveFolderPath);
-            if (string.IsNullOrWhiteSpace(folderLabel)) folderLabel = ActiveFolderPath;
-            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Folder, ActiveFolderPath, folderLabel, "\uE8B7"));
+            string folderLabel = Path.GetFileName(folderPath);
+            if (string.IsNullOrWhiteSpace(folderLabel)) folderLabel = folderPath;
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.Folder, folderPath, folderLabel, "\uE8B7"));
+        }
+        foreach (var excludedFolder in ExcludedFolderPaths)
+        {
+            string folderLabel = Path.GetFileName(excludedFolder);
+            if (string.IsNullOrWhiteSpace(folderLabel)) folderLabel = excludedFolder;
+            ActiveFilterChips.Add(new ActiveFilterChip(FilterChipKind.ExcludedFolder, excludedFolder, folderLabel, "\uE8B7"));
         }
         if (IsUntaggedFilterActive)
         {
@@ -804,6 +849,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(IsAllMediaSelected));
         OnPropertyChanged(nameof(IsUntaggedSelected));
+        NotifyFolderFilterPropertiesChanged();
         OnPropertyChanged(nameof(HasActiveFilterChips));
         OnPropertyChanged(nameof(HasMultipleFilterChips));
         OnPropertyChanged(nameof(ShowFilteredResultCount));
@@ -817,6 +863,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Settings.LastSelectedTags = string.Join('\u001F', ActiveTags);
         Settings.LastExcludedTags = string.Join('\u001F', ExcludedTags);
         Settings.LastSelectedFolderPath = ActiveFolderPath;
+        Settings.LastSelectedFolderPaths = string.Join('\u001F', ActiveFolderPaths);
+        Settings.LastExcludedFolderPaths = string.Join('\u001F', ExcludedFolderPaths);
         Settings.LastSelectedRating = ActiveRatingFilter;
         Settings.KindFilterIndex = KindFilterIndex;
         _database.SaveSettings(Settings);
@@ -836,7 +884,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsFileIssuesFilterActive = false;
         ActiveTags.Clear();
         ExcludedTags.Clear();
-        ActiveFolderPath = null;
+        ClearFolderFilters();
         ActiveRatingFilter = null;
         ApplyFilterNavigationChange();
     }
@@ -846,7 +894,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsUntaggedFilterActive = false;
         ActiveTags.Clear();
         ExcludedTags.Clear();
-        ActiveFolderPath = null;
+        ClearFolderFilters();
         ActiveRatingFilter = null;
         IsFileIssuesFilterActive = true;
         ApplyFilterNavigationChange();
@@ -868,7 +916,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             IsFileIssuesFilterActive = false;
             ActiveTags.Clear();
             ExcludedTags.Clear();
-            ActiveFolderPath = null;
+            ClearFolderFilters();
             ActiveRatingFilter = null;
             IsUntaggedFilterActive = true;
         }
@@ -879,7 +927,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         IsUntaggedFilterActive = false;
         IsFileIssuesFilterActive = false;
-        ActiveFolderPath = null;
+        ClearFolderFilters();
         ActiveRatingFilter = null;
         ActiveTags.Clear();
         ExcludedTags.Clear();
@@ -950,7 +998,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         switch (chip.Kind)
         {
             case FilterChipKind.Folder:
-                ActiveFolderPath = null;
+                var existingFolder = ActiveFolderPaths.FirstOrDefault(path => path.Equals(chip.Key, StringComparison.OrdinalIgnoreCase));
+                if (existingFolder is not null) ActiveFolderPaths.Remove(existingFolder);
+                break;
+            case FilterChipKind.ExcludedFolder:
+                var excludedFolder = ExcludedFolderPaths.FirstOrDefault(path => path.Equals(chip.Key, StringComparison.OrdinalIgnoreCase));
+                if (excludedFolder is not null) ExcludedFolderPaths.Remove(excludedFolder);
                 break;
             case FilterChipKind.Untagged:
                 IsUntaggedFilterActive = false;
@@ -970,29 +1023,123 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ApplyFilterNavigationChange();
     }
 
+    public bool IsPathExcludedByAncestor(string folderPath)
+    {
+        if (ExcludedFolderPaths.Count == 0) return false;
+        string trimmedPath = PathNormalizer.TrimFolder(folderPath);
+        foreach (var excluded in ExcludedFolderPaths)
+        {
+            string excludedPrefix = PathNormalizer.AsPrefix(excluded);
+            if (trimmedPath.StartsWith(excludedPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void SelectFolder(string folderPath, bool combine = false)
     {
+        string trimmedPath = PathNormalizer.TrimFolder(folderPath);
         if (combine)
         {
-            if (!string.IsNullOrEmpty(ActiveFolderPath) &&
-                ActiveFolderPath.Equals(folderPath, StringComparison.OrdinalIgnoreCase))
+            // Subfolders of an excluded parent are already excluded as a subtree; block Ctrl+Click on them.
+            if (IsPathExcludedByAncestor(trimmedPath))
             {
-                ActiveFolderPath = null;
+                return;
+            }
+
+            var excluded = ExcludedFolderPaths.FirstOrDefault(path => path.Equals(trimmedPath, StringComparison.OrdinalIgnoreCase));
+            if (excluded is not null)
+            {
+                ExcludedFolderPaths.Remove(excluded);
+            }
+
+            var existing = ActiveFolderPaths.FirstOrDefault(path => path.Equals(trimmedPath, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                ActiveFolderPaths.Remove(existing);
             }
             else
             {
-                ActiveFolderPath = folderPath;
+                ActiveFolderPaths.Add(trimmedPath);
             }
         }
         else
         {
+            bool wasOnlySelected = ActiveFolderPaths.Count == 1
+                && ActiveFolderPaths[0].Equals(trimmedPath, StringComparison.OrdinalIgnoreCase)
+                && ExcludedFolderPaths.Count == 0
+                && ActiveTags.Count == 0
+                && ExcludedTags.Count == 0
+                && !ActiveRatingFilter.HasValue
+                && !IsUntaggedFilterActive;
+
             IsUntaggedFilterActive = false;
+            IsFileIssuesFilterActive = false;
             ActiveTags.Clear();
             ExcludedTags.Clear();
             ActiveRatingFilter = null;
-            ActiveFolderPath = folderPath;
+            ClearFolderFilters();
+            if (!wasOnlySelected)
+            {
+                ActiveFolderPaths.Add(trimmedPath);
+            }
         }
         ApplyFilterNavigationChange();
+    }
+
+    public void ExcludeFolderFromFilter(string folderPath)
+    {
+        string trimmedPath = PathNormalizer.TrimFolder(folderPath);
+        if (IsPathExcludedByAncestor(trimmedPath))
+        {
+            return;
+        }
+
+        string subtreePrefix = PathNormalizer.AsPrefix(trimmedPath);
+        for (int index = ActiveFolderPaths.Count - 1; index >= 0; index--)
+        {
+            var activePath = ActiveFolderPaths[index];
+            if (activePath.Equals(trimmedPath, StringComparison.OrdinalIgnoreCase) ||
+                activePath.StartsWith(subtreePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                ActiveFolderPaths.RemoveAt(index);
+            }
+        }
+        for (int index = ExcludedFolderPaths.Count - 1; index >= 0; index--)
+        {
+            if (ExcludedFolderPaths[index].StartsWith(subtreePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                ExcludedFolderPaths.RemoveAt(index);
+            }
+        }
+
+        if (!ExcludedFolderPaths.Contains(trimmedPath, StringComparer.OrdinalIgnoreCase))
+        {
+            ExcludedFolderPaths.Add(trimmedPath);
+        }
+        ApplyFilterNavigationChange();
+    }
+
+    public void ToggleExcludeFolderFilter(string folderPath)
+    {
+        string trimmedPath = PathNormalizer.TrimFolder(folderPath);
+        var excluded = ExcludedFolderPaths.FirstOrDefault(path => path.Equals(trimmedPath, StringComparison.OrdinalIgnoreCase));
+        if (excluded is not null)
+        {
+            ExcludedFolderPaths.Remove(excluded);
+            ApplyFilterNavigationChange();
+            return;
+        }
+        ExcludeFolderFromFilter(trimmedPath);
+    }
+
+    public RootFolder? FindRootFolderByPath(string folderPath)
+    {
+        string trimmedPath = PathNormalizer.TrimFolder(folderPath);
+        return RootFolders.FirstOrDefault(root =>
+            PathNormalizer.TrimFolder(root.FolderPath).Equals(trimmedPath, StringComparison.OrdinalIgnoreCase));
     }
 
     public void SelectRating(int rating, bool combine = false)
@@ -1006,7 +1153,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             IsUntaggedFilterActive = false;
             ActiveTags.Clear();
             ExcludedTags.Clear();
-            ActiveFolderPath = null;
+            ClearFolderFilters();
             ActiveRatingFilter = rating;
         }
         ApplyFilterNavigationChange();
@@ -1251,8 +1398,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SelectedMediaItems.AddRange(selected);
 
         SelectedCount = SelectedMediaItems.Count;
+        SelectionVersion++;
         HasSelection = SelectedCount > 0;
         IsSingleSelection = SelectedCount == 1;
+        IsMultiSelection = SelectedCount > 1;
         PrimarySelectedItem = SelectedCount > 0 ? SelectedMediaItems[0] : null;
         long totalBytes = 0;
         foreach (var selectedItem in SelectedMediaItems)
@@ -2153,7 +2302,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (subfolderModeChanged)
         {
             RebuildFolderTree();
-            if (!string.IsNullOrEmpty(ActiveFolderPath))
+            if (ActiveFolderPaths.Count > 0 || ExcludedFolderPaths.Count > 0)
             {
                 OnPropertyChanged(nameof(ContextFilterBannerText));
                 RefreshMediaGrid();
@@ -2688,10 +2837,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void ReconcileNavigationTarget()
     {
-        if (string.IsNullOrEmpty(ActiveFolderPath)) return;
-        if (IsPathWithinAnyRoot(ActiveFolderPath) && Directory.Exists(ActiveFolderPath)) return;
+        if (ActiveFolderPaths.Count == 0 && ExcludedFolderPaths.Count == 0) return;
 
-        ActiveFolderPath = null;
+        bool changed = false;
+        for (int index = ActiveFolderPaths.Count - 1; index >= 0; index--)
+        {
+            var path = ActiveFolderPaths[index];
+            if (!IsPathWithinAnyRoot(path) || !Directory.Exists(path))
+            {
+                ActiveFolderPaths.RemoveAt(index);
+                changed = true;
+            }
+        }
+        for (int index = ExcludedFolderPaths.Count - 1; index >= 0; index--)
+        {
+            var path = ExcludedFolderPaths[index];
+            if (!IsPathWithinAnyRoot(path) || !Directory.Exists(path))
+            {
+                ExcludedFolderPaths.RemoveAt(index);
+                changed = true;
+            }
+        }
+
+        if (!changed) return;
+
         SyncViewModeAndChips();
         PersistNavigationState();
         UpdateSidebarSelectionHighlights();
@@ -2770,6 +2939,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             ratingVm.IsSelected = ActiveRatingFilter.HasValue && ActiveRatingFilter.Value == ratingVm.Rating;
         }
+
+        var activeFolderSet = new HashSet<string>(ActiveFolderPaths, StringComparer.OrdinalIgnoreCase);
+        var excludedFolderSet = new HashSet<string>(ExcludedFolderPaths, StringComparer.OrdinalIgnoreCase);
+        ApplyFolderNodeHighlights(FolderTreeRoots, activeFolderSet, excludedFolderSet);
+    }
+
+    private static void ApplyFolderNodeHighlights(
+        IEnumerable<FolderTreeNode> nodes,
+        HashSet<string> activeFolderSet,
+        HashSet<string> excludedFolderSet,
+        bool parentExcluded = false)
+    {
+        foreach (var node in nodes)
+        {
+            string trimmedPath = PathNormalizer.TrimFolder(node.FullPath);
+            bool isDirectlyExcluded = excludedFolderSet.Contains(trimmedPath);
+            node.IsExcludedByAncestor = parentExcluded;
+            node.IsExcluded = isDirectlyExcluded;
+            node.IsSelected = !parentExcluded && activeFolderSet.Contains(trimmedPath);
+            if (node.Children.Count > 0)
+            {
+                ApplyFolderNodeHighlights(node.Children, activeFolderSet, excludedFolderSet, parentExcluded || isDirectlyExcluded);
+            }
+        }
     }
 
     public string GetCollapsedRootFoldersSetting() =>
@@ -2808,6 +3001,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 Name = root.DisplayName,
                 FullPath = rootPath,
+                IsRoot = true,
                 IsExpanded = rootExpanded
             };
 
@@ -2850,6 +3044,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Sync in-place so TreeViewItems aren't torn down on every copy/move/delete (prevents sidebar flash & scroll jump).
         bool structureChanged = SyncFolderTreeLevel(FolderTreeRoots, desiredRoots);
+        UpdateSidebarSelectionHighlights();
         if (structureChanged)
         {
             FolderTreeRebuilt?.Invoke();
@@ -3017,7 +3212,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             excludedTags: ExcludedTags.Count > 0 ? ExcludedTags : null,
             untaggedOnly: IsUntaggedFilterActive,
             ratingFilter: ActiveRatingFilter,
-            folderFilter: !string.IsNullOrEmpty(ActiveFolderPath) ? ActiveFolderPath : null,
+            folderFilters: ActiveFolderPaths.Count > 0 ? ActiveFolderPaths : null,
+            excludedFolders: ExcludedFolderPaths.Count > 0 ? ExcludedFolderPaths : null,
             includeSubfolders: Settings.IncludeSubfoldersInFolderView,
             searchQuery: MediaSearchQuery,
             kindFilter: kind,

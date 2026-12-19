@@ -499,6 +499,12 @@ public sealed class LibraryDatabase : IDisposable
                 case nameof(AppSettings.LastSelectedFolderPath):
                     settings.LastSelectedFolderPath = string.IsNullOrWhiteSpace(value) ? null : value;
                     break;
+                case nameof(AppSettings.LastSelectedFolderPaths):
+                    settings.LastSelectedFolderPaths = value;
+                    break;
+                case nameof(AppSettings.LastExcludedFolderPaths):
+                    settings.LastExcludedFolderPaths = value;
+                    break;
                 case nameof(AppSettings.LastSelectedRating):
                     settings.LastSelectedRating = int.TryParse(value, out var lastRating) && lastRating >= 0 ? Math.Clamp(lastRating, 0, 5) : null;
                     break;
@@ -576,6 +582,8 @@ public sealed class LibraryDatabase : IDisposable
             UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedGroups), settings.LastCollapsedGroups ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastCollapsedRootFolders), settings.LastCollapsedRootFolders ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedFolderPath), settings.LastSelectedFolderPath ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedFolderPaths), settings.LastSelectedFolderPaths ?? string.Empty);
+            UpsertSetting(connection, transaction, nameof(AppSettings.LastExcludedFolderPaths), settings.LastExcludedFolderPaths ?? string.Empty);
             UpsertSetting(connection, transaction, nameof(AppSettings.LastSelectedRating), settings.LastSelectedRating.HasValue ? settings.LastSelectedRating.Value.ToString() : "-1");
             UpsertSetting(connection, transaction, nameof(AppSettings.KindFilterIndex), settings.KindFilterIndex.ToString());
             UpsertSetting(connection, transaction, nameof(AppSettings.CustomExifToolPath), settings.CustomExifToolPath ?? string.Empty);
@@ -1688,7 +1696,9 @@ public sealed class LibraryDatabase : IDisposable
         bool sortDescending = false,
         IReadOnlyCollection<string>? onlyPaths = null,
         bool fileIssuesOnly = false,
-        IReadOnlyCollection<string>? excludedTags = null)
+        IReadOnlyCollection<string>? excludedTags = null,
+        IReadOnlyList<string>? folderFilters = null,
+        IReadOnlyList<string>? excludedFolders = null)
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
@@ -1770,16 +1780,60 @@ public sealed class LibraryDatabase : IDisposable
             command.Parameters.AddWithValue("$rating", ratingFilter.Value);
         }
 
-        if (!string.IsNullOrWhiteSpace(folderFilter))
+        var includedFolders = new List<string>();
+        if (folderFilters is { Count: > 0 })
         {
-            var prefix = PathNormalizer.AsPrefix(folderFilter);
-            var upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
-            whereClauses.Add("(m.FilePath COLLATE WINDOWS_PATH >= $folderPrefix AND m.FilePath COLLATE WINDOWS_PATH < $folderUpper)");
-            command.Parameters.AddWithValue("$folderPrefix", prefix);
-            command.Parameters.AddWithValue("$folderUpper", upperBound);
-            if (!includeSubfolders)
+            foreach (var folder in folderFilters)
             {
-                whereClauses.Add("instr(substr(m.FilePath, length($folderPrefix) + 1), char(92)) = 0");
+                if (!string.IsNullOrWhiteSpace(folder))
+                {
+                    includedFolders.Add(folder);
+                }
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(folderFilter))
+        {
+            includedFolders.Add(folderFilter);
+        }
+
+        if (includedFolders.Count > 0)
+        {
+            var folderOrClauses = new List<string>(includedFolders.Count);
+            for (int folderIndex = 0; folderIndex < includedFolders.Count; folderIndex++)
+            {
+                var prefix = PathNormalizer.AsPrefix(includedFolders[folderIndex]);
+                var upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+                string prefixParam = $"$incFolderPrefix{folderIndex}";
+                string upperParam = $"$incFolderUpper{folderIndex}";
+                command.Parameters.AddWithValue(prefixParam, prefix);
+                command.Parameters.AddWithValue(upperParam, upperBound);
+
+                if (includeSubfolders)
+                {
+                    folderOrClauses.Add($"(m.FilePath COLLATE WINDOWS_PATH >= {prefixParam} AND m.FilePath COLLATE WINDOWS_PATH < {upperParam})");
+                }
+                else
+                {
+                    folderOrClauses.Add($"(m.FilePath COLLATE WINDOWS_PATH >= {prefixParam} AND m.FilePath COLLATE WINDOWS_PATH < {upperParam} AND instr(substr(m.FilePath, length({prefixParam}) + 1), char(92)) = 0)");
+                }
+            }
+            whereClauses.Add($"({string.Join(" OR ", folderOrClauses)})");
+        }
+
+        if (excludedFolders is { Count: > 0 })
+        {
+            for (int excludedIndex = 0; excludedIndex < excludedFolders.Count; excludedIndex++)
+            {
+                var excludedPath = excludedFolders[excludedIndex];
+                if (string.IsNullOrWhiteSpace(excludedPath)) continue;
+
+                var prefix = PathNormalizer.AsPrefix(excludedPath);
+                var upperBound = prefix[..^1] + (char)(prefix[^1] + 1);
+                string prefixParam = $"$excFolderPrefix{excludedIndex}";
+                string upperParam = $"$excFolderUpper{excludedIndex}";
+                command.Parameters.AddWithValue(prefixParam, prefix);
+                command.Parameters.AddWithValue(upperParam, upperBound);
+                whereClauses.Add($"NOT (m.FilePath COLLATE WINDOWS_PATH >= {prefixParam} AND m.FilePath COLLATE WINDOWS_PATH < {upperParam})");
             }
         }
 

@@ -137,6 +137,7 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public string FileName => Model.FileName;
     public string ExtensionLabel => Model.Extension.TrimStart('.').ToUpperInvariant();
     public bool IsVideo => Model.Kind == MediaKind.Video;
+    public string MediaTypeGlyph => IsVideo ? "\uE714" : "\uEB9F";
     public bool IsCloudOnly => Model.IsCloudOnly;
     public MediaFileIssue FileIssue => Model.FileIssue;
     public bool HasFileIssue => Model.FileIssue != MediaFileIssue.None;
@@ -154,7 +155,10 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public int Rating => Model.Rating;
     public bool HasRating => Model.Rating > 0;
     public string RatingStarsText => Model.Rating > 0 ? new string('★', Model.Rating) : string.Empty;
+    public string RatingDisplayText => Model.Rating > 0 ? new string('★', Model.Rating) + new string('☆', 5 - Model.Rating) : string.Empty;
     public int TagCount => Model.Tags.Count;
+    public bool HasTags => Model.Tags.Count > 0;
+    public IReadOnlyList<string> TagsList => Model.Tags.Count == 0 ? Array.Empty<string>() : Model.Tags.ToArray();
     public string TagSummaryText => Model.Tags.Count == 0 ? Strings.SidebarUntagged : string.Join(", ", Model.Tags);
     public string DimensionsText => Model.Width > 0 && Model.Height > 0 ? $"{Model.Width} × {Model.Height}" : "—";
     public string FileSizeText => FormatFileSize(Model.FileSizeBytes);
@@ -484,10 +488,13 @@ public sealed partial class MediaItemViewModel : ObservableObject
     public void NotifyMetadataChanged()
     {
         OnPropertyChanged(nameof(TagCount));
+        OnPropertyChanged(nameof(HasTags));
+        OnPropertyChanged(nameof(TagsList));
         OnPropertyChanged(nameof(TagSummaryText));
         OnPropertyChanged(nameof(Rating));
         OnPropertyChanged(nameof(HasRating));
         OnPropertyChanged(nameof(RatingStarsText));
+        OnPropertyChanged(nameof(RatingDisplayText));
         UpdateCardLabels(Sizing.CardPrimaryLabel, Sizing.CardSecondaryLabel, Sizing.HoverLabel);
     }
 
@@ -637,7 +644,22 @@ public sealed class FolderTreeNode : ObservableObject
 {
     public required string Name { get; init; }
     public required string FullPath { get; init; }
+    public bool IsRoot { get; init; }
     public int FileCount { get => field; set => SetProperty(ref field, value); }
     public bool IsExpanded { get => field; set => SetProperty(ref field, value); }
+    public bool IsSelected { get => field; set => SetProperty(ref field, value); }
+    public bool IsExcluded { get => field; set => SetProperty(ref field, value); }
+    public bool IsExcludedByAncestor
+    {
+        get => field;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(ContentOpacity));
+            }
+        }
+    }
+    public double ContentOpacity => IsExcludedByAncestor ? 0.45 : 1.0;
     public ObservableCollection<FolderTreeNode> Children { get; } = [];
 }

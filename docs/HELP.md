@@ -20,9 +20,14 @@ GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `
 
 ### How do I add my photo and video folders?
 - On first launch, click **Add Media Folder…** in the center pane, or click the **+** button in the **Folders** panel on the left sidebar.
-- You can also manage all library folders anytime from **Settings (gear icon) → Library**.
+- You can also manage all library folders anytime from **Settings → Library**, or right-click any root folder in the **Folders** sidebar and choose **Remove from library…** (your files on disk are never deleted).
 - TagShelf indexes your folders recursively into a fast local cache while keeping your actual files untouched.
 - If you add a parent folder that already contains a previously added subfolder, TagShelf automatically absorbs the child root so files are never duplicated.
+
+### How do I open folders or files straight from Windows File Explorer?
+- Right-click any folder (or folder background) in Windows File Explorer and choose **Open in TagShelf**, or right-click one or more supported photos/videos and choose **Edit with TagShelf** (TagShelf is also registered under **Open with**).
+- If the folder or files aren't in your library, TagShelf opens them in a **Temporary View** backed by a disposable session cache — any tag, rating, or rename edits save directly to the files without adding the folder to your library. Click **Add to Library** in the top banner if you'd like to keep the folder permanently, or **Back to Library** to return to your main library.
+- On the **Microsoft Store** build, the top-level Windows 11 right-click menu entry is registered automatically. On **GitHub** builds (Setup, Portable, Lite), you can toggle **Show TagShelf in File Explorer right-click menu** anytime in **Settings** (no administrator privileges required).
 
 ### Where are my tags and ratings stored?
 - Directly inside your files, or in standard `.xmp` sidecars — whichever you choose. Never held hostage to the app.
@@ -49,11 +54,12 @@ GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `
 
 ### How do I batch-edit multiple files at once?
 - Select multiple files using:
+  - `Click + Drag` on empty space in the center grid to draw a marquee selection box (works in all layouts and auto-scrolls near the top/bottom edges; hold `Shift` to add or `Ctrl` to toggle)
   - `Ctrl+Click` to add or remove individual files
   - `Shift+Click` to select a range
   - `Ctrl+A` to select all currently visible files in the active view
 - Click any empty space in the center grid to clear your selection.
-- The Details pane header displays your combined selection count and total size (`N items selected • X.X MB`).
+- The Details pane lists all selected filenames and their total count/size.- Hover any filename in **Selected files** to peek at that file's thumbnail, star rating, and tags without losing your multi-selection. Click a filename and press `F2` (or click its inline rename icon) to start a batch rename beginning from that file.
 - Any tags or ratings you edit in the Details pane or context menu apply to every selected file.
 - In the tag picker, tags present on *some* (but not all) selected files appear in an indeterminate state — leave them unchanged to preserve existing tags, check them to apply to all, or uncheck them to remove from all.
 
@@ -83,7 +89,7 @@ GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `
 - **Untagged:** Shows files that currently have no tags — useful for working through unorganized media.
 - **File issues:** Appears automatically when TagShelf detects files with metadata or container issues (fragmented MP4s, files with wrong extension, or malformed multi-root JPEG XMP packets).
 - **Tags:** Click a tag to filter by it. Hold `Ctrl` and click additional tags, folders, or ratings (or use a tag's **•••** menu → **Add to active filter (AND)**) to combine filters. Hold `Alt` and click a tag (or use **•••** → **Hide files with this tag**) to exclude files with that tag. Click **×** on any chip (or **Clear**) to remove it.
-- **Folders:** Browse your library's folder hierarchy. By default, clicking a folder shows only direct files inside it (like Windows Explorer). Enable **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to include nested subfolders.
+- **Folders:** Browse your library's folder hierarchy. By default, clicking a folder shows only direct files inside it (like Windows Explorer); enable **Include subfolders when browsing folders** in **Settings → Startup & Browsing** to include nested subfolders. Hold `Ctrl` and click additional folders to view files from multiple folders at once (OR-combined), or hold `Alt` and click a folder to exclude it and all of its subfolders from the current view. Right-click any folder for **Paste**, **Open in Explorer**, **Add to filter**, **Hide files in this folder**, or (on root folders) **Remove from library…**.
 - **Ratings:** Filter by `5★` down to `1★`, or **Unrated**.
 
 ### How do search, type, grouping, and sorting work?
@@ -95,7 +101,7 @@ GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `
 - **Top-right sort chips:** When sorting by a non-name field, thumbnails display the sort value at the top-right. In **Card view**, if your primary or secondary card label already displays that exact same field, the redundant top-right chip is hidden automatically.
 
 ### How do copy, cut, paste, and drag-and-drop file operations work?
-- **Copy, Cut & Paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`):** Copy or cut selected files from the grid (or right-click context menu) and paste them into any folder in TagShelf (right-click a folder → **Paste**, or press `Ctrl+V` while viewing a folder) — or paste them directly into Windows File Explorer, and vice versa.
+- **Copy, Cut & Paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`):** Copy or cut selected files from the grid (or right-click context menu) and paste them into any folder in TagShelf (right-click a folder → **Paste**, right-click empty space in the center grid → **Paste**, or press `Ctrl+V` while viewing a single folder) — or paste them directly into Windows File Explorer, and vice versa. Right-clicking empty space in the center grid also gives quick access to **Select all**, **Refresh**, and **Open folder in Explorer**.
 - **Drag & Drop to folders or Explorer:** Drag one or more thumbnails onto any folder in the **Folders** sidebar to move (same drive) or copy (different drive) — hold `Ctrl` to force Copy or `Shift` to force Move. You can also drag files out of TagShelf into Windows File Explorer or other apps, or drop files from Explorer onto a sidebar folder or the center grid (when viewing a folder).
 
 ### What keyboard/mouse shortcuts are available?
@@ -105,18 +111,20 @@ GitHub releases are unsigned, so Windows SmartScreen may flag the installer or `
 | `F1` | Open Help |
 | `Arrow keys` *(grid)* | Move selection across thumbnails |
 | `Ctrl+A` | Select all visible items in the current view |
+| `Click + Drag` *(empty space)* | Marquee-select thumbnails (`Shift` = add, `Ctrl` = toggle; auto-scrolls at edges) |
 | `Ctrl+Click` *(media)* | Toggle individual files in selection |
 | `Shift+Click` *(media)* | Select a continuous range of files |
 | `Click empty space` | Deselect all files |
-| `Ctrl+Click` *(sidebar filter)* | Combine filters (tags, folder, untagged, rating) |
-| `Alt+Click` *(sidebar tag)* | Exclude files with that tag |
+| `Right-click empty space` | Open quick menu (**Paste**, **Select all**, **Refresh**, **Open folder in Explorer**) |
+| `Ctrl+Click` *(sidebar filter)* | Combine filters (tags, multiple folders, untagged, rating) |
+| `Alt+Click` *(sidebar tag or folder)* | Exclude files with that tag or inside that folder (and its subfolders) |
 | `Ctrl+Scroll` *(grid)* | Increase or decrease thumbnail size (grid density) |
 | `Drag & Drop` *(media ↔ tag)* | Drag files onto a sidebar tag (or a tag onto files) to add it |
 | `Drag & Drop` *(media → folder / Explorer)* | Move/copy files to a sidebar folder (`Ctrl` = Copy, `Shift` = Move) or drag out to File Explorer |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut, and paste files (interoperates with Windows File Explorer) |
 | `T` | Edit tags (selected files in grid, or current file in Lightbox) |
 | `0` – `5` | Clear rating (`0`) or set `1★`–`5★` (selection or Lightbox) |
-| `F2` | Rename file(s) (batch rename on multi-select; current file in Lightbox) |
+| `F2` | Rename file(s) (batch rename starts from hovered/focused file on multi-select; current file in Lightbox) |
 | `i` | Open Windows Properties (selection in grid; current file in Lightbox) |
 | `Delete` | Move selected file(s) (or current Lightbox file) to Recycle Bin |
 | `Double-click` / `Enter` | Open selected media in Lightbox (or default app) |
@@ -209,7 +217,7 @@ Switch styles from the **Appearance & Layout** panel or by clicking the layout-s
 ## Settings & session state
 
 ### How does session restore work on startup?
-- Enable **Remember last session on startup** in **Settings → Startup & Browsing** to restore your last active folder, tags, rating filter, grouping, and sort order when reopening TagShelf (falls back cleanly to **All Media** if a saved folder or tag no longer exists).
+- Enable **Remember last session on startup** in **Settings → Startup & Browsing** to restore your last active/excluded folders, tags, rating filter, grouping, and sort order when reopening TagShelf (falls back cleanly to **All Media** if a saved folder or tag no longer exists).
 - TagShelf also registers with **Windows Application Restart** — if Windows' *"Automatically save my restartable apps and restart them when I sign back in"* setting is enabled, Windows automatically reopens TagShelf after an OS restart and resumes your last session.
 - Turn **Remember last session on startup** off to always start fresh on **All Media**.
 

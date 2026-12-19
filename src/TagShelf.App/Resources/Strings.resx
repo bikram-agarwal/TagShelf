@@ -263,8 +263,8 @@ Open Microsoft's official download page now?</value>
   <data name="TagMenuAddToFilter" xml:space="preserve">
     <value>Add to active filter (AND)</value>
   </data>
-  <data name="TagMenuRenameGlobally" xml:space="preserve">
-    <value>Rename tag globally…</value>
+  <data name="TagMenuRenameInAllFiles" xml:space="preserve">
+    <value>Rename tag in all files…</value>
   </data>
   <data name="TagMenuDeleteAllFiles" xml:space="preserve">
     <value>Delete tag from all files</value>
@@ -412,6 +412,36 @@ Open Microsoft's official download page now?</value>
   <data name="ContextPasteIntoFolder" xml:space="preserve">
     <value>Paste</value>
   </data>
+  <data name="FolderMenuAddToFilter" xml:space="preserve">
+    <value>Add to filter</value>
+  </data>
+  <data name="FolderMenuHideFilesFromFolder" xml:space="preserve">
+    <value>Hide files from this folder</value>
+  </data>
+  <data name="FolderMenuRemoveFromLibrary" xml:space="preserve">
+    <value>Remove from library…</value>
+  </data>
+  <data name="FolderMenuOpenInExplorer" xml:space="preserve">
+    <value>Open in Explorer</value>
+  </data>
+  <data name="DialogRemoveRootFolderTitle" xml:space="preserve">
+    <value>Remove folder from library?</value>
+  </data>
+  <data name="DialogRemoveRootFolderBodyFormat" xml:space="preserve">
+    <value>Remove "{0}" from your TagShelf library? Your files on disk will not be deleted.</value>
+  </data>
+  <data name="ContextPaste" xml:space="preserve">
+    <value>Paste</value>
+  </data>
+  <data name="ContextSelectAll" xml:space="preserve">
+    <value>Select all</value>
+  </data>
+  <data name="ContextRefresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="ContextOpenFolderInExplorer" xml:space="preserve">
+    <value>Open folder in Explorer</value>
+  </data>
   <data name="StatusCopiedFilesFormat" xml:space="preserve">
     <value>Copied {0:N0} file(s) to clipboard</value>
   </data>
@@ -524,6 +554,21 @@ Open Microsoft's official download page now?</value>
   </data>
   <data name="InspectorSelectedSummaryFormat" xml:space="preserve">
     <value>{0:N0} items selected  •  {1}</value>
+  </data>
+  <data name="InspectorSelectedFiles" xml:space="preserve">
+    <value>Selected files</value>
+  </data>
+  <data name="InspectorSelectedFilesMoreFormat" xml:space="preserve">
+    <value>… and {0:N0} more</value>
+  </data>
+  <data name="InspectorSelectedFilesShowAllFormat" xml:space="preserve">
+    <value>Show all {0:N0} files</value>
+  </data>
+  <data name="InspectorShowLess" xml:space="preserve">
+    <value>Show less</value>
+  </data>
+  <data name="TooltipRenameFromHere" xml:space="preserve">
+    <value>Rename starting from this file (F2)</value>
   </data>
   <data name="InspectorDefaultApp" xml:space="preserve">
     <value>Default App</value>

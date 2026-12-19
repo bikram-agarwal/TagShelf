@@ -1,4 +1,4 @@
-LIBRARY TagShelf.ShellExtension
+LIBRARY "TagShelf.ShellExtension.dll"
 EXPORTS
     DllCanUnloadNow     PRIVATE
     DllGetClassObject   PRIVATE

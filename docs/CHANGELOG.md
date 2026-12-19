@@ -1,3 +1,22 @@
+## v1.3.0: Explorer integration, Marquee selection & Smarter multi-select
+
+### ✨ New Features
+
+- **Windows File Explorer integration & Temporary View:** Right-click any folder in **Windows File Explorer** and choose **Open in TagShelf**, or right-click photos/videos and choose **Edit with TagShelf**.
+  - Files outside your library open in a lightweight temporary window for tagging, rating, and renaming, with one-click **Add to Library**. 
+  - Windows 11's top-level context menu is supported in the Store release; GitHub builds offer optional legacy integration in **Settings**.
+- **Marquee selection:** Drag across empty gallery space to select multiple thumbnails. Supports auto-scroll, `Shift+Drag` to add, and `Ctrl+Drag` to toggle selection.
+- **Multi-folder filtering:** `Ctrl+Click` folders to combine them in one view, or `Alt+Click` to exclude folders and their subfolders.
+- **Multi-select Details pane:** View selected filenames with hover previews of thumbnails, ratings, and tags. Start batch renaming from any selected file.
+- **Context menus:** Right-click empty gallery space for common actions, or sidebar folders to open, filter, hide, or remove library roots.
+
+### 🛠 Improved Features
+- **Sidebar highlights:** Consistent hover, active, and excluded styling across all sidebar sections.
+- **Smarter batch rename:** `F2` now starts from the selected file under the cursor or focused in the Details pane.
+- **Session persistence:** Selected and excluded folders are now restored alongside tag and rating filters.
+
+---
+
 ## v1.2.0: Microsoft Store polish & Shared Data Folder
 
 ### ✨ New Features
