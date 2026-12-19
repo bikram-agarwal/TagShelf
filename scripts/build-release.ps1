@@ -16,12 +16,118 @@
 param(
     [ValidateSet("all", "msix", "setup", "portable", "lite")]
     [string]$Target = "all",
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$LocalDev
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
+
+function Build-ShellExtensionDll {
+    param(
+        [string]$RepoRoot,
+        [string]$OutputDllPath,
+        [switch]$LocalDev
+    )
+
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    $vsInstallPaths = @()
+    if (Test-Path $vswhere) {
+        $vsInstallPaths = @(& $vswhere -all -prerelease -products * -property installationPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+
+    $vcvars = $null
+    $clExe = $null
+    foreach ($vsPath in $vsInstallPaths) {
+        $candidateVcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+        if (-not $vcvars -and (Test-Path $candidateVcvars)) {
+            $vcvars = $candidateVcvars
+        }
+        if (-not $clExe) {
+            $clExe = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe") -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1 -ExpandProperty FullName
+        }
+    }
+
+    if (-not $vcvars -and -not $clExe) {
+        throw "MSVC C++ Build Tools (cl.exe) were not found. Install 'Desktop development with C++' or the MSVC x64/x86 build tools component in Visual Studio Installer to compile TagShelf.ShellExtension.dll for -Target msix."
+    }
+
+    $srcCpp = Join-Path $RepoRoot "src\TagShelf.ShellExtension\TagShelf.ShellExtension.cpp"
+    $srcDef = Join-Path $RepoRoot "src\TagShelf.ShellExtension\TagShelf.ShellExtension.def"
+    $objDir = Join-Path $RepoRoot "publish\shell-ext-obj"
+    Remove-Item -Recurse -Force $objDir -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+
+    $extraDefines = if ($LocalDev) { "/DTAGSHELF_LOCAL_DEV" } else { "" }
+
+    if ($vcvars) {
+        $cmdLine = "`"$vcvars`" >nul && cl.exe /nologo /O2 /W4 /EHsc /std:c++17 /LD /MT /DUNICODE /D_UNICODE $extraDefines /Fo`"$objDir\\`" /Fe`"$OutputDllPath`" `"$srcCpp`" /link /DEF:`"$srcDef`" /OUT:`"$OutputDllPath`" shell32.lib ole32.lib shlwapi.lib uuid.lib"
+        cmd.exe /c $cmdLine
+    }
+    else {
+        # Minimal BuildTools install without vcvars64.bat: invoke cl.exe directly with MSVC + Windows SDK Include/Lib paths.
+        $msvcBinDir = Split-Path -Parent $clExe
+        $msvcRootDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $msvcBinDir))
+        $sdkIncludeRoot = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include\10.*" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+        $sdkLibRoot = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Lib\10.*" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $sdkIncludeRoot -or -not $sdkLibRoot) {
+            throw "Windows 10/11 SDK Include/Lib directories were not found under C:\Program Files (x86)\Windows Kits\10."
+        }
+
+        $prevPath = $env:PATH
+        $prevInclude = $env:INCLUDE
+        $prevLib = $env:LIB
+        try {
+            $env:PATH = "$msvcBinDir;$prevPath"
+            $env:INCLUDE = @(
+                (Join-Path $msvcRootDir "include"),
+                (Join-Path $sdkIncludeRoot "ucrt"),
+                (Join-Path $sdkIncludeRoot "um"),
+                (Join-Path $sdkIncludeRoot "shared")
+            ) -join ";"
+            $env:LIB = @(
+                (Join-Path $msvcRootDir "lib\x64"),
+                (Join-Path $sdkLibRoot "ucrt\x64"),
+                (Join-Path $sdkLibRoot "um\x64")
+            ) -join ";"
+
+            $clArgs = @("/nologo", "/O2", "/W4", "/EHsc", "/std:c++17", "/LD", "/MT", "/DUNICODE", "/D_UNICODE")
+            if ($LocalDev) { $clArgs += "/DTAGSHELF_LOCAL_DEV" }
+            $clArgs += @(
+                "/Fo$objDir\",
+                "/Fe$OutputDllPath",
+                $srcCpp,
+                "/link",
+                "/DEF:$srcDef",
+                "/OUT:$OutputDllPath",
+                "shell32.lib",
+                "ole32.lib",
+                "shlwapi.lib",
+                "uuid.lib"
+            )
+            & $clExe @clArgs
+        }
+        finally {
+            $env:PATH = $prevPath
+            $env:INCLUDE = $prevInclude
+            $env:LIB = $prevLib
+        }
+    }
+
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $OutputDllPath)) {
+        throw "Failed to compile TagShelf.ShellExtension.dll (exit code $LASTEXITCODE)."
+    }
+
+    # Remove linker artifacts (.lib/.exp) if emitted next to the DLL
+    $outDir = Split-Path -Parent $OutputDllPath
+    Remove-Item -Force (Join-Path $outDir "TagShelf.ShellExtension.lib"), (Join-Path $outDir "TagShelf.ShellExtension.exp") -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $objDir -ErrorAction SilentlyContinue
+}
 
 function Remove-UnusedSatelliteLocales {
     param([string]$AppPublishDir)
@@ -204,14 +310,41 @@ try {
             throw "makepri.exe (Windows 10/11 SDK) was not found. Install the Windows SDK to build -Target msix."
         }
 
-        Remove-Item -Recurse -Force "publish\msix" -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force -Path "publish\msix\Assets" | Out-Null
-        Copy-Item -Recurse -Force "publish\self-contained\app\*" "publish\msix\"
+        $msixRelDir = if ($LocalDev) { "publish\msix-local" } else { "publish\msix" }
+        $msixDir = Join-Path $repoRoot $msixRelDir
+        $msixAssetsDir = Join-Path $msixDir "Assets"
+
+        # Never call Remove-AppxPackage on -LocalDev: Add-AppxPackage -Register -ForceUpdateFromAnyVersion
+        # updates in-place and preserves the local package's LocalCache\Local\TagShelf.Local\ data!
+        if ($LocalDev -and (Test-Path $msixDir)) {
+            # If File Explorer still holds a handle on TagShelf.ShellExtension.dll, move it aside so the new DLL can be written.
+            $existingShellDll = Join-Path $msixDir "TagShelf.ShellExtension.dll"
+            if (Test-Path $existingShellDll) {
+                try {
+                    Remove-Item -Force $existingShellDll -ErrorAction Stop
+                }
+                catch {
+                    $staleName = "TagShelf.ShellExtension.old.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()).dll"
+                    Move-Item -Force $existingShellDll (Join-Path $msixDir $staleName) -ErrorAction SilentlyContinue
+                }
+            }
+            # Best-effort cleanup of any previous .old DLLs that Explorer has since released.
+            Get-ChildItem -Path $msixDir -Filter "TagShelf.ShellExtension.old.*.dll" -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        else {
+            Remove-Item -Recurse -Force $msixDir -ErrorAction SilentlyContinue
+        }
+
+        New-Item -ItemType Directory -Force -Path $msixAssetsDir | Out-Null
+        Copy-Item -Recurse -Force "publish\self-contained\app\*" $msixDir
+
+        Write-Host "Building native Windows 11 Explorer shell extension (TagShelf.ShellExtension.dll)..." -ForegroundColor Yellow
+        Build-ShellExtensionDll -RepoRoot $repoRoot -OutputDllPath (Join-Path $msixDir "TagShelf.ShellExtension.dll") -LocalDev:$LocalDev
 
         # Generate Store visual assets (base, high-DPI scales, and unplated taskbar targetsize variants)
         Add-Type -AssemblyName System.Drawing
         $sourceIconPath = Join-Path $repoRoot "src\TagShelf.App\Assets\AppIcon.png"
-        $msixAssetsDir = Join-Path $repoRoot "publish\msix\Assets"
         $sourceIcon = [System.Drawing.Image]::FromFile($sourceIconPath)
         try {
             $scaledLogos = @(
@@ -249,13 +382,22 @@ try {
         $manifestTemplate = Get-Content -Path "packaging\msix\AppxManifest.xml" -Raw
         $manifestContent = $manifestTemplate -replace '\{\{VERSION_4PART\}\}', $version4Part
 
+        if ($LocalDev) {
+            $manifestContent = $manifestContent `
+                -replace 'Name="WizardWork\.TagShelf"', 'Name="WizardWork.TagShelf.Local"' `
+                -replace '<DisplayName>TagShelf</DisplayName>', '<DisplayName>TagShelf (Local)</DisplayName>' `
+                -replace 'DisplayName="TagShelf"', 'DisplayName="TagShelf (Local)"' `
+                -replace 'Name="tagshelfmedia"', 'Name="tagshelfmedialocal"' `
+                -replace '6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C01', '6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C11' `
+                -replace '6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02', '6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C12'
+        }
+
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        $msixManifestPath = Join-Path $repoRoot "publish\msix\AppxManifest.xml"
+        $msixManifestPath = Join-Path $msixDir "AppxManifest.xml"
         [System.IO.File]::WriteAllText($msixManifestPath, $manifestContent, $utf8NoBom)
 
         # Merge TagShelf.pri (WinUI XAML resources) + Assets\* (high-DPI scales & altform-unplated taskbar icons)
         # into resources.pri using explicit resfiles lists so WinUI's pre-merged .pri files don't collide.
-        $msixDir = Join-Path $repoRoot "publish\msix"
         $priListPath = Join-Path $repoRoot "publish\msix-pri-files.resfiles"
         $assetListPath = Join-Path $repoRoot "publish\msix-asset-files.resfiles"
         $priConfigPath = Join-Path $repoRoot "publish\priconfig.xml"
@@ -317,13 +459,18 @@ try {
         }
         Move-Item -Path $tempResourcesPriPath -Destination $msixResourcesPriPath -Force
 
-        $msixPath = "publish\release\TagShelf-v$version-win-x64.msix"
-        $makeAppxOutput = & $makeAppx pack /o /d "publish\msix" /p $msixPath 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            $makeAppxOutput | ForEach-Object { Write-Host $_ }
-            exit $LASTEXITCODE
+        if ($LocalDev) {
+            Write-Host "Staged local dev MSIX in $msixDir (WizardWork.TagShelf.Local)." -ForegroundColor Green
         }
-        Write-Host ("Created $msixPath ({0:N1} MB)" -f ((Get-Item $msixPath).Length / 1MB)) -ForegroundColor Green
+        else {
+            $msixPath = "publish\release\TagShelf-v$version-win-x64.msix"
+            $makeAppxOutput = & $makeAppx pack /o /d $msixDir /p $msixPath 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $makeAppxOutput | ForEach-Object { Write-Host $_ }
+                exit $LASTEXITCODE
+            }
+            Write-Host ("Created $msixPath ({0:N1} MB)" -f ((Get-Item $msixPath).Length / 1MB)) -ForegroundColor Green
+        }
     }
 
     Write-Host "`nOutput directory: $repoRoot\publish\release" -ForegroundColor Cyan

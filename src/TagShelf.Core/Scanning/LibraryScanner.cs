@@ -85,6 +85,126 @@ public sealed class LibraryScanner
     }
 
     /// <summary>
+    /// Reads supported media files from <paramref name="folderPath"/> directly into memory without modifying
+    /// <see cref="LibraryDatabase"/>. Used by Explorer "Open in TagShelf" temporary folder browsing.
+    /// </summary>
+    public Task<List<MediaItem>> ScanDirectoryAdHocAsync(
+        string folderPath,
+        bool includeSubfolders,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var results = new List<MediaItem>();
+            if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+            {
+                return results;
+            }
+
+            var enumOptions = new EnumerationOptions
+            {
+                RecurseSubdirectories = includeSubfolders,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
+            };
+
+            var fileInfos = new List<FileInfo>();
+            try
+            {
+                foreach (string path in Directory.EnumerateFiles(folderPath, "*", enumOptions))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!SupportedMediaFormats.IsSupported(Path.GetExtension(path))) continue;
+                    try
+                    {
+                        var info = new FileInfo(path);
+                        if (info.Exists) fileInfos.Add(info);
+                    }
+                    catch { }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return results;
+            }
+
+            if (fileInfos.Count == 0) return results;
+
+            var read = new MediaItem?[fileInfos.Count];
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = MetadataReadParallelism,
+                CancellationToken = cancellationToken
+            };
+            Parallel.For(0, fileInfos.Count, parallelOptions, index =>
+            {
+                read[index] = ReadItem(rootFolderId: 0, fileInfos[index], skipUnreadable: true);
+            });
+
+            foreach (var item in read)
+            {
+                if (item is not null) results.Add(item);
+            }
+            return results;
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads specific media files directly into memory without modifying <see cref="LibraryDatabase"/>.
+    /// Used by Explorer "Edit with TagShelf" for files outside the library.
+    /// </summary>
+    public Task<List<MediaItem>> ReadFilesAdHocAsync(
+        IReadOnlyList<string> filePaths,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var results = new List<MediaItem>();
+            if (filePaths is null || filePaths.Count == 0) return results;
+
+            var fileInfos = new List<FileInfo>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rawPath in filePaths)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                try
+                {
+                    string fullPath = Path.GetFullPath(rawPath);
+                    if (!seen.Add(fullPath)) continue;
+                    if (!SupportedMediaFormats.IsSupported(Path.GetExtension(fullPath))) continue;
+                    var info = new FileInfo(fullPath);
+                    if (info.Exists) fileInfos.Add(info);
+                }
+                catch { }
+            }
+
+            if (fileInfos.Count == 0) return results;
+
+            var read = new MediaItem?[fileInfos.Count];
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = MetadataReadParallelism,
+                CancellationToken = cancellationToken
+            };
+            Parallel.For(0, fileInfos.Count, parallelOptions, index =>
+            {
+                read[index] = ReadItem(rootFolderId: 0, fileInfos[index], skipUnreadable: false);
+            });
+
+            foreach (var item in read)
+            {
+                if (item is not null) results.Add(item);
+            }
+            return results;
+        }, cancellationToken);
+    }
+
+    /// <summary>
     /// Brings the index in line with one folder inside a root after the folder itself was created, renamed, moved or
     /// deleted (a file watcher reports those as a single folder event, not as events for the files inside).
     /// </summary>

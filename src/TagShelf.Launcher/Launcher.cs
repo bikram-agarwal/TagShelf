@@ -211,9 +211,44 @@ internal static class Launcher
         for (int index = 0; index < args.Length; index++)
         {
             string value = args[index];
-            quoted[index] = value.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0
-                ? "\"" + value.Replace("\"", "\\\"") + "\""
-                : value;
+            if (value.Length == 0 || value.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0)
+            {
+                var sb = new StringBuilder();
+                sb.Append('"');
+                int backslashes = 0;
+                foreach (char ch in value)
+                {
+                    if (ch == '\\')
+                    {
+                        backslashes++;
+                    }
+                    else if (ch == '"')
+                    {
+                        sb.Append('\\', backslashes * 2 + 1);
+                        sb.Append('"');
+                        backslashes = 0;
+                    }
+                    else
+                    {
+                        if (backslashes > 0)
+                        {
+                            sb.Append('\\', backslashes);
+                            backslashes = 0;
+                        }
+                        sb.Append(ch);
+                    }
+                }
+                if (backslashes > 0)
+                {
+                    sb.Append('\\', backslashes * 2);
+                }
+                sb.Append('"');
+                quoted[index] = sb.ToString();
+            }
+            else
+            {
+                quoted[index] = value;
+            }
         }
         return string.Join(" ", quoted);
     }

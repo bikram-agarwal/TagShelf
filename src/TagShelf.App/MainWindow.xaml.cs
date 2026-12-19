@@ -4,6 +4,7 @@ using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 
 namespace TagShelf.App;
@@ -17,12 +18,31 @@ public sealed partial class MainWindow : Window
     private bool _isFlushingBeforeClose;
     private bool _allowCloseAfterFlush;
 
+    internal TemporaryWindowSession? TemporarySession { get; }
+
     private static readonly TimeSpan DeactivatedIdleTrimDelay = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MinimizedIdleTrimDelay = TimeSpan.FromSeconds(5);
 
-    public MainWindow()
+    public MainWindow(TemporaryWindowSession? temporarySession = null)
     {
+        TemporarySession = temporarySession;
         InitializeComponent();
+
+        string baseAppName = AppPaths.IsLocalDevMsix ? Strings.AppNameLocal : Strings.AppName;
+        if (temporarySession is { IsFolderMode: true, FolderPath: { Length: > 0 } folderPath })
+        {
+            string folderName = Path.GetFileName(folderPath);
+            if (string.IsNullOrWhiteSpace(folderName)) folderName = folderPath;
+            Title = $"{folderName} — {baseAppName}";
+        }
+        else if (temporarySession is { IsFilesMode: true })
+        {
+            Title = $"Quick Edit — {baseAppName}";
+        }
+        else
+        {
+            Title = baseAppName;
+        }
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(iconPath))
@@ -30,7 +50,7 @@ public sealed partial class MainWindow : Window
             AppWindow.SetIcon(iconPath);
         }
 
-        _rootPage = new MainPage();
+        _rootPage = new MainPage(temporarySession);
         Content = _rootPage;
 
         ApplyAppearance(_rootPage.ViewModel.Settings.AppTheme, _rootPage.ViewModel.Settings.BackdropMode);
@@ -175,7 +195,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal void ExecuteJumpAction(string action) => _rootPage.ExecuteJumpAction(action);
+    internal void ExecuteLaunchCommand(TagShelf.Core.Services.LaunchCommand command) => _rootPage.ExecuteLaunchCommand(command);
+
+    internal void AddAndSelectFolderInLibrary(string folderPath) => _rootPage.AddAndSelectFolderInLibrary(folderPath);
 
     private enum PreferredAppMode
     {

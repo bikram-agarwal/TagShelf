@@ -549,4 +549,20 @@ public static class Strings
     public static string StartupSchemaChooseFolderButton => Get(nameof(StartupSchemaChooseFolderButton));
     public static string StartupSchemaUseDefaultButton => Get(nameof(StartupSchemaUseDefaultButton));
     public static string CommonBack => Get(nameof(CommonBack));
+    public static string TempViewFolderBannerTitleFormat => Get(nameof(TempViewFolderBannerTitleFormat));
+    public static string TempViewFolderBannerSubtitle => Get(nameof(TempViewFolderBannerSubtitle));
+    public static string TempViewSingleFileBannerTitleFormat => Get(nameof(TempViewSingleFileBannerTitleFormat));
+    public static string TempViewMultiFileBannerTitleFormat => Get(nameof(TempViewMultiFileBannerTitleFormat));
+    public static string TempViewFilesBannerSubtitle => Get(nameof(TempViewFilesBannerSubtitle));
+    public static string TempViewAddToLibraryButton => Get(nameof(TempViewAddToLibraryButton));
+    public static string TempViewBackToLibraryButton => Get(nameof(TempViewBackToLibraryButton));
+    public static string TempViewScanningFolderFormat => Get(nameof(TempViewScanningFolderFormat));
+    public static string TempViewOpenedFolderFormat => Get(nameof(TempViewOpenedFolderFormat));
+    public static string TempViewOpenedFilesFormat => Get(nameof(TempViewOpenedFilesFormat));
+    public static string TempViewNoSupportedFiles => Get(nameof(TempViewNoSupportedFiles));
+    public static string SettingsExplorerMenuTitle => Get(nameof(SettingsExplorerMenuTitle));
+    public static string SettingsExplorerMenuSubtitleOn => Get(nameof(SettingsExplorerMenuSubtitleOn));
+    public static string SettingsExplorerMenuErrorFormat => Get(nameof(SettingsExplorerMenuErrorFormat));
+    public static string AppNameLocal => Get(nameof(AppNameLocal));
+    public static string VariantMsixLocal => Get(nameof(VariantMsixLocal));
 }

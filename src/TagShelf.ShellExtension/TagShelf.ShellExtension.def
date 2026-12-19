@@ -1,0 +1,4 @@
+LIBRARY TagShelf.ShellExtension
+EXPORTS
+    DllCanUnloadNow     PRIVATE
+    DllGetClassObject   PRIVATE

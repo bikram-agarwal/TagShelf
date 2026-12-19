@@ -147,11 +147,11 @@ public sealed partial class MainPage : Page
     public MainViewModel ViewModel { get; }
     public UIElement TitleBarElement => AppTitleBar;
 
-    public MainPage()
+    public MainPage(TemporaryWindowSession? temporarySession = null)
     {
         InitializeComponent();
         ApplyLocalizedContextMenuText();
-        ViewModel = new MainViewModel(DispatcherQueue);
+        ViewModel = new MainViewModel(DispatcherQueue, temporarySession);
         ViewModel.ConfirmFragmentedMp4WriteAsync = ConfirmFragmentedMp4WriteAsync;
 
         MediaItemViewModel.FreeDroppedThumbnail = QueueThumbnailFree;
@@ -231,6 +231,21 @@ public sealed partial class MainPage : Page
         };
 
         LoadCustomPanCursors();
+        string baseAppName = AppPaths.IsLocalDevMsix ? Strings.AppNameLocal : Strings.AppName;
+        if (temporarySession is { IsFolderMode: true, FolderPath: { Length: > 0 } tempFolder })
+        {
+            string folderName = Path.GetFileName(tempFolder);
+            if (string.IsNullOrWhiteSpace(folderName)) folderName = tempFolder;
+            TitleBarAppNameText.Text = $"{folderName} — {baseAppName}";
+        }
+        else if (temporarySession is { IsFilesMode: true })
+        {
+            TitleBarAppNameText.Text = $"Quick Edit — {baseAppName}";
+        }
+        else if (AppPaths.IsLocalDevMsix)
+        {
+            TitleBarAppNameText.Text = baseAppName;
+        }
         ApplySavedSidebarLayout();
         ApplyLightboxControlsPosition(ViewModel.Settings.LightboxControlsPosition);
         VideoPlaybackSpeedHelper.CurrentPlaybackRate = Math.Clamp(ViewModel.Settings.VideoPlaybackRate, 0.25, 4.0);
@@ -291,9 +306,45 @@ public sealed partial class MainPage : Page
 
             try
             {
-                await ViewModel.InitializeAsync();
-                ScrollToFirstExpandedGroupOnStartup();
-                TriggerStartupUpdateCheckIfDue();
+                bool hasPendingFolderJump = _pendingColdLaunchCommand is { Kind: LaunchCommandKind.OpenFolder or LaunchCommandKind.EditFiles } || !string.IsNullOrEmpty(_pendingAddFolderPath);
+                await ViewModel.InitializeAsync(skipBackgroundRescan: hasPendingFolderJump);
+                _startupInitialized = true;
+
+                if (ViewModel.IsTemporaryFilesView)
+                {
+                    var items = ViewModel.MediaItems.ToList();
+                    if (items.Count == 1)
+                    {
+                        SelectItemsInActiveGrid(items);
+                        OpenLightboxViewer(items[0], items);
+                    }
+                    else if (items.Count > 1)
+                    {
+                        SelectItemsInActiveGrid(items);
+                    }
+                }
+                else if (!string.IsNullOrEmpty(_pendingAddFolderPath))
+                {
+                    string folderToAdd = _pendingAddFolderPath;
+                    _pendingAddFolderPath = null;
+                    await ViewModel.AddRootFolderAsync(folderToAdd);
+                    ViewModel.SelectFolder(folderToAdd, combine: false);
+                    SyncFolderTreeSelection();
+                }
+                else if (_pendingColdLaunchCommand is { IsEmpty: false } coldCommand)
+                {
+                    _pendingColdLaunchCommand = null;
+                    await RunLaunchCommandAsync(coldCommand);
+                }
+                else
+                {
+                    ScrollToFirstExpandedGroupOnStartup();
+                }
+
+                if (!ViewModel.IsTemporaryView)
+                {
+                    TriggerStartupUpdateCheckIfDue();
+                }
             }
             catch (Exception ex)
             {
@@ -395,6 +446,35 @@ public sealed partial class MainPage : Page
         if (string.Equals(ViewModel.Settings.LastCollapsedRootFolders, serialized, StringComparison.Ordinal)) return;
         ViewModel.Settings.LastCollapsedRootFolders = serialized;
         ViewModel.PersistCurrentSettings();
+    }
+
+    private void FolderTreeItem_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not DependencyObject root) return;
+        // WinUI 3 hardcodes Padding="14,0" on ExpandCollapseChevron inside TreeViewItem's template,
+        // pushing root folders far right of the "Folders" panel header. Tighten it to match the header.
+        if (FindNamedDescendant<Grid>(root, "ExpandCollapseChevron") is { } chevron)
+        {
+            chevron.Padding = new Thickness(4, 0, 6, 0);
+        }
+    }
+
+    private static T? FindNamedDescendant<T>(DependencyObject parent, string name) where T : FrameworkElement
+    {
+        int count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T element && string.Equals(element.Name, name, StringComparison.Ordinal))
+            {
+                return element;
+            }
+            if (FindNamedDescendant<T>(child, name) is { } match)
+            {
+                return match;
+            }
+        }
+        return null;
     }
 
     private void SyncFolderTreeSelection()
@@ -9003,6 +9083,45 @@ public sealed partial class MainPage : Page
             SubfoldersSubtitle(ViewModel.Settings.IncludeSubfoldersInFolderView),
             ViewModel.Settings.IncludeSubfoldersInFolderView);
 
+        bool isExplorerMenuSupported = ExplorerContextMenuRegistrar.IsSupportedOnCurrentBuild;
+        Grid? explorerMenuRow = null;
+        if (isExplorerMenuSupported)
+        {
+            bool initialExplorerMenuOn = ExplorerContextMenuRegistrar.IsRegistered();
+
+            var (row, explorerMenuToggle, explorerMenuSubtitle) = CreateToggleRow(
+                Strings.SettingsExplorerMenuTitle,
+                Strings.SettingsExplorerMenuSubtitleOn,
+                initialExplorerMenuOn);
+            explorerMenuRow = row;
+
+            bool suppressExplorerToggle = false;
+            explorerMenuToggle.Toggled += (_, _) =>
+            {
+                if (suppressExplorerToggle) return;
+                try
+                {
+                    if (explorerMenuToggle.IsOn)
+                    {
+                        ExplorerContextMenuRegistrar.Register();
+                    }
+                    else
+                    {
+                        ExplorerContextMenuRegistrar.Unregister();
+                    }
+                    explorerMenuSubtitle.Text = Strings.SettingsExplorerMenuSubtitleOn;
+                }
+                catch (Exception ex)
+                {
+                    DiagnosticLog.Warn("Shell", "Failed to toggle Explorer context menu.", ex);
+                    suppressExplorerToggle = true;
+                    explorerMenuToggle.IsOn = ExplorerContextMenuRegistrar.IsRegistered();
+                    suppressExplorerToggle = false;
+                    explorerMenuSubtitle.Text = Strings.Format(Strings.SettingsExplorerMenuErrorFormat, ex.Message);
+                }
+            };
+        }
+
         // 2. Media Viewer
         var (doubleClickRow, doubleClickToggle, _) = CreateToggleRow(
             Strings.SettingsDoubleClickViewerTitle,
@@ -9362,7 +9481,10 @@ public sealed partial class MainPage : Page
         dataFolderRow.Children.Add(dataFolderLabels);
         dataFolderRow.Children.Add(dataFolderButtons);
 
-        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionStartupBrowsing, rememberRow, subfoldersRow));
+        UIElement[] startupRows = explorerMenuRow is not null
+            ? [rememberRow, subfoldersRow, explorerMenuRow]
+            : [rememberRow, subfoldersRow];
+        sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionStartupBrowsing, startupRows));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionMediaViewer, doubleClickRow, viewerLayoutRow, hudPositionRow, fitBehaviorRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionFilesMetadata, metadataStorageRow, preserveRow, watchRow, dataFolderRow));
         sectionsStack.Children.Add(CreateSectionCard(Strings.SettingsSectionTroubleshooting, verboseRow, reportBugRow));
@@ -9736,7 +9858,9 @@ public sealed partial class MainPage : Page
         var secondaryBrush = Converters.ThemeBrushHelper.ResolveBrush("TextFillColorSecondaryBrush");
         var chipBackgroundBrush = Converters.ThemeBrushHelper.ResolveBrush("SubtleFillColorSecondaryBrush");
         var captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
-        string variantLabel = GetVariantDisplayName(AppVariantDetector.CurrentVariant);
+        string variantLabel = AppPaths.IsLocalDevMsix
+            ? Strings.VariantMsixLocal
+            : GetVariantDisplayName(AppVariantDetector.CurrentVariant);
 
         Action? openInlineChangelog = null;
 
@@ -9774,7 +9898,7 @@ public sealed partial class MainPage : Page
         var headerStack = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
         headerStack.Children.Add(new TextBlock
         {
-            Text = Strings.AppName,
+            Text = AppPaths.IsLocalDevMsix ? Strings.AppNameLocal : Strings.AppName,
             FontSize = 24,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center
@@ -11110,38 +11234,163 @@ public sealed partial class MainPage : Page
         Application.Current.Exit();
     }
 
-    internal void ExecuteJumpAction(string action)
+    private void TemporaryBannerAddToLibrary_Click(object sender, RoutedEventArgs e)
     {
-        void Run()
+        if (string.IsNullOrWhiteSpace(ViewModel.TemporaryFolderPath)) return;
+        if (Application.Current is App app)
         {
-            switch (action)
-            {
-                case JumpListManager.ActionCompare:
-                    OpenCompareWindow_Click(this, new RoutedEventArgs());
-                    break;
-                case JumpListManager.ActionFinder:
-                    OpenPhotoFinderWindow_Click(this, new RoutedEventArgs());
-                    break;
-                case JumpListManager.ActionSettings:
-                    _ = OpenSettingsDialogAsync(initialTabIndex: 1);
-                    break;
-            }
+            app.PromoteTemporaryFolderToMainLibrary(ViewModel.TemporaryFolderPath, _hostWindow);
+        }
+    }
+
+    private void TemporaryBannerBackToLibrary_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsLightboxOpen)
+        {
+            CloseLightboxViewer();
+        }
+        if (Application.Current is App app)
+        {
+            app.OpenMainLibraryWindowAndClose(_hostWindow);
+        }
+    }
+
+    private bool _startupInitialized;
+    private LaunchCommand? _pendingColdLaunchCommand;
+    private string? _pendingAddFolderPath;
+
+    internal void AddAndSelectFolderInLibrary(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath)) return;
+
+        if (!_startupInitialized)
+        {
+            _pendingAddFolderPath = folderPath;
+            return;
         }
 
-        if (IsLoaded)
+        _ = RunAddAndSelectFolderAsync(folderPath);
+    }
+
+    private async Task RunAddAndSelectFolderAsync(string folderPath)
+    {
+        if (ViewModel.IsLightboxOpen)
         {
-            Run();
+            CloseLightboxViewer();
+        }
+        await ViewModel.AddRootFolderAsync(folderPath);
+        ViewModel.SelectFolder(folderPath, combine: false);
+        SyncFolderTreeSelection();
+    }
+
+    internal void ExecuteLaunchCommand(LaunchCommand command)
+    {
+        if (command.IsEmpty) return;
+
+        if (!_startupInitialized)
+        {
+            _pendingColdLaunchCommand = command;
+            return;
+        }
+
+        _ = RunLaunchCommandAsync(command);
+    }
+
+    private async Task RunLaunchCommandAsync(LaunchCommand command)
+    {
+        switch (command.Kind)
+        {
+            case LaunchCommandKind.JumpAction:
+                switch (command.JumpAction)
+                {
+                    case JumpListManager.ActionCompare:
+                        OpenCompareWindow_Click(this, new RoutedEventArgs());
+                        break;
+                    case JumpListManager.ActionFinder:
+                        OpenPhotoFinderWindow_Click(this, new RoutedEventArgs());
+                        break;
+                    case JumpListManager.ActionSettings:
+                        _ = OpenSettingsDialogAsync(initialTabIndex: 1);
+                        break;
+                }
+                break;
+
+            case LaunchCommandKind.OpenFolder when !string.IsNullOrWhiteSpace(command.FolderPath):
+                if (ViewModel.IsLightboxOpen)
+                {
+                    CloseLightboxViewer();
+                }
+                ViewModel.SelectFolder(command.FolderPath, combine: false);
+                SyncFolderTreeSelection();
+                break;
+
+            case LaunchCommandKind.EditFiles when command.FilePaths is { Count: > 0 }:
+            {
+                if (ViewModel.IsLightboxOpen)
+                {
+                    CloseLightboxViewer();
+                }
+
+                var normalizedPaths = command.FilePaths
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(Path.GetFullPath)
+                    .ToList();
+                var distinctDirs = normalizedPaths
+                    .Select(Path.GetDirectoryName)
+                    .Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Select(d => TagShelf.Core.Storage.PathNormalizer.TrimFolder(d!))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (distinctDirs.Count == 1)
+                {
+                    ViewModel.SelectFolder(distinctDirs[0], combine: false);
+                    SyncFolderTreeSelection();
+                }
+                else
+                {
+                    ViewModel.SelectAllMedia();
+                }
+
+                await ViewModel.EnsureFilesIndexedInLibraryAsync(normalizedPaths);
+
+                var pathSet = new HashSet<string>(normalizedPaths, StringComparer.OrdinalIgnoreCase);
+                var matched = ViewModel.MediaItems.Where(item => pathSet.Contains(item.FilePath)).ToList();
+                if (matched.Count == 1)
+                {
+                    SelectItemsInActiveGrid(matched);
+                    OpenLightboxViewer(matched[0], matched);
+                }
+                else if (matched.Count > 1)
+                {
+                    SelectItemsInActiveGrid(matched);
+                }
+                break;
+            }
+        }
+    }
+
+    private void SelectItemsInActiveGrid(IReadOnlyList<MediaItemViewModel> items)
+    {
+        if (items.Count == 0) return;
+        if (ViewModel.UsesRepeaterSelection)
+        {
+            ViewModel.UpdateSelection(items);
         }
         else
         {
-            RoutedEventHandler? onLoaded = null;
-            onLoaded = (_, _) =>
-            {
-                Loaded -= onLoaded;
-                Run();
-            };
-            Loaded += onLoaded;
+            RestoreCardGridSelection(items);
         }
+
+        // Defer scroll until after XAML layout realizes the updated folder/grid items (works across all layouts).
+        var firstItem = items[0];
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (ViewModel.MediaItems.Contains(firstItem))
+            {
+                RestoreScrollAnchor(firstItem);
+            }
+        });
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

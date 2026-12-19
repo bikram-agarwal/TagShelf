@@ -369,10 +369,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsGeometryLayout => LayoutStyle is 2 or 3;
     public bool UsesRepeaterSelection => IsGrouped || IsGeometryLayout;
     public bool IsGrouped => GroupByMode != 0;
-    public bool IsFlatGridVisible => HasRoots && !IsGrouped;
-    public bool IsFlatUniformGridVisible => HasRoots && !IsGrouped && !IsGeometryLayout;
-    public bool IsFlatGeometryGridVisible => HasRoots && !IsGrouped && IsGeometryLayout;
-    public bool IsGroupedGridVisible => HasRoots && IsGrouped;
+    public bool IsFlatGridVisible => (HasRoots || IsTemporaryView) && !IsGrouped;
+    public bool IsFlatUniformGridVisible => (HasRoots || IsTemporaryView) && !IsGrouped && !IsGeometryLayout;
+    public bool IsFlatGeometryGridVisible => (HasRoots || IsTemporaryView) && !IsGrouped && IsGeometryLayout;
+    public bool IsGroupedGridVisible => (HasRoots || IsTemporaryView) && IsGrouped;
     public bool ShowSectionDotRail => IsGroupedGridVisible && GroupedMediaItems.Count >= 2;
     public bool HasGroupedMediaItems => GroupedMediaItems.Count > 0;
     public bool AnyGroupExpanded => GroupedMediaItems.Any(group => group.IsExpanded);
@@ -489,6 +489,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref field, value))
             {
+                OnPropertyChanged(nameof(ShowWelcomeEmptyState));
                 OnPropertyChanged(nameof(IsFlatGridVisible));
                 OnPropertyChanged(nameof(IsFlatUniformGridVisible));
                 OnPropertyChanged(nameof(IsFlatGeometryGridVisible));
@@ -594,9 +595,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public MainViewModel(DispatcherQueue dispatcher)
+    public MainViewModel(DispatcherQueue dispatcher, TemporaryWindowSession? temporarySession = null)
     {
         _dispatcher = dispatcher;
+        _temporarySession = temporarySession;
 
         _searchDebounceTimer = dispatcher.CreateTimer();
         _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(SearchDebounceMilliseconds);
@@ -612,11 +614,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _settingsSaveTimer.IsRepeating = false;
         _settingsSaveTimer.Tick += (_, _) => FlushPendingSettingsSave();
 
-        var dataDir = AppPaths.GetDataDirectory();
-        _database = new LibraryDatabase(Path.Combine(dataDir, "library.db"));
-        Settings = _database.LoadSettings();
-        DiagnosticLog.VerboseEnabled = Settings.VerboseLogging;
-        DiagnosticLog.Info("App", $"Settings loaded (VerboseLogging={Settings.VerboseLogging}, WatchFolders={Settings.WatchFoldersForChanges}, RememberSession={Settings.RememberLastSession}).");
+        if (temporarySession is not null)
+        {
+            _tempDatabasePath = TemporaryWindowSession.CreateTempDatabasePath();
+            _database = new LibraryDatabase(_tempDatabasePath);
+            var seededSettings = TemporaryWindowSession.LoadSettingsSnapshotFromMainLibrary();
+            _database.SaveSettings(seededSettings);
+            Settings = _database.LoadSettings();
+            DiagnosticLog.Info("App", $"Temporary session database initialized at '{_tempDatabasePath}'.");
+        }
+        else
+        {
+            var dataDir = AppPaths.GetDataDirectory();
+            _database = new LibraryDatabase(Path.Combine(dataDir, "library.db"));
+            Settings = _database.LoadSettings();
+            DiagnosticLog.VerboseEnabled = Settings.VerboseLogging;
+            DiagnosticLog.Info("App", $"Settings loaded (VerboseLogging={Settings.VerboseLogging}, WatchFolders={Settings.WatchFoldersForChanges}, RememberSession={Settings.RememberLastSession}).");
+        }
 
         var windowsMetadata = new WindowsPropertyMetadataService();
         var exifToolMetadata = new ExifToolMetadataService(() => Settings.CustomExifToolPath);
@@ -671,15 +685,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _gridRefreshSuspended = false;
     }
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(bool skipBackgroundRescan = false)
     {
+        if (IsTemporaryView)
+        {
+            await InitializeTemporarySessionAsync();
+            return;
+        }
+
         ReloadRootsFromDatabase();
         RestoreLastNavigationState();
 
         // The first (and, if the scan finds nothing new, only) build of the grid.
         RefreshAllViews();
 
-        if (RootFolders.Count > 0)
+        if (!skipBackgroundRescan && RootFolders.Count > 0)
         {
             await RescanAllAsync();
         }
@@ -1047,6 +1067,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task RescanAllAsync(bool forceRefresh = false)
     {
+        if (IsTemporaryFilesView && _temporarySession?.FilePaths is { Count: > 0 })
+        {
+            if (forceRefresh) _thumbnailService.ClearCache();
+            var existingPaths = MediaItems.Count > 0
+                ? MediaItems.Select(item => item.FilePath).ToList()
+                : _temporarySession.FilePaths;
+            await LoadTemporaryFilesIntoSessionDbAsync(existingPaths);
+            return;
+        }
+
         var session = BeginScan(Strings.StatusScanningFolders);
         try
         {
@@ -2119,7 +2149,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 updated.CardSecondaryLabel,
                 updated.HoverLabel);
         }
-        _watcher.UpdateRoots(RootFolders, updated.WatchFoldersForChanges);   // a no-op when what to watch is unchanged
+        _watcher.UpdateRoots(RootFolders, updated.WatchFoldersForChanges && !IsTemporaryFilesView);   // a no-op when what to watch is unchanged
         if (subfolderModeChanged)
         {
             RebuildFolderTree();
@@ -2648,7 +2678,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RootFolders.Add(root);
         }
         HasRoots = RootFolders.Count > 0;
-        _watcher.UpdateRoots(RootFolders, Settings.WatchFoldersForChanges);
+        _watcher.UpdateRoots(RootFolders, Settings.WatchFoldersForChanges && !IsTemporaryFilesView);
     }
 
     /// <summary>
@@ -3906,5 +3936,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _scanCts?.Cancel();
         _watcher.Dispose();
         _database.Dispose();
+        DisposeTemporaryDatabaseFile();
     }
 }

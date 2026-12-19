@@ -11,7 +11,10 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  IgnorableNamespaces="uap rescap desktop4 desktop5 com">
 
   <Identity
     Name="WizardWork.TagShelf"
@@ -46,6 +49,98 @@
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
+
+      <Extensions>
+        <!-- Windows 11 top-level File Explorer context menu (IExplorerCommand COM extension) -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="OpenInTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C01" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory\Background">
+              <desktop5:Verb Id="OpenInTagShelfBg" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C01" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".jpg">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".jpeg">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".png">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".tiff">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".tif">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".webp">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".heic">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".heif">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".avif">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".bmp">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".mp4">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".mov">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".m4v">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".webm">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".mkv">
+              <desktop5:Verb Id="EditWithTagShelf" Clsid="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="TagShelf Explorer Commands">
+              <com:Class Id="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C01" Path="TagShelf.ShellExtension.dll" ThreadingModel="STA" />
+              <com:Class Id="6F9A2C41-8B3E-4D7A-9C12-5E8F0A1B2C02" Path="TagShelf.ShellExtension.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+
+        <!-- "Open with" menu registration for supported media files -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="tagshelfmedia">
+            <uap:DisplayName>TagShelf Media</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.tiff</uap:FileType>
+              <uap:FileType>.tif</uap:FileType>
+              <uap:FileType>.webp</uap:FileType>
+              <uap:FileType>.heic</uap:FileType>
+              <uap:FileType>.heif</uap:FileType>
+              <uap:FileType>.avif</uap:FileType>
+              <uap:FileType>.bmp</uap:FileType>
+              <uap:FileType>.mp4</uap:FileType>
+              <uap:FileType>.mov</uap:FileType>
+              <uap:FileType>.m4v</uap:FileType>
+              <uap:FileType>.webm</uap:FileType>
+              <uap:FileType>.mkv</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
     </Application>
   </Applications>
 

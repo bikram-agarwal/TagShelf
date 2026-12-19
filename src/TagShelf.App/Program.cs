@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using TagShelf.App.Resources;
 using TagShelf.App.Shell;
 using TagShelf.Core.Diagnostics;
+using TagShelf.Core.Services;
 using TagShelf.Core.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -19,26 +20,26 @@ public static class Program
     private const string WindowsAppRuntimeDownloadUrl = "https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads";
     private const uint WindowsAppSdk27MajorMinor = 0x00020007;
 
-    internal static string? InitialJumpAction { get; private set; }
+    internal static LaunchCommand InitialLaunchCommand { get; private set; } = LaunchCommand.None;
 
     [STAThread]
     private static void Main(string[] args)
     {
-        string? jumpAction = JumpListManager.ParseAction(args);
+        LaunchCommand launchCommand = LaunchCommandParser.Parse(args);
 
         if (!EnsureCompatibleDataDirectoryOrExit())
         {
             return;
         }
 
-        // A second launch on the same library only brings the running window forward (and forwards any Jump List action).
+        // A second launch on the same library only brings the running window forward (and forwards any Explorer or Jump List command).
         // This needs no WinUI and no log, so it runs before either is set up: a repeat launch is instant and leaves no "starting…" entry behind.
-        if (!SingleInstanceGuard.TryBecomePrimary(jumpAction))
+        if (!SingleInstanceGuard.TryBecomePrimary(launchCommand))
         {
             return;
         }
 
-        InitialJumpAction = jumpAction;
+        InitialLaunchCommand = launchCommand;
 
         InitializeDiagnosticsAndCrashHooks(args);
 

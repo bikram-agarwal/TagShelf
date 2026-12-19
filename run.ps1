@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Stops TagShelf, builds (unless -SkipBuild), deploys/registers, and launches either the MSIX (Store) or Lite build.
+    Stops TagShelf, builds (unless -SkipBuild), deploys/registers, and launches either the side-by-side local MSIX (WizardWork.TagShelf.Local) or Lite build.
 .EXAMPLE
-    .\run.ps1                         # Build MSIX, register, and launch
-    .\run.ps1 -SkipBuild              # Re-register and launch existing publish\msix\
-    .\run.ps1 -RunTests               # Run Core tests, then build MSIX, register, and launch
+    .\run.ps1                         # Build local MSIX (WizardWork.TagShelf.Local), register side-by-side, and launch
+    .\run.ps1 -SkipBuild              # Re-register and launch existing publish\msix-local\
+    .\run.ps1 -RunTests               # Run Core tests, then build local MSIX, register, and launch
     .\run.ps1 -Target lite            # Build lite zip, extract to E:\SW\TagShelf, and launch
     .\run.ps1 -Target lite -SkipBuild # Extract existing lite zip to E:\SW\TagShelf and launch
 #>
@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot
 $liteDestinationDir = 'E:\SW\TagShelf'
-$msixStagingDir = Join-Path $repoRoot 'publish\msix'
+$msixStagingDir = Join-Path $repoRoot 'publish\msix-local'
 
 Push-Location $repoRoot
 try {
@@ -26,8 +26,7 @@ try {
         $procPath = $_.Path
         if (-not $procPath) { return $false }
         if ($Target -eq 'msix') {
-            $procPath.StartsWith($msixStagingDir, [System.StringComparison]::OrdinalIgnoreCase) -or
-            $procPath -match '\\WindowsApps\\WizardWork\.TagShelf_'
+            $procPath.StartsWith($msixStagingDir, [System.StringComparison]::OrdinalIgnoreCase)
         }
         else {
             $procPath.StartsWith($liteDestinationDir, [System.StringComparison]::OrdinalIgnoreCase)
@@ -42,6 +41,9 @@ try {
 
     if (-not $SkipBuild) {
         $buildArgs = @{ Target = $Target }
+        if ($Target -eq 'msix') {
+            $buildArgs.LocalDev = $true
+        }
         if (-not $RunTests) {
             $buildArgs.SkipTests = $true
         }
@@ -50,12 +52,12 @@ try {
     }
 
     if ($Target -eq 'msix') {
-        $manifestPath = Join-Path $repoRoot 'publish\msix\AppxManifest.xml'
+        $manifestPath = Join-Path $msixStagingDir 'AppxManifest.xml'
         if (-not (Test-Path $manifestPath)) {
-            throw "MSIX manifest not found at $manifestPath. Run without -SkipBuild first."
+            throw "Local MSIX manifest not found at $manifestPath. Run without -SkipBuild first."
         }
 
-        Write-Host 'Registering MSIX package...' -ForegroundColor Cyan
+        Write-Host 'Registering local MSIX package (WizardWork.TagShelf.Local)...' -ForegroundColor Cyan
         Add-AppxPackage -Register $manifestPath -ForceUpdateFromAnyVersion
 
         [xml]$manifest = Get-Content -Path $manifestPath

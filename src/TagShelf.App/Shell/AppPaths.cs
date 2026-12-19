@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TagShelf.App.Shell;
 
 /// <summary>
@@ -16,7 +18,10 @@ public static class AppPaths
     private static string? _resolvedDataDir;
     private static string? _defaultDataDir;
     private static bool? _isPortable;
+    private static bool? _isLocalDevMsix;
     private static bool _isUsingCustomDataDir;
+
+    public static bool IsLocalDevMsix => _isLocalDevMsix ??= IsLocalDevMsixPackage();
 
     public static bool IsPortableMode()
     {
@@ -52,11 +57,12 @@ public static class AppPaths
             File.Exists(Path.Combine(dataRoot, PortableMarkerFileName)) ||
             File.Exists(Path.Combine(baseDir, PortableMarkerFileName));
 
+        string defaultFolderName = IsLocalDevMsix ? "TagShelf.Local" : "TagShelf";
         string targetDir = isPortable
             ? Path.Combine(dataRoot, "Data")
             : Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "TagShelf");
+                defaultFolderName);
 
         Directory.CreateDirectory(targetDir);
         _isPortable = isPortable;
@@ -165,4 +171,35 @@ public static class AppPaths
         string b = Path.GetFullPath(second).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsLocalDevMsixPackage()
+    {
+        try
+        {
+            uint length = 0;
+            int result = GetCurrentPackageFullName(ref length, null);
+            if (result != 122 /* ERROR_INSUFFICIENT_BUFFER */ || length == 0)
+            {
+                return false;
+            }
+
+            char[] buffer = new char[length];
+            if (GetCurrentPackageFullName(ref length, buffer) != 0)
+            {
+                return false;
+            }
+
+            string fullName = new string(buffer, 0, (int)Math.Max(0, length - 1));
+            int underscore = fullName.IndexOf('_');
+            string packageName = underscore > 0 ? fullName[..underscore] : fullName;
+            return packageName.EndsWith(".Local", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = false)]
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, char[]? packageFullName);
 }

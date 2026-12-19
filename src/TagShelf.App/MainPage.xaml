@@ -695,7 +695,7 @@
                                 </Grid>
 
                                 <TreeView x:Name="FolderTreeView" Grid.Row="1"
-                                          Margin="-12,0,0,0"
+                                          Margin="0"
                                           ItemsSource="{x:Bind ViewModel.FolderTreeRoots, Mode=OneWay}"
                                           SelectionMode="Single"
                                           AllowDrop="True"
@@ -704,8 +704,10 @@
                                     <TreeView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:FolderTreeNode">
                                             <TreeViewItem ItemsSource="{x:Bind Children}" HasUnrealizedChildren="False"
-                                                          IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
-                                                <Border Padding="4,2,6,2" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent"
+                                                          IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
+                                                          Padding="0"
+                                                          Loaded="FolderTreeItem_Loaded">
+                                                <Border Padding="0,2,6,2" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent"
                                                         Background="Transparent" HorizontalAlignment="Stretch"
                                                         AllowDrop="True"
                                                         Tag="{x:Bind}"
@@ -869,9 +871,54 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Filter Toolbar (1 row when wide; wraps cleanly into 2 rows when center pane narrows) -->
-                <Grid x:Name="FilterToolbarGrid" Grid.Row="0" Padding="12,10" ColumnSpacing="8" RowSpacing="0"
-                      SizeChanged="FilterToolbarGrid_SizeChanged">
+                <!-- Row 0: Temporary Explorer Banner (above toolbar) + Filter Toolbar -->
+                <StackPanel Grid.Row="0" Spacing="0">
+                    <!-- Temporary Explorer Mode Bar (single slim line, subtle tinted surface) -->
+                    <Border Margin="12,8,12,0" Padding="12,5" CornerRadius="6"
+                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            Visibility="{x:Bind ViewModel.IsTemporaryView, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Grid.Column="0" Glyph="{x:Bind ViewModel.TemporaryBannerGlyph, Mode=OneWay}"
+                                      FontSize="14" VerticalAlignment="Center"
+                                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <Grid Grid.Column="1" VerticalAlignment="Center" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{x:Bind ViewModel.TemporaryBannerTitle, Mode=OneWay}"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind ViewModel.TemporaryBannerSubtitle, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Content="{res:Loc Key=TempViewAddToLibraryButton}"
+                                        Click="TemporaryBannerAddToLibrary_Click"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Padding="10,4" FontSize="12"
+                                        Visibility="{x:Bind ViewModel.IsTemporaryFolderView, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                <Button Content="{res:Loc Key=TempViewBackToLibraryButton}"
+                                        Click="TemporaryBannerBackToLibrary_Click"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Padding="10,4" FontSize="12" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Filter Toolbar (1 row when wide; wraps cleanly into 2 rows when center pane narrows) -->
+                    <Grid x:Name="FilterToolbarGrid" Padding="12,10" ColumnSpacing="8" RowSpacing="0"
+                          SizeChanged="FilterToolbarGrid_SizeChanged">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -949,7 +996,8 @@
                             </Button>
                         </StackPanel>
                     </shell:WrapPanel>
-                </Grid>
+                    </Grid>
+                </StackPanel>
 
                 <!-- Active Filter Chips (Folder, Untagged, Tags, Rating — combinable via Ctrl+Click) -->
                 <Grid Grid.Row="1" Margin="12,0,12,8" ColumnSpacing="10"
@@ -1023,7 +1071,7 @@
 
                 <!-- Empty State (no root folders configured yet) -->
                 <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="360"
-                            Visibility="{x:Bind ViewModel.HasRoots, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
+                            Visibility="{x:Bind ViewModel.ShowWelcomeEmptyState, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <FontIcon Glyph="&#xE8B9;" FontSize="48" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="{res:Loc Key=WelcomeTitle}" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
                     <TextBlock Text="{res:Loc Key=WelcomeSubtitle}"

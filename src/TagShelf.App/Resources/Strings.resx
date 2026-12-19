@@ -1677,4 +1677,52 @@ Open Microsoft's official download page now?</value>
   <data name="CommonBack" xml:space="preserve">
     <value>Back</value>
   </data>
+  <data name="TempViewFolderBannerTitleFormat" xml:space="preserve">
+    <value>Viewing {0}</value>
+  </data>
+  <data name="TempViewFolderBannerSubtitle" xml:space="preserve">
+    <value>— Not in library · Edits apply directly to files</value>
+  </data>
+  <data name="TempViewSingleFileBannerTitleFormat" xml:space="preserve">
+    <value>Editing {0}</value>
+  </data>
+  <data name="TempViewMultiFileBannerTitleFormat" xml:space="preserve">
+    <value>Editing {0} files</value>
+  </data>
+  <data name="TempViewFilesBannerSubtitle" xml:space="preserve">
+    <value>— Not in library · Opened from File Explorer</value>
+  </data>
+  <data name="TempViewAddToLibraryButton" xml:space="preserve">
+    <value>Add to Library</value>
+  </data>
+  <data name="TempViewBackToLibraryButton" xml:space="preserve">
+    <value>Back to Library</value>
+  </data>
+  <data name="TempViewScanningFolderFormat" xml:space="preserve">
+    <value>Opening folder "{0}"…</value>
+  </data>
+  <data name="TempViewOpenedFolderFormat" xml:space="preserve">
+    <value>Opened "{0}" ({1} {2}) without adding to library.</value>
+  </data>
+  <data name="TempViewOpenedFilesFormat" xml:space="preserve">
+    <value>Opened {0} {1} for quick editing.</value>
+  </data>
+  <data name="TempViewNoSupportedFiles" xml:space="preserve">
+    <value>No supported photo or video files found.</value>
+  </data>
+  <data name="SettingsExplorerMenuTitle" xml:space="preserve">
+    <value>Show TagShelf in File Explorer right-click menu</value>
+  </data>
+  <data name="SettingsExplorerMenuSubtitleOn" xml:space="preserve">
+    <value>Adds "Open in TagShelf" for folders and "Edit with TagShelf" for photos &amp; videos.</value>
+  </data>
+  <data name="SettingsExplorerMenuErrorFormat" xml:space="preserve">
+    <value>Couldn't update Explorer context menu: {0}</value>
+  </data>
+  <data name="AppNameLocal" xml:space="preserve">
+    <value>TagShelf (Local)</value>
+  </data>
+  <data name="VariantMsixLocal" xml:space="preserve">
+    <value>Microsoft Store (Local)</value>
+  </data>
 </root>

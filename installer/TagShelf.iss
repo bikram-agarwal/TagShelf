@@ -40,6 +40,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "contextmenu"; Description: "Add ""Open in TagShelf"" and ""Edit with TagShelf"" to File Explorer right-click menu"; GroupDescription: "Windows Explorer integration:"
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -47,6 +48,42 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\TagShelf"; Filename: "{app}\TagShelf.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\TagShelf"; Filename: "{app}\TagShelf.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Registry]
+; Classic File Explorer context menu (HKCU, no elevation needed; under "Show more options" on Windows 11)
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\TagShelf.Open"; ValueType: string; ValueData: "Open in TagShelf"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\TagShelf.Open"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\TagShelf.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\TagShelf.Open\command"; ValueType: string; ValueData: """{app}\TagShelf.exe"" --open-folder ""%1"""; Tasks: contextmenu
+
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\TagShelf.Open"; ValueType: string; ValueData: "Open in TagShelf"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\TagShelf.Open"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\TagShelf.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\TagShelf.Open\command"; ValueType: string; ValueData: """{app}\TagShelf.exe"" --open-folder ""%V"""; Tasks: contextmenu
+
+; "Edit with TagShelf" for supported photo & video extensions
+#define AddMediaVerb(str Ext) \
+  "Root: HKCU; Subkey: ""Software\Classes\SystemFileAssociations\" + Ext + "\shell\TagShelf.Edit""; ValueType: string; ValueData: ""Edit with TagShelf""; Flags: uninsdeletekey; Tasks: contextmenu" + NewLine + \
+  "Root: HKCU; Subkey: ""Software\Classes\SystemFileAssociations\" + Ext + "\shell\TagShelf.Edit""; ValueType: string; ValueName: ""Icon""; ValueData: """"""{app}\TagShelf.exe"""",0""; Tasks: contextmenu" + NewLine + \
+  "Root: HKCU; Subkey: ""Software\Classes\SystemFileAssociations\" + Ext + "\shell\TagShelf.Edit\command""; ValueType: string; ValueData: """"""{app}\TagShelf.exe"""" --edit """"%1""""""; Tasks: contextmenu"
+
+#emit AddMediaVerb(".jpg")
+#emit AddMediaVerb(".jpeg")
+#emit AddMediaVerb(".png")
+#emit AddMediaVerb(".tiff")
+#emit AddMediaVerb(".tif")
+#emit AddMediaVerb(".webp")
+#emit AddMediaVerb(".heic")
+#emit AddMediaVerb(".heif")
+#emit AddMediaVerb(".avif")
+#emit AddMediaVerb(".bmp")
+#emit AddMediaVerb(".mp4")
+#emit AddMediaVerb(".mov")
+#emit AddMediaVerb(".m4v")
+#emit AddMediaVerb(".webm")
+#emit AddMediaVerb(".mkv")
+
+; "Open with" application registration
+Root: HKCU; Subkey: "Software\Classes\Applications\TagShelf.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "TagShelf"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Applications\TagShelf.exe\shell\open\command"; ValueType: string; ValueData: """{app}\TagShelf.exe"" --edit ""%1"""; Tasks: contextmenu
 
 [Run]
 Filename: "{app}\TagShelf.exe"; Description: "{cm:LaunchProgram,TagShelf}"; Flags: nowait postinstall skipifsilent
