@@ -196,7 +196,7 @@ dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
   <br/>
   <!-- Distribution Badges -->
   <a href="https://github.com/bikram-agarwal/TagShelf/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/TagShelf?color=57606A&include_prereleases&logo=github&style=for-the-badge&labelColor=24292F"/></a>
-  <a href="https://apps.microsoft.com/detail/9PK6BRH68XWD"><img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-v1.3.0-0078D4?logo=microsoftstore&logoColor=white&style=for-the-badge&labelColor=004E8C"/></a>
+  <a href="https://apps.microsoft.com/detail/9PK6BRH68XWD"><img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-v1.3.1-0078D4?logo=microsoftstore&logoColor=white&style=for-the-badge&labelColor=004E8C"/></a>
   <br/>
   Made with ❤️ by Bikram Agarwal
 </p>
