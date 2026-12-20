@@ -9287,7 +9287,6 @@ public sealed partial class MainPage : Page
 
         var backdropCombo = new ComboBox
         {
-            MinWidth = 140,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.Settings.BackdropMode, 0, 2)
@@ -9295,12 +9294,12 @@ public sealed partial class MainPage : Page
         backdropCombo.Items.Add(Strings.BackdropMica);
         backdropCombo.Items.Add(Strings.BackdropMicaAlt);
         backdropCombo.Items.Add(Strings.BackdropAcrylic);
+        Shell.ComboBoxSizingHelper.SetAutoMinWidth(backdropCombo, true);
         var backdropRow = CreateComboRow(Strings.AppearanceWindowBackdrop, null, backdropCombo);
 
         // 2. Layout (Style, Thumbnail scaling, Card view primary & secondary labels)
         var layoutStyleCombo = new ComboBox
         {
-            MinWidth = 140,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.LayoutStyle, 0, 3)
@@ -9309,17 +9308,18 @@ public sealed partial class MainPage : Page
         layoutStyleCombo.Items.Add(Strings.LayoutTileView);
         layoutStyleCombo.Items.Add(Strings.LayoutJustifiedView);
         layoutStyleCombo.Items.Add(Strings.LayoutMasonryView);
+        Shell.ComboBoxSizingHelper.SetAutoMinWidth(layoutStyleCombo, true);
         var layoutStyleRow = CreateComboRow(Strings.LayoutStyleLabel, null, layoutStyleCombo);
 
         var thumbScalingCombo = new ComboBox
         {
-            MinWidth = 140,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.Settings.ThumbnailScaling, 0, 1)
         };
         thumbScalingCombo.Items.Add(Strings.LayoutFitEntirePhoto);
         thumbScalingCombo.Items.Add(Strings.LayoutCropToFill);
+        Shell.ComboBoxSizingHelper.SetAutoMinWidth(thumbScalingCombo, true);
         var thumbScalingRow = CreateComboRow(Strings.LayoutThumbnailScaling, Strings.LayoutThumbnailScalingSubtitle, thumbScalingCombo);
 
         (int Value, string Label)[] cardLabelOptions =
@@ -9353,7 +9353,6 @@ public sealed partial class MainPage : Page
         {
             var combo = new ComboBox
             {
-                MinWidth = 140,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -9362,6 +9361,7 @@ public sealed partial class MainPage : Page
                 combo.Items.Add(option.Label);
             }
             combo.SelectedIndex = IndexForLabelValue(selectedValue);
+            Shell.ComboBoxSizingHelper.SetAutoMinWidth(combo, true);
             return combo;
         }
 
@@ -10318,13 +10318,13 @@ public sealed partial class MainPage : Page
 
         var viewerLayoutCombo = new ComboBox
         {
-            MinWidth = 160,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp(ViewModel.Settings.LightboxViewerLayout, 0, 1)
         };
         viewerLayoutCombo.Items.Add(Strings.ViewerToolbarStyleUnified);
         viewerLayoutCombo.Items.Add(Strings.ViewerToolbarStyleSplit);
+        Shell.ComboBoxSizingHelper.SetAutoMinWidth(viewerLayoutCombo, true);
 
         var viewerLayoutRow = new Grid
         {
@@ -10358,7 +10358,6 @@ public sealed partial class MainPage : Page
 
         var hudPositionCombo = new ComboBox
         {
-            MinWidth = 160,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = ViewModel.Settings.LightboxControlsPosition
@@ -10368,6 +10367,7 @@ public sealed partial class MainPage : Page
         hudPositionCombo.Items.Add(Strings.HudPositionBottomLeft);
         hudPositionCombo.Items.Add(Strings.HudPositionBottomCenter);
         hudPositionCombo.Items.Add(Strings.HudPositionBottomRight);
+        Shell.ComboBoxSizingHelper.SetAutoMinWidth(hudPositionCombo, true);
 
         var hudPositionRow = new Grid
         {
@@ -10419,7 +10419,6 @@ public sealed partial class MainPage : Page
 
         var metadataStorageCombo = new ComboBox
         {
-            MinWidth = 210,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             SelectedIndex = Math.Clamp((int)ViewModel.Settings.MetadataWriteMode, 0, 2)
@@ -10427,6 +10426,7 @@ public sealed partial class MainPage : Page
         metadataStorageCombo.Items.Add(Strings.MetadataStorageEmbedded);
         metadataStorageCombo.Items.Add(Strings.MetadataStorageSidecar);
         metadataStorageCombo.Items.Add(Strings.MetadataStorageBoth);
+        Shell.ComboBoxSizingHelper.SetAutoMinWidth(metadataStorageCombo, true);
 
         var metadataStorageRow = new Grid
         {

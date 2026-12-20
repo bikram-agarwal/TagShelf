@@ -1,4 +1,4 @@
-## v1.3.0: Explorer integration, Marquee selection & Smarter multi-select
+## v1.3.1: Explorer integration, Marquee selection & Smarter multi-select
 
 ### ✨ New Features
 

@@ -1050,13 +1050,15 @@
                                     ValueChanged="ThumbnailSizeSlider_ValueChanged" />
                         </StackPanel>
 
-                        <ComboBox SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}" MinWidth="106">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.KindFilterIndex, Mode=TwoWay}"
+                                  shell:ComboBoxSizingHelper.AutoMinWidth="True">
                             <ComboBoxItem Content="{res:Loc Key=FilterAllTypes}" />
                             <ComboBoxItem Content="{res:Loc Key=FilterPhotos}" />
                             <ComboBoxItem Content="{res:Loc Key=FilterVideos}" />
                         </ComboBox>
 
-                        <ComboBox SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}" MinWidth="172"
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.GroupByMode, Mode=TwoWay}"
+                                  shell:ComboBoxSizingHelper.AutoMinWidth="True"
                                   ToolTipService.ToolTip="{res:Loc Key=TooltipGroupBy}">
                             <ComboBoxItem Content="{res:Loc Key=GroupNone}" />
                             <ComboBoxItem Content="{res:Loc Key=GroupDimension}" />
@@ -1068,7 +1070,8 @@
                         </ComboBox>
 
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <ComboBox SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}" MinWidth="122"
+                            <ComboBox SelectedIndex="{x:Bind ViewModel.SortOrderIndex, Mode=TwoWay}"
+                                      shell:ComboBoxSizingHelper.AutoMinWidth="True"
                                       ToolTipService.ToolTip="{res:Loc Key=TooltipSortBy}">
                                 <ComboBoxItem Content="{res:Loc Key=SortName}" />
                                 <ComboBoxItem Content="{res:Loc Key=SortCreated}" />

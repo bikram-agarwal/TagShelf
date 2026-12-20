@@ -1191,7 +1191,7 @@ Open Microsoft's official download page now?</value>
     <value>XMP sidecar (.xmp)</value>
   </data>
   <data name="MetadataStorageBoth" xml:space="preserve">
-    <value>Both embedded and XMP sidecar</value>
+    <value>Embedded + Sidecar</value>
   </data>
   <data name="MetadataStorageEmbeddedSubtitle" xml:space="preserve">
     <value>Writes tags and ratings directly into media files without creating new .xmp files. If a file already has an .xmp sidecar, it is updated too.</value>
