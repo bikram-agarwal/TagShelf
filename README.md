@@ -29,6 +29,7 @@ Your files. Your metadata. No lock-in.
 Available for **Windows 11 (22H2+, 64-bit)**:
 
 - **[Microsoft Store](https://apps.microsoft.com/detail/9PK6BRH68XWD)** — Recommended. Signed by Microsoft (no SmartScreen prompt) with automatic updates.
+- **WinGet** — Install or update the Windows Installer from the terminal: `winget install WizardWork.TagShelf`
 - **[GitHub Releases](https://github.com/bikram-agarwal/TagShelf/releases/latest)**
   - **Windows Installer (`*-setup.exe`)** — Standard self-contained Windows installer with Start Menu/Desktop shortcuts, clean in-place upgrades, and Windows *Installed Apps* uninstallation. Stores app data in `%LocalAppData%\TagShelf`.
   - **Portable Zip (`*-portable.zip`)** — Self-contained, zero-install build. Extract anywhere and run `TagShelf.exe` (includes an optional `.bat` script to create Start Menu and Desktop shortcuts). Stores settings and cache in a local `Data\` folder alongside the executable.
@@ -197,6 +198,7 @@ dotnet build .\src\TagShelf.App\TagShelf.App.csproj -p:Platform=x64 -c Debug
   <!-- Distribution Badges -->
   <a href="https://github.com/bikram-agarwal/TagShelf/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/bikram-agarwal/TagShelf?color=57606A&include_prereleases&logo=github&style=for-the-badge&labelColor=24292F"/></a>
   <a href="https://apps.microsoft.com/detail/9PK6BRH68XWD"><img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-v1.3.1-0078D4?logo=microsoftstore&logoColor=white&style=for-the-badge&labelColor=004E8C"/></a>
+  <a href="#-downloads"><img alt="WinGet" src="https://img.shields.io/winget/v/WizardWork.TagShelf?color=00A4EF&label=WinGet&logo=windowsterminal&logoColor=white&style=for-the-badge&labelColor=006B9E"/></a>
   <br/>
   Made with ❤️ by Bikram Agarwal
 </p>

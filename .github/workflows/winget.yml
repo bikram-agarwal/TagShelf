@@ -1,0 +1,62 @@
+# Publishes stable GitHub Releases to microsoft/winget-pkgs (WizardWork.TagShelf).
+#
+# Runs automatically whenever a non-prerelease GitHub Release is published, or manually via
+# workflow_dispatch (submits the latest published release, or a specific release tag if provided).
+#
+# Required repo secret:
+#   - WINGET_TOKEN: GitHub Classic PAT with `public_repo` scope (account must have a fork of microsoft/winget-pkgs).
+
+name: Publish release to WinGet
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to submit (optional, e.g. v1.3.1; leave blank for latest release)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    name: Submit to winget-pkgs
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:EVENT_TAG)) {
+            $tag = $env:EVENT_TAG.Trim()
+          }
+          elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
+            if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          }
+          else {
+            $tag = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name').Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            Write-Error "Could not resolve a published GitHub release tag."
+            exit 1
+          }
+          Write-Host "Resolved release tag: $tag"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Submit updated manifest to microsoft/winget-pkgs
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: WizardWork.TagShelf
+          release-tag: ${{ steps.resolve.outputs.tag }}
+          installers-regex: '-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

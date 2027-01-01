@@ -224,33 +224,3 @@ jobs:
             > This is a preview build intended for testing. It may contain bugs, unfinished changes, or regressions.
             > <sub>Built from `${{ github.ref_name }}` at commit `${{ github.sha }}`</sub>
           files: release-assets/*
-
-  # ---------------------------------------------------------------------------
-  # WinGet submission (commented out until the first manual PR is merged)
-  #
-  # Because this workflow creates a DRAFT release, WinGet submission cannot run
-  # here until the release is actually published. Once you are ready to enable it:
-  #   1. Submit the first release manually:
-  #        wingetcreate new https://github.com/bikram-agarwal/TagShelf/releases/download/v<ver>/TagShelf-v<ver>-win-x64-setup.exe
-  #   2. Fork microsoft/winget-pkgs under your GitHub account.
-  #   3. Create a Classic PAT with `public_repo` scope and save it as repo secret `WINGET_TOKEN`.
-  #   4. Move the commented block below into `.github/workflows/winget.yml` and uncomment it.
-  #
-  # name: Publish release to WinGet
-  # on:
-  #   release:
-  #     types: [released]
-  # jobs:
-  #   winget:
-  #     name: Submit to winget-pkgs
-  #     if: ${{ !github.event.release.prerelease }}
-  #     runs-on: windows-latest
-  #     timeout-minutes: 10
-  #     steps:
-  #       - name: Submit updated manifest to microsoft/winget-pkgs
-  #         uses: vedantmgoyal9/winget-releaser@latest
-  #         with:
-  #           identifier: WizardWork.TagShelf
-  #           installers-regex: '-setup\.exe$'
-  #           token: ${{ secrets.WINGET_TOKEN }}
-  # ---------------------------------------------------------------------------
